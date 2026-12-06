@@ -33,3 +33,10 @@ build/
 
 # Local scratch
 *.log
+
+# .NET / Windows build output
+windows/**/bin/
+windows/**/obj/
+windows/**/TestResults/
+.vs/
+*.user

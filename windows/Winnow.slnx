@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Winnow.App/Winnow.App.csproj" />
+    <Project Path="src/Winnow.Core/Winnow.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Winnow.Core.Tests/Winnow.Core.Tests.csproj" />
+  </Folder>
+</Solution>

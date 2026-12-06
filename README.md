@@ -11,6 +11,7 @@ minutes instead of hours. It never modifies your RAW files and never moves your 
 - Native Swift / SwiftUI + AppKit. No Electron, no catalog, no import step.
 - Opens a folder instantly; thumbnails come from the JPEG preview already inside every RAW file.
 - MIT licensed. Free forever.
+- **Windows:** a native WPF version lives in [`windows/`](windows/README.md) (first build — see its status note).
 
 ## Features
 

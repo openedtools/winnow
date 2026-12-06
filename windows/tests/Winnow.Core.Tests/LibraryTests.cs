@@ -1,0 +1,325 @@
+using Winnow.Core;
+
+namespace Winnow.Core.Tests;
+
+public class LibraryTests : TempDirTests
+{
+    // MARK: navigation
+
+    [Fact]
+    public void ArrowNavigationClampsAtTheEnds()
+    {
+        var lib = NewLibrary(3).Lib;
+        lib.MoveCursor(-1); Assert.Equal(0, lib.CursorId);
+        lib.MoveCursor(1); lib.MoveCursor(1); lib.MoveCursor(1);
+        Assert.Equal(2, lib.CursorId);
+    }
+
+    [Fact]
+    public void ShiftExtendsAndShrinksSelection()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.MoveCursor(1, extend: true); lib.MoveCursor(1, extend: true);
+        Assert.Equal(new[] { 0, 1, 2 }, Sorted(lib.Selection));
+        lib.MoveCursor(-1, extend: true);
+        Assert.Equal(new[] { 0, 1 }, Sorted(lib.Selection));
+    }
+
+    [Fact]
+    public void RowNavigationUsesColumnCount()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.Columns = 4;
+        lib.MoveRow(1); Assert.Equal(4, lib.CursorId);
+        lib.MoveRow(1); Assert.Equal(8, lib.CursorId);
+        lib.MoveRow(1); Assert.Equal(8, lib.CursorId);          // last row — stays put
+        lib.MoveRow(-1); Assert.Equal(4, lib.CursorId);
+        lib.MoveRow(-1); lib.MoveRow(-1); Assert.Equal(0, lib.CursorId);   // first row — stays put
+    }
+
+    [Fact]
+    public void ShiftClickSelectsRangeAndControlClickToggles()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.Click(2, shift: false, command: false);
+        lib.Click(5, shift: true, command: false);
+        Assert.Equal(new[] { 2, 3, 4, 5 }, Sorted(lib.Selection));
+        lib.Click(9, shift: false, command: true);
+        Assert.Contains(9, lib.Selection);
+        lib.Click(3, shift: false, command: true);
+        Assert.DoesNotContain(3, lib.Selection);
+    }
+
+    // MARK: labeling
+
+    [Fact]
+    public void PressingTheSameLabelTwiceClearsIt()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.SetLabel(ColorLabel.Red); Assert.Equal(ColorLabel.Red, lib.Photos[0].Label);
+        lib.SetLabel(ColorLabel.Red); Assert.Null(lib.Photos[0].Label);
+        lib.SetLabel(ColorLabel.Red); lib.SetLabel(ColorLabel.Blue);
+        Assert.Equal(ColorLabel.Blue, lib.Photos[0].Label);      // a different color replaces it
+    }
+
+    [Fact]
+    public void LabelsApplyToWholeSelection()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.Click(1, false, false);
+        lib.Click(3, true, false);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.All(new[] { 1, 2, 3 }, i => Assert.Equal(ColorLabel.Green, lib.Photos[i].Label));
+        Assert.Null(lib.Photos[0].Label);
+        Assert.Equal(3, lib.LabeledCount);
+        Assert.Equal(3, lib.LabelCounts[ColorLabel.Green]);
+    }
+
+    [Fact]
+    public void AdvanceMovesToNextPhotoOnlyForSinglePhotoLabels()
+    {
+        var lib = NewLibrary(10, advance: true).Lib;
+        lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(1, lib.CursorId);
+        lib.Click(3, false, false);
+        lib.Click(5, true, false);
+        lib.SetLabel(ColorLabel.Blue);
+        Assert.Equal(5, lib.CursorId);                           // multi-selection labeling must not advance
+    }
+
+    [Fact]
+    public void AdvanceStopsAtTheLastPhoto()
+    {
+        var lib = NewLibrary(2, advance: true).Lib;
+        lib.SetLabel(ColorLabel.Red); lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(1, lib.CursorId);
+    }
+
+    [Fact]
+    public void RatingAndRejectInteract()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.SetRating(4); Assert.Equal(4, lib.Photos[0].Rating);
+        lib.SetRating(4); Assert.Equal(0, lib.Photos[0].Rating);  // same rating toggles off
+        lib.SetRating(3); lib.ToggleReject();
+        Assert.True(lib.Photos[0].Rejected);
+        lib.SetRating(5);
+        Assert.False(lib.Photos[0].Rejected);                     // rating a rejected photo un-rejects it
+    }
+
+    // MARK: undo
+
+    [Fact]
+    public void UndoAndRedoRestoreExactPreviousState()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.SetLabel(ColorLabel.Red); lib.SetLabel(ColorLabel.Blue); lib.SetRating(2);
+        lib.Undo(); Assert.Equal(0, lib.Photos[0].Rating);
+        lib.Undo(); Assert.Equal(ColorLabel.Red, lib.Photos[0].Label);
+        lib.Undo(); Assert.Null(lib.Photos[0].Label);
+        Assert.False(lib.CanUndo);
+        lib.Redo(); Assert.Equal(ColorLabel.Red, lib.Photos[0].Label);
+        Assert.True(lib.CanRedo);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.False(lib.CanRedo);                                // a new action clears redo
+    }
+
+    // MARK: filtering
+
+    [Fact]
+    public void LabeledOnlyFilterAndCounts()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.Click(2, false, false); lib.SetLabel(ColorLabel.Red);
+        lib.Click(6, false, false); lib.SetLabel(ColorLabel.Blue);
+        lib.ToggleLabeledOnly();
+        Assert.Equal(2, lib.VisibleCount);
+        Assert.Equal(10, lib.TotalCount);
+        lib.ClearFilters();
+        Assert.Equal(10, lib.VisibleCount);
+    }
+
+    [Fact]
+    public void ColorFilterIsAnyOfSelectedColors()
+    {
+        var lib = NewLibrary(10).Lib;
+        foreach (var (id, label) in new[] { (0, ColorLabel.Red), (1, ColorLabel.Blue), (2, ColorLabel.Red), (3, ColorLabel.Green) })
+        {
+            lib.Click(id, false, false); lib.SetLabel(label);
+        }
+        lib.ToggleColorFilter(ColorLabel.Red); Assert.Equal(2, lib.VisibleCount);
+        lib.ToggleColorFilter(ColorLabel.Blue); Assert.Equal(3, lib.VisibleCount);
+        lib.ToggleColorFilter(ColorLabel.Red); Assert.Equal(1, lib.VisibleCount);
+    }
+
+    [Fact]
+    public void RelabelingUnderAFilterKeepsCursorOnTheNextPhoto()
+    {
+        var lib = NewLibrary(10, advance: true).Lib;
+        foreach (var id in new[] { 0, 1, 2 }) { lib.Click(id, false, false); lib.SetLabel(ColorLabel.Red); }
+        lib.ToggleColorFilter(ColorLabel.Red);
+        Assert.Equal(new[] { 0, 1, 2 }, lib.Visible);
+        lib.Click(1, false, false);
+        lib.SetLabel(ColorLabel.Blue);                            // photo 1 leaves the red filter
+        Assert.Equal(new[] { 0, 2 }, lib.Visible);
+        Assert.Equal(2, lib.CursorId);                            // cursor lands on the photo that took its place — nothing skipped
+    }
+
+    [Fact]
+    public void HideRejected()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.Click(4, false, false); lib.ToggleReject();
+        lib.SetFilter(lib.Filter with { HideRejected = true });
+        Assert.Equal(9, lib.VisibleCount);
+        Assert.DoesNotContain(4, lib.Visible);
+    }
+
+    [Fact]
+    public void SortByCaptureTimeKeepsEveryPhoto()
+    {
+        var lib = NewLibrary(4).Lib;
+        var baseTime = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        lib.Photos[0].Captured = baseTime.AddSeconds(30);
+        lib.Photos[1].Captured = baseTime.AddSeconds(10);
+        lib.Photos[2].Captured = baseTime.AddSeconds(20);
+        lib.Photos[3].Captured = baseTime;
+        lib.SetSort(SortKey.CaptureTime);
+        Assert.Equal(new[] { 3, 1, 2, 0 }, lib.Visible);
+    }
+
+    // MARK: select all / unlabeled filter / auto-advance
+
+    [Fact]
+    public void SelectAllSelectsTheWholeFolderNotJustTheScreen()
+    {
+        var lib = NewLibrary(500).Lib;
+        lib.SelectAll();
+        Assert.Equal(500, lib.Selection.Count);
+        Assert.Equal(500, lib.SelectionCount);
+        Assert.Equal(500, lib.TargetIds.Count);                   // a label command must reach every selected photo
+        lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(500, lib.LabeledCount);
+    }
+
+    [Fact]
+    public void SelectAllUnderAFilterSelectsEverythingShown()
+    {
+        var lib = NewLibrary(Enumerable.Range(0, 20).Select(i => MakePhoto(i, label: i % 4 == 0 ? ColorLabel.Green : null))).Lib;
+        lib.ToggleUnlabeledOnly();
+        Assert.Equal(15, lib.VisibleCount);
+        lib.SelectAll();
+        Assert.Equal(15, lib.Selection.Count);
+        Assert.All(lib.Selection, id => Assert.Null(lib.Photos[id].Label));
+    }
+
+    [Fact]
+    public void UnlabeledFilterShowsTheRestAndExcludesLabeled()
+    {
+        var lib = NewLibrary(Enumerable.Range(0, 10).Select(i => MakePhoto(i, label: i < 3 ? ColorLabel.Red : null))).Lib;
+        Assert.Equal(7, lib.UnlabeledCount);
+        lib.ToggleUnlabeledOnly();
+        Assert.Equal(7, lib.VisibleCount);
+        Assert.All(lib.Visible, id => Assert.Null(lib.Photos[id].Label));
+        lib.ToggleLabeledOnly();                                  // switching filters replaces, not stacks
+        Assert.Equal(3, lib.VisibleCount);
+        Assert.False(lib.Filter.OnlyUnlabeled);
+    }
+
+    [Fact]
+    public void AutoAdvanceCanBeToggledOff()
+    {
+        var t = NewLibrary(5, advance: true);
+        var lib = t.Lib;
+        lib.SetLabel(ColorLabel.Red); Assert.Equal(1, lib.CursorId);
+        lib.ToggleAdvance();
+        Assert.False(t.Settings.AdvanceAfterLabel);
+        lib.SetLabel(ColorLabel.Red); Assert.Equal(1, lib.CursorId);   // stays put when auto-advance is off
+        lib.ToggleAdvance();
+        Assert.True(t.Settings.AdvanceAfterLabel);
+    }
+
+    // MARK: persistence
+
+    [Fact]
+    public void DecisionsAreWrittenToSidecarsAndBackToTheLocalStore()
+    {
+        var folder = Path.Combine(Dir, "shoot");
+        var photos = new[] { RealPhoto(0, folder: folder), RealPhoto(1, folder: folder) };
+        var t = NewLibrary(photos, sidecars: true);
+        t.Lib.SetLabel(ColorLabel.Purple);
+        t.Sidecars.Flush();
+
+        var sidecar = XmpSidecar.PathFor(photos[0].Path);
+        Assert.Equal(ColorLabel.Purple, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal((int)ColorLabel.Purple, t.Marks.State(photos[0].Fingerprint)?.Label);
+
+        t.Lib.SetLabel(null, toggle: false);
+        t.Sidecars.Flush();
+        Assert.False(File.Exists(sidecar));
+        Assert.Null(t.Marks.State(photos[0].Fingerprint));
+    }
+
+    [Fact]
+    public void NoSidecarsAreWrittenWhenTurnedOff()
+    {
+        var folder = Path.Combine(Dir, "shoot");
+        var photos = new[] { RealPhoto(0, folder: folder) };
+        var t = NewLibrary(photos, sidecars: false);
+        t.Lib.SetLabel(ColorLabel.Red);
+        t.Sidecars.Flush();
+        Assert.False(File.Exists(XmpSidecar.PathFor(photos[0].Path)));
+        Assert.Equal((int)ColorLabel.Red, t.Marks.State(photos[0].Fingerprint)?.Label);   // …but the local backup still has it
+    }
+
+    // MARK: opening a folder end to end
+
+    [Fact]
+    public async Task OpenAsyncScansTheFolderAndSelectsTheFirstPhoto()
+    {
+        Touch("IMG_0002.ARW"); Touch("IMG_0001.ARW"); Touch("IMG_0010.ARW");
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(Dir);
+        Assert.False(lib.IsScanning);
+        Assert.Equal(3, lib.TotalCount);
+        Assert.Equal(new[] { "IMG_0001.ARW", "IMG_0002.ARW", "IMG_0010.ARW" }, lib.Photos.Select(p => p.Name));
+        Assert.Equal(0, lib.CursorId);
+        Assert.Equal(Path.GetFileName(Dir), lib.FolderTitle);
+    }
+
+    [Fact]
+    public async Task OpenAsyncCanSelectAGivenFileAndLooksInsideSubfoldersWhenEmpty()
+    {
+        Touch(Path.Combine("DCIM", "100MSDCF", "DSC0001.ARW")); Touch(Path.Combine("DCIM", "100MSDCF", "DSC0002.ARW"));
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(Dir, selecting: "DSC0002.ARW");
+        Assert.Equal(2, lib.TotalCount);
+        Assert.Equal(1, lib.CursorId);
+
+        await lib.OpenAsync(Dir, deepFallback: false);
+        Assert.Equal(0, lib.TotalCount);                          // browsing Home must not dive into everything
+    }
+
+    [Fact]
+    public void ToastIsSetAndRaisesPropertyChanged()
+    {
+        var lib = NewLibrary(3).Lib;
+        var changed = new List<string?>();
+        lib.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        lib.SetLabel(ColorLabel.Red);
+        Assert.Equal("Red", lib.Toast);
+        Assert.Contains(nameof(Library.Toast), changed);
+        Assert.Contains(nameof(Library.LabeledCount), changed);
+    }
+
+    [Fact]
+    public void GridEventsDescribeExactlyWhatChanged()
+    {
+        var lib = NewLibrary(10).Lib;
+        var items = new List<int>();
+        lib.ItemsChanged += ids => items.AddRange(ids);
+        lib.Click(2, false, false); lib.Click(3, true, false);
+        lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(new[] { 2, 3 }, Sorted(items));
+    }
+}

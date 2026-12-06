@@ -1,0 +1,252 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+using Winnow.App.Controls;
+using Winnow.App.Services;
+using Winnow.Core;
+using Path = System.IO.Path;
+
+namespace Winnow.App.Dialogs;
+
+/// <summary>"Copy to Folder": copies the selected (or all shown) photos somewhere else — verified, never overwriting,
+/// originals untouched. When everything copied cleanly it offers to clear the rest off the card.</summary>
+public sealed class ExportDialog : DialogBase
+{
+    private readonly Library lib;
+    private readonly ExportJob job = new();
+    private readonly ExportJob.Options options = new();
+
+    private bool selectedOnly;
+    private string? destination;
+    private List<Photo> exported = new();
+    private List<Photo> cleanup = new();
+
+    private readonly TextBlock scopeSummary = new() { FontSize = 12.5, Foreground = Theme.Secondary, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock destinationText = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox subfolder = new() { Padding = new Thickness(6, 4, 6, 4), VerticalContentAlignment = VerticalAlignment.Center };
+    private Chip? copyButton;
+    private ProgressBar? bar;
+    private TextBlock? progressText;
+
+    private ExportDialog(Window? owner, Library lib) : base(owner, "Copy to Folder", 480)
+    {
+        this.lib = lib;
+        selectedOnly = lib.SelectionCount > 1;
+        Closing += (_, e) => { if (job.State == ExportJob.JobState.Running) e.Cancel = true; };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Escape && job.State != ExportJob.JobState.Running)
+            {
+                e.Handled = true;
+                DialogResult = false;
+            }
+        };
+
+        job.Changed += () => Dispatcher.BeginInvoke(UpdateProgress);
+        job.Finished += () => Dispatcher.BeginInvoke(ShowSummary);
+        ShowSetup();
+    }
+
+    /// <summary>Shows the dialog; if the user then asks to clear leftovers off the card, runs the delete flow.</summary>
+    public static void Run(Window? owner, Library lib)
+    {
+        if (lib.VisibleCount == 0) return;
+        var dialog = new ExportDialog(owner, lib);
+        dialog.ShowDialog();
+        if (dialog.cleanup.Count > 0)
+        {
+            var name = Path.GetFileName((dialog.job.Destination ?? "").TrimEnd('\\', '/'));
+            DeleteFlow.ConfirmAndDelete(owner, lib, dialog.cleanup,
+                $"These weren’t copied and have no label or rating. The {dialog.exported.Count} you copied are safe in “{(name.Length > 0 ? name : "the destination")}”.");
+        }
+    }
+
+    private List<Photo> Photos => lib.PhotosForExport(selectedOnly);
+
+    // MARK: Setup
+
+    private void ShowSetup()
+    {
+        Body.Children.Clear();
+        Body.Children.Add(Heading("Copy to Folder"));
+
+        var scope = new StackPanel { Orientation = Orientation.Horizontal };
+        var selected = new Chip(7) { Padding = new Thickness(14, 6, 14, 6) };
+        selected.Label($"Selected ({lib.SelectionCount})", 12.5);
+        var shown = new Chip(7) { Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(6, 0, 0, 0) };
+        shown.Label($"All shown ({lib.VisibleCount})", 12.5);
+        selected.IsEnabled = lib.SelectionCount > 0;
+        void Refresh()
+        {
+            selected.Active = selectedOnly;
+            shown.Active = !selectedOnly;
+            var photos = Photos;
+            scopeSummary.Text = $"{Format.Plural(photos.Count, "photo")} · {Format.Bytes(photos.Sum(p => p.FileSize))}";
+            if (copyButton is not null)
+            {
+                copyButton.IsEnabled = destination is not null && photos.Count > 0;
+                (copyButton.Row.Children[0] as TextBlock)!.Text = $"Copy {Format.Plural(photos.Count, "Photo")}";
+            }
+        }
+        selected.Click += () => { selectedOnly = true; Refresh(); };
+        shown.Click += () => { selectedOnly = false; Refresh(); };
+        scope.Children.Add(selected);
+        scope.Children.Add(shown);
+        Body.Children.Add(scope);
+        Body.Children.Add(scopeSummary);
+
+        Body.Children.Add(new TextBlock { Text = "Destination", FontSize = 13, FontWeight = FontWeights.Medium, Margin = new Thickness(0, 18, 0, 6) });
+        var dest = new Grid();
+        dest.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dest.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        destinationText.Text = destination ?? "Choose a folder…";
+        destinationText.Foreground = destination is null ? Theme.Secondary : Theme.Primary;
+        var choose = Button("Choose…", () =>
+        {
+            var dialog = new OpenFolderDialog { Title = "Where should the copies go?" };
+            if (dialog.ShowDialog(this) == true)
+            {
+                destination = dialog.FolderName;
+                destinationText.Text = destination;
+                destinationText.Foreground = Theme.Primary;
+                Refresh();
+            }
+        });
+        Grid.SetColumn(choose, 1);
+        dest.Children.Add(new Border
+        {
+            Background = Theme.Tile, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Child = destinationText,
+        });
+        dest.Children.Add(choose);
+        Body.Children.Add(dest);
+
+        var sub = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        sub.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        sub.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sub.Children.Add(new TextBlock { Text = "New subfolder", Foreground = Theme.Secondary, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(subfolder, 1);
+        subfolder.ToolTip = "optional";
+        sub.Children.Add(subfolder);
+        Body.Children.Add(sub);
+
+        var sidecars = new CheckBox { Content = "Include XMP sidecars (labels & ratings travel with the files)", IsChecked = options.IncludeSidecars, Margin = new Thickness(0, 16, 0, 0), Foreground = Theme.Primary };
+        sidecars.Click += (_, _) => options.IncludeSidecars = sidecars.IsChecked == true;
+        var companions = new CheckBox { Content = "Include paired JPEGs", IsChecked = options.IncludeCompanions, Margin = new Thickness(0, 8, 0, 0), Foreground = Theme.Primary };
+        companions.Click += (_, _) => options.IncludeCompanions = companions.IsChecked == true;
+        Body.Children.Add(sidecars);
+        Body.Children.Add(companions);
+
+        Body.Children.Add(new TextBlock
+        {
+            Text = "Originals are never moved or changed — this only makes copies.",
+            FontSize = 11.5, Foreground = Theme.Secondary, Margin = new Thickness(0, 14, 0, 0),
+        });
+
+        copyButton = Button("Copy", StartCopy, primary: true);
+        Body.Children.Add(ButtonRow(Button("Cancel", () => DialogResult = false), copyButton));
+        Refresh();
+    }
+
+    private string? FinalFolder()
+    {
+        if (destination is null) return null;
+        var name = subfolder.Text.Trim();
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '-');
+        return name.Length == 0 ? destination : Path.Combine(destination, name);
+    }
+
+    private void StartCopy()
+    {
+        if (FinalFolder() is not { } folder) return;
+        var photos = Photos;
+        if (photos.Count == 0) return;
+        options.EmbedMarks = options.IncludeSidecars;
+        exported = photos;
+        ShowRunning();
+        _ = job.StartAsync(photos, folder, options);
+    }
+
+    // MARK: Running
+
+    private void ShowRunning()
+    {
+        Body.Children.Clear();
+        Body.Children.Add(Heading("Copy to Folder"));
+        bar = new ProgressBar { Height = 8, Minimum = 0, Maximum = 1, Foreground = Theme.Accent };
+        progressText = new TextBlock { FontSize = 12.5, Foreground = Theme.Secondary, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 10, 0, 0) };
+        Body.Children.Add(bar);
+        Body.Children.Add(progressText);
+        Body.Children.Add(ButtonRow(Button("Stop", job.Cancel)));
+        UpdateProgress();
+    }
+
+    private void UpdateProgress()
+    {
+        if (bar is null || progressText is null || job.State != ExportJob.JobState.Running) return;
+        bar.Value = job.Progress;
+        progressText.Text = $"Copying {Math.Min(job.Done + 1, job.Total)} of {job.Total}  ·  {job.CurrentName}";
+    }
+
+    // MARK: Done
+
+    private void ShowSummary()
+    {
+        Body.Children.Clear();
+        Body.Children.Add(Heading("Copy to Folder"));
+
+        bool stopped = job.State == ExportJob.JobState.Cancelled;
+        Body.Children.Add(new TextBlock
+        {
+            Text = (stopped ? "⏸  Stopped" : "✓  Done"), FontSize = 15, FontWeight = FontWeights.SemiBold,
+            Foreground = stopped ? Theme.LabelBrush(ColorLabel.Orange) : Theme.LabelBrush(ColorLabel.Green), Margin = new Thickness(0, 0, 0, 8),
+        });
+        var line = $"{job.Copied} copied";
+        if (job.Skipped > 0) line += $" · {job.Skipped} already there";
+        if (job.Failures.Count > 0) line += $" · {job.Failures.Count} failed";
+        Body.Children.Add(new TextBlock { Text = line, FontSize = 13, Foreground = Theme.Primary, Margin = new Thickness(0, 0, 0, 8) });
+
+        if (job.Failures.Count > 0)
+        {
+            Body.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new TextBlock { Text = string.Join("\n", job.Failures), FontSize = 11.5, Foreground = Theme.Danger, TextWrapping = TextWrapping.Wrap },
+            });
+        }
+
+        OfferCleanup();
+
+        var buttons = new List<UIElement>();
+        if (job.Destination is { } dest && Directory.Exists(dest))
+            buttons.Add(Button("Show in Explorer", () => Shell.OpenFolder(dest)));
+        buttons.Add(Button("Done", () => { cleanup.Clear(); DialogResult = true; }, primary: true));
+        Body.Children.Add(ButtonRow(buttons.ToArray()));
+    }
+
+    /// <summary>Offered only when every photo copied cleanly: the keepers are safe, so the photos
+    /// you never labeled can be cleared off the card.</summary>
+    private void OfferCleanup()
+    {
+        bool ok = job.State == ExportJob.JobState.Finished && job.Failures.Count == 0 && job.Copied == job.Total && exported.Count > 0;
+        var leftovers = ok ? CardCleaner.Leftovers(lib.Photos, exported) : new List<Photo>();
+        if (leftovers.Count == 0) return;
+
+        var size = Format.Bytes(leftovers.Sum(p => p.FileSize));
+        var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        panel.Children.Add(new Border { Height = 1, Background = Theme.Hairline, Margin = new Thickness(0, 0, 0, 12) });
+        panel.Children.Add(new TextBlock { Text = "Free up space on the card", FontSize = 13, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{Format.Plural(leftovers.Count, "other photo")} ({size}) weren’t copied and have no label or rating. "
+                 + $"Your {exported.Count} copied {(exported.Count == 1 ? "photo is" : "photos are")} safe in the destination.",
+            FontSize = 12.5, Foreground = Theme.Secondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
+        });
+        var delete = Button("Delete Them from the Card…", () => { cleanup = leftovers; DialogResult = true; }, danger: true);
+        delete.Margin = new Thickness(0);
+        delete.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(delete);
+        Body.Children.Add(panel);
+    }
+}

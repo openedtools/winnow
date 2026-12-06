@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Windows app (WPF). Everything testable lives in Winnow.Core; this project is UI only. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Winnow.App</RootNamespace>
+    <AssemblyName>Winnow</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Winnow.Core\Winnow.Core.csproj" />
+  </ItemGroup>
+</Project>

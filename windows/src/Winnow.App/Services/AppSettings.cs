@@ -1,0 +1,85 @@
+using System.IO;
+using System.Text.Json;
+using Winnow.Core;
+
+namespace Winnow.App.Services;
+
+/// <summary>User preferences, stored as JSON in %APPDATA%\Winnow\settings.json.
+/// Writes are debounced; <see cref="Flush"/> runs at exit.</summary>
+public sealed class AppSettings : ILibrarySettings
+{
+    private sealed class Data
+    {
+        public bool WriteSidecars { get; set; } = true;
+        public bool AdvanceAfterLabel { get; set; } = true;
+        public bool IncludeSubfolders { get; set; }
+        public double ThumbSize { get; set; } = 200;
+        public bool InspectorVisible { get; set; }
+        public bool SidebarVisible { get; set; } = true;
+        public List<string> Recents { get; set; } = new();
+    }
+
+    private readonly string file;
+    private readonly object gate = new();
+    private Data data = new();
+    private Timer? saveTimer;
+
+    public AppSettings(string? directory = null)
+    {
+        var dir = directory ?? MarkStore.DefaultDirectory;
+        Directory.CreateDirectory(dir);
+        file = Path.Combine(dir, "settings.json");
+        try
+        {
+            if (File.Exists(file)) data = JsonSerializer.Deserialize<Data>(File.ReadAllText(file)) ?? new Data();
+        }
+        catch { data = new Data(); }
+    }
+
+    public bool WriteSidecars { get => data.WriteSidecars; set { data.WriteSidecars = value; Changed(); } }
+    public bool AdvanceAfterLabel { get => data.AdvanceAfterLabel; set { data.AdvanceAfterLabel = value; Changed(); } }
+    public bool IncludeSubfolders { get => data.IncludeSubfolders; set { data.IncludeSubfolders = value; Changed(); } }
+    public bool InspectorVisible { get => data.InspectorVisible; set { data.InspectorVisible = value; Changed(); } }
+    public bool SidebarVisible { get => data.SidebarVisible; set { data.SidebarVisible = value; Changed(); } }
+
+    public double ThumbSize
+    {
+        get => data.ThumbSize;
+        set { data.ThumbSize = Math.Clamp(value, 110, 420); Changed(); }
+    }
+
+    public IReadOnlyList<string> Recents => data.Recents.Where(Directory.Exists).ToList();
+
+    public void AddRecent(string path)
+    {
+        data.Recents.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        data.Recents.Insert(0, path);
+        if (data.Recents.Count > 10) data.Recents.RemoveRange(10, data.Recents.Count - 10);
+        Changed();
+    }
+
+    public void ClearRecents() { data.Recents.Clear(); Changed(); }
+
+    private void Changed()
+    {
+        lock (gate) saveTimer ??= new Timer(_ => Flush(), null, 500, Timeout.Infinite);
+    }
+
+    public void Flush()
+    {
+        string json;
+        lock (gate)
+        {
+            saveTimer?.Dispose();
+            saveTimer = null;
+            json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+        }
+        try
+        {
+            var tmp = file + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, file, overwrite: true);
+        }
+        catch { /* preferences are never worth a crash */ }
+    }
+}

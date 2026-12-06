@@ -1,0 +1,177 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Winnow.Core;
+
+/// <summary>Reads and writes <c>xmp:Label</c> / <c>xmp:Rating</c> in sidecar files, the same convention used by
+/// Lightroom, Bridge, Capture One and darktable. Existing sidecars are edited in place so develop settings
+/// written by other apps are never clobbered. Rating -1 means "rejected" (the Adobe convention).</summary>
+public static class XmpSidecar
+{
+    public readonly record struct Values(ColorLabel? Label, int? Rating);
+
+    /// <summary>Default sidecar location: <c>DSC0001.ARW</c> → <c>DSC0001.xmp</c>.</summary>
+    public static string PathFor(string photoPath) => System.IO.Path.ChangeExtension(photoPath, ".xmp");
+
+    // ── Reading ────────────────────────────────────────────────────────
+
+    public static Values? Read(string path)
+    {
+        string text;
+        try { text = ReadText(path); } catch { return null; }
+
+        ColorLabel? label = null;
+        int? rating = null;
+        if (FirstCapture(text, @"xmp:Label\s*=\s*""([^""]*)""", @"<xmp:Label>([^<]*)</xmp:Label>") is { } rawLabel)
+            label = ColorLabels.FromXmpName(rawLabel);
+        if (FirstCapture(text, @"xmp:Rating\s*=\s*""(-?\d+)""", @"<xmp:Rating>\s*(-?\d+)\s*</xmp:Rating>") is { } rawRating
+            && int.TryParse(rawRating, out var r))
+            rating = r;
+        return new Values(label, rating);
+    }
+
+    private static string ReadText(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        try { return new UTF8Encoding(false, true).GetString(bytes); }
+        catch (DecoderFallbackException) { return Encoding.Latin1.GetString(bytes); }
+    }
+
+    // ── Writing ────────────────────────────────────────────────────────
+
+    public static void Write(string sidecar, ColorLabel? label, int rating, bool rejected)
+    {
+        string? ratingValue = rejected ? "-1" : rating > 0 ? rating.ToString() : null;
+        bool exists = File.Exists(sidecar);
+
+        string text;
+        if (exists)
+        {
+            try { text = new UTF8Encoding(false, true).GetString(File.ReadAllBytes(sidecar)); }
+            catch (Exception e) { throw new IOException($"Can't read {System.IO.Path.GetFileName(sidecar)}: {e.Message}", e); }
+        }
+        else
+        {
+            if (label is null && ratingValue is null) return;      // nothing worth a new file
+            text = Template;
+        }
+
+        text = SetProperty(text, "Label", label?.XmpName());
+        text = SetProperty(text, "Rating", ratingValue);
+
+        // A sidecar we created that no longer carries anything is just clutter — remove it.
+        if (exists && text.Contains("x:xmptk=\"Winnow\"") && !text.Contains("xmp:Label") && !text.Contains("xmp:Rating"))
+        {
+            try { File.Delete(sidecar); } catch { /* best effort */ }
+            return;
+        }
+
+        var tmp = sidecar + ".winnow-tmp";
+        File.WriteAllBytes(tmp, new UTF8Encoding(false).GetBytes(text));
+        File.Move(tmp, sidecar, overwrite: true);
+    }
+
+    // ── Text editing helpers ───────────────────────────────────────────
+
+    private const string Template =
+        "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Winnow\">\n" +
+        " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+        "  <rdf:Description rdf:about=\"\"\n" +
+        "    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n" +
+        "  </rdf:Description>\n" +
+        " </rdf:RDF>\n" +
+        "</x:xmpmeta>\n" +
+        "<?xpacket end=\"w\"?>";
+
+    private static string SetProperty(string text, string name, string? value)
+    {
+        // 1. attribute form: xmp:Label="Red"
+        var attr = new Regex($"\\s+xmp:{name}\\s*=\\s*\"[^\"]*\"");
+        if (attr.Match(text) is { Success: true } a)
+            return text.Remove(a.Index, a.Length).Insert(a.Index, value is null ? "" : $" xmp:{name}=\"{Escape(value)}\"");
+
+        // 2. element form: <xmp:Label>Red</xmp:Label>
+        var element = new Regex($"<xmp:{name}>[^<]*</xmp:{name}>");
+        if (element.Match(text) is { Success: true } e)
+            return text.Remove(e.Index, e.Length).Insert(e.Index, value is null ? "" : $"<xmp:{name}>{Escape(value)}</xmp:{name}>");
+
+        // 3. not present — add as an attribute on an rdf:Description
+        return value is null ? text : InsertAttribute(text, $" xmp:{name}=\"{Escape(value)}\"");
+    }
+
+    private static string InsertAttribute(string text, string attribute)
+    {
+        var matches = Regex.Matches(text, @"<rdf:Description\b[^>]*>");
+        if (matches.Count == 0) return text;
+        // Prefer the Description that already declares the xmp namespace.
+        var chosen = matches.FirstOrDefault(m => m.Value.Contains("xmlns:xmp=")) ?? matches[0];
+        var insertion = attribute;
+        if (!chosen.Value.Contains("xmlns:xmp=")) insertion += " xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
+        int nameEnd = chosen.Index + "<rdf:Description".Length;
+        return text.Insert(nameEnd, insertion);
+    }
+
+    private static string Escape(string s) => s.Replace("&", "&amp;").Replace("\"", "&quot;").Replace("<", "&lt;");
+
+    private static string? FirstCapture(string text, params string[] patterns)
+    {
+        foreach (var p in patterns)
+        {
+            var m = Regex.Match(text, p);
+            if (m.Success && m.Groups.Count > 1) return m.Groups[1].Value;
+        }
+        return null;
+    }
+}
+
+/// <summary>Serial, coalescing sidecar writer so rapid keypresses never block the UI.</summary>
+public sealed class SidecarWriter : IDisposable
+{
+    private readonly object gate = new();
+    private Dictionary<string, (ColorLabel? Label, int Rating, bool Rejected)> pending = new();
+    private Timer? timer;
+    private bool reportedError;
+
+    /// <summary>Called (on a thread-pool thread) the first time a write fails, e.g. on a read-only card.</summary>
+    public Action<string>? OnError { get; set; }
+
+    public int DelayMilliseconds { get; init; } = 350;
+
+    public void Enqueue(string sidecar, ColorLabel? label, int rating, bool rejected)
+    {
+        lock (gate)
+        {
+            pending[sidecar] = (label, rating, rejected);
+            timer ??= new Timer(_ => Flush(), null, DelayMilliseconds, Timeout.Infinite);
+        }
+    }
+
+    public void ResetErrorState() { lock (gate) reportedError = false; }
+
+    /// <summary>Write everything queued, now. Also used at quit.</summary>
+    public void Flush()
+    {
+        Dictionary<string, (ColorLabel? Label, int Rating, bool Rejected)> jobs;
+        lock (gate)
+        {
+            jobs = pending;
+            pending = new();
+            timer?.Dispose();
+            timer = null;
+        }
+        foreach (var (path, job) in jobs)
+        {
+            try { XmpSidecar.Write(path, job.Label, job.Rating, job.Rejected); }
+            catch
+            {
+                bool report;
+                lock (gate) { report = !reportedError; reportedError = true; }
+                if (report)
+                    OnError?.Invoke("Couldn't write XMP sidecar next to the originals (read-only?). Labels are still saved inside Winnow.");
+            }
+        }
+    }
+
+    public void Dispose() => Flush();
+}

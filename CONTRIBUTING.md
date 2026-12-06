@@ -46,10 +46,11 @@ Please don't attach photos you don't have the right to share.
 
 ## Windows and other platforms
 
-A Windows version is planned and will live alongside the macOS app. The shared contract between
+The Windows version lives in [`windows/`](windows/) (C#, .NET 11, WPF). The shared contract between
 platforms is the behavior in the README: the keyboard shortcuts, the XMP sidecar format (`xmp:Label`,
-`xmp:Rating`), and the copy-never-move rules. If you want to work on it, open an issue first so we can
-agree on the approach.
+`xmp:Rating`), and the copy-never-move rules. When the two apps disagree, the macOS app is the reference.
+All logic goes in `windows/src/Winnow.Core` (cross-platform, unit-tested); `Winnow.App` is UI only.
+For anything else (Linux, say), open an issue first so we can agree on the approach.
 
 ## License
 

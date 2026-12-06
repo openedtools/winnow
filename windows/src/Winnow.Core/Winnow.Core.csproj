@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything that is not UI: runs (and is tested) on macOS, Linux and Windows. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Winnow.Core</RootNamespace>
+    <AssemblyName>Winnow.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Winnow.Core.Tests" />
+  </ItemGroup>
+</Project>

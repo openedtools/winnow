@@ -29,3 +29,31 @@ jobs:
           name: Winnow-macOS
           path: build/Winnow.app
           if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build
+        run: dotnet build Winnow.slnx -c Release
+
+      - name: Test
+        run: dotnet test Winnow.slnx -c Release --no-build
+
+      - name: Publish the app
+        run: dotnet publish src/Winnow.App/Winnow.App.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winnow-Windows
+          path: windows/publish
+          if-no-files-found: error

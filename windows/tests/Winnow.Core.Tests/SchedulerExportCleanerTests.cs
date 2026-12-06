@@ -1,0 +1,411 @@
+using Winnow.Core;
+
+namespace Winnow.Core.Tests;
+
+public class SchedulerTests
+{
+    private static async Task Until(Func<bool> condition, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline) await Task.Delay(10);
+    }
+
+    /// <summary>Newest-first within a priority is what makes scrolling feel instant.</summary>
+    [Fact]
+    public async Task HigherPriorityThenNewestRunsFirst()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        var order = new List<string>();
+        void Record(string s) { lock (order) order.Add(s); }
+
+        scheduler.Submit("blocker", 0, () => gate.Wait());          // occupies the only worker
+        await Task.Delay(100);
+        scheduler.Submit("oldLow", 0, () => Record("oldLow"));
+        scheduler.Submit("newLow", 0, () => Record("newLow"));
+        scheduler.Submit("high", 10, () => Record("high"));
+        gate.Set();
+
+        await Until(() => { lock (order) return order.Count == 3; });
+        Assert.Equal(new[] { "high", "newLow", "oldLow" }, order);
+    }
+
+    [Fact]
+    public async Task BumpRaisesAWaitingJob()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        var order = new List<string>();
+        void Record(string s) { lock (order) order.Add(s); }
+
+        scheduler.Submit("blocker", 0, () => gate.Wait());
+        await Task.Delay(100);
+        scheduler.Submit("a", 0, () => Record("a"));
+        scheduler.Submit("b", 0, () => Record("b"));
+        scheduler.Bump("a", 50);
+        gate.Set();
+
+        await Until(() => { lock (order) return order.Count == 2; });
+        Assert.Equal(new[] { "a", "b" }, order);
+    }
+
+    [Fact]
+    public async Task DuplicateKeysRunOnce()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        int count = 0;
+        scheduler.Submit("blocker", 0, () => gate.Wait());
+        await Task.Delay(100);
+        Assert.True(scheduler.Submit("x", 0, () => Interlocked.Increment(ref count)));
+        Assert.False(scheduler.Submit("x", 5, () => Interlocked.Increment(ref count)));
+        gate.Set();
+        await Task.Delay(300);
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task CancelRemovesQueuedJobs()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        int count = 0;
+        scheduler.Submit("blocker", 0, () => gate.Wait());
+        await Task.Delay(100);
+        scheduler.Submit("p|a", 0, () => Interlocked.Increment(ref count));
+        scheduler.Submit("t|b", 0, () => Interlocked.Increment(ref count));
+        var removed = scheduler.Cancel(k => k.StartsWith("p|"));
+        Assert.Equal(new[] { "p|a" }, removed);
+        gate.Set();
+        await Task.Delay(300);
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task AFailingJobDoesNotStopTheQueue()
+    {
+        var scheduler = new Scheduler(1);
+        int count = 0;
+        scheduler.Submit("boom", 0, () => throw new InvalidOperationException("nope"));
+        scheduler.Submit("fine", 0, () => Interlocked.Increment(ref count));
+        await Until(() => Volatile.Read(ref count) == 1);
+        Assert.Equal(1, count);
+    }
+}
+
+public class ExporterTests : TempDirTests
+{
+    private async Task<ExportJob> Run(IReadOnlyList<Photo> photos, string dest, ExportJob.Options? options = null)
+    {
+        var job = new ExportJob();
+        await job.StartAsync(photos, dest, options);
+        return job;
+    }
+
+    private Photo Make(string name, int bytes, ColorLabel? label = null, int rating = 0, List<string>? companions = null)
+    {
+        var path = Touch(name, bytes, Path.Combine(Dir, "src"));
+        return new Photo
+        {
+            Id = 0, Path = path, FileSize = bytes, Modified = DateTime.UtcNow, IsRaw = true,
+            Companions = companions ?? new(), Label = label, Rating = rating,
+        };
+    }
+
+    [Fact]
+    public async Task CopiesOriginalsAndLeavesThemUntouched()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 2000);
+        var dest = Path.Combine(Dir, "out");
+        var job = await Run(new[] { a, b }, dest);
+
+        Assert.Equal(ExportJob.JobState.Finished, job.State);
+        Assert.Equal(2, job.Copied);
+        Assert.Empty(job.Failures);
+        Assert.Equal(File.ReadAllBytes(a.Path), File.ReadAllBytes(Path.Combine(dest, "A.ARW")));
+        Assert.True(File.Exists(a.Path));                            // originals are never moved
+    }
+
+    [Fact]
+    public async Task CarriesPairedJpegAndStampsLabelIntoSidecar()
+    {
+        var jpg = Touch("A.JPG", 50, Path.Combine(Dir, "src"));
+        var a = Make("A.ARW", 1000, ColorLabel.Red, 3, new() { jpg });
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a }, dest);
+
+        Assert.True(File.Exists(Path.Combine(dest, "A.JPG")));
+        var values = XmpSidecar.Read(Path.Combine(dest, "A.xmp"));
+        Assert.Equal(ColorLabel.Red, values?.Label);
+        Assert.Equal(3, values?.Rating);
+    }
+
+    [Fact]
+    public async Task CanLeaveSidecarsAndPairsBehind()
+    {
+        var jpg = Touch("A.JPG", 50, Path.Combine(Dir, "src"));
+        var a = Make("A.ARW", 1000, ColorLabel.Red, 0, new() { jpg });
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a }, dest, new ExportJob.Options { IncludeSidecars = false, IncludeCompanions = false, EmbedMarks = false });
+        Assert.Equal(new[] { "A.ARW" }, Directory.GetFiles(dest).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task RunningTwiceSkipsFilesAlreadyThere()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a }, dest);
+        var second = await Run(new[] { a }, dest);
+        Assert.Equal(new[] { "A.ARW" }, Directory.GetFiles(dest).Select(Path.GetFileName));   // no duplicate A-1.ARW
+        Assert.Empty(second.Failures);
+    }
+
+    [Fact]
+    public async Task DifferentFileWithSameNameIsKeptNotOverwritten()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        Touch("A.ARW", 7, dest);                                     // someone else's A.ARW
+        await Run(new[] { a }, dest);
+        Assert.Equal(7, new FileInfo(Path.Combine(dest, "A.ARW")).Length);   // existing file untouched
+        Assert.Equal(1000, new FileInfo(Path.Combine(dest, "A-1.ARW")).Length);
+    }
+
+    [Fact]
+    public async Task ReportsProgressAndFinishes()
+    {
+        var photos = Enumerable.Range(0, 5).Select(i => Make($"P{i}.ARW", 100 + i)).ToList();
+        var dest = Path.Combine(Dir, "out");
+        var job = new ExportJob();
+        int changes = 0, finished = 0;
+        job.Changed += () => Interlocked.Increment(ref changes);
+        job.Finished += () => Interlocked.Increment(ref finished);
+        await job.StartAsync(photos, dest);
+        Assert.Equal(1, finished);
+        Assert.True(changes >= 5);
+        Assert.Equal(1.0, job.Progress);
+    }
+}
+
+public class CardCleanerTests : TempDirTests
+{
+    private sealed class FuncRemover(Action<string, DeleteMode> action) : IFileRemover
+    {
+        public void Remove(string path, DeleteMode mode) => action(path, mode);
+    }
+
+    [Fact]
+    public void FilesForPhotoIncludesJpegAndSidecar()
+    {
+        var p = RealPhoto(1, jpeg: true, sidecar: true);
+        Assert.Equal(new[] { "IMG_0001.ARW", "IMG_0001.JPG", "IMG_0001.xmp" }.OrderBy(x => x),
+                     CardCleaner.FilesFor(p).Select(Path.GetFileName).OrderBy(x => x));
+    }
+
+    [Fact]
+    public void PlanTotalsSizeAndCountsMarkedPhotos()
+    {
+        var a = RealPhoto(1, label: ColorLabel.Red); var b = RealPhoto(2, rating: 3); var c = RealPhoto(3);
+        var plan = CardCleaner.MakePlan(new[] { a, b, c });
+        Assert.Equal(3, plan.Count);
+        Assert.Equal(2, plan.Marked);
+        Assert.Equal(1001 + 1002 + 1003, plan.Bytes);
+    }
+
+    [Fact]
+    public void LeftoversNeverIncludeExportedLabeledOrRatedPhotos()
+    {
+        var kept = RealPhoto(1, label: ColorLabel.Red);
+        var labeledNotCopied = RealPhoto(2, label: ColorLabel.Blue);
+        var ratedNotCopied = RealPhoto(3, rating: 2);
+        var plain = RealPhoto(4);
+        var rejected = RealPhoto(5); rejected.Rejected = true;
+
+        var leftovers = CardCleaner.Leftovers(new[] { kept, labeledNotCopied, ratedNotCopied, plain, rejected }, new[] { kept });
+        Assert.Equal(new[] { 4, 5 }, leftovers.Select(p => p.Id));   // only plain and rejected photos are fair game
+    }
+
+    [Fact]
+    public void PermanentDeleteRemovesRawJpegAndSidecar()
+    {
+        var p = RealPhoto(1, jpeg: true, sidecar: true); var keep = RealPhoto(2, jpeg: true, sidecar: true);
+        var outcome = CardCleaner.Delete(new[] { p }, DeleteMode.Permanent, new PermanentRemover());
+        Assert.Equal(new[] { 1 }, outcome.Deleted);
+        Assert.Empty(outcome.Failures);
+        Assert.All(CardCleaner.FilesFor(keep), f => Assert.True(File.Exists(f)));   // other photos are untouched
+        Assert.False(File.Exists(p.Path));
+        Assert.False(File.Exists(p.Companions[0]));
+        Assert.False(File.Exists(XmpSidecar.PathFor(p.Path)));
+    }
+
+    [Fact]
+    public void FailedRawDeleteKeepsItsSidecarAndJpeg()
+    {
+        var p = RealPhoto(1, jpeg: true, sidecar: true);
+        var outcome = CardCleaner.Delete(new[] { p }, DeleteMode.Permanent, new FuncRemover((path, _) =>
+        {
+            if (path.EndsWith(".ARW")) throw new IOException("locked");
+            File.Delete(path);
+        }));
+        Assert.Empty(outcome.Deleted);
+        Assert.Single(outcome.Failures);
+        Assert.True(File.Exists(p.Path) && File.Exists(p.Companions[0]) && File.Exists(XmpSidecar.PathFor(p.Path)),
+                    "a photo that couldn't be deleted must keep its labels and JPEG");
+    }
+
+    [Fact]
+    public void TrashModeAsksTheRemoverForTrashNotPermanent()
+    {
+        var p = RealPhoto(1, jpeg: true);
+        var modes = new List<DeleteMode>();
+        var outcome = CardCleaner.Delete(new[] { p }, DeleteMode.Trash, new FuncRemover((_, mode) => modes.Add(mode)));   // pretend-trash: nothing touched
+        Assert.Equal(new[] { 1 }, outcome.Deleted);
+        Assert.Equal(2, modes.Count);
+        Assert.All(modes, m => Assert.Equal(DeleteMode.Trash, m));
+    }
+
+    [Fact]
+    public void OneFailureDoesNotStopTheRest()
+    {
+        var a = RealPhoto(1); var b = RealPhoto(2); var c = RealPhoto(3);
+        var outcome = CardCleaner.Delete(new[] { a, b, c }, DeleteMode.Permanent, new FuncRemover((path, _) =>
+        {
+            if (Path.GetFileName(path) == "IMG_0002.ARW") throw new IOException("locked");
+            File.Delete(path);
+        }));
+        Assert.Equal(new[] { 1, 3 }, Sorted(outcome.Deleted));
+        Assert.True(File.Exists(b.Path));
+    }
+
+    [Fact]
+    public void PermanentRemoverRefusesTrashMode()
+    {
+        var p = RealPhoto(1);
+        Assert.Throws<NotSupportedException>(() => new PermanentRemover().Remove(p.Path, DeleteMode.Trash));
+        Assert.True(File.Exists(p.Path));
+    }
+}
+
+public class LibraryDeleteAndCopyTests : TempDirTests
+{
+    [Fact]
+    public async Task DeletingRepacksIdsAndKeepsKeepers()
+    {
+        var photos = Enumerable.Range(0, 6).Select(i => RealPhoto(i, label: i < 2 ? ColorLabel.Red : null)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        lib.ToggleUnlabeledOnly();
+        lib.SelectAll();
+        await lib.DeleteAsync(lib.PhotosForDeletion(), DeleteMode.Permanent, new PermanentRemover());
+
+        Assert.Equal(new[] { "IMG_0000.ARW", "IMG_0001.ARW" }, lib.Photos.Select(p => p.Name));
+        Assert.Equal(new[] { 0, 1 }, lib.Photos.Select(p => p.Id));          // ids stay equal to list indices
+        Assert.False(lib.Filter.IsActive);                                    // the emptied Unlabeled filter is cleared so the keepers show
+        Assert.Equal(2, lib.VisibleCount);
+        Assert.Equal(2, lib.TotalCount);
+        Assert.True(File.Exists(photos[0].Path) && File.Exists(photos[1].Path));
+        Assert.False(File.Exists(photos[5].Path));
+        Assert.NotNull(lib.CursorId);
+    }
+
+    [Fact]
+    public async Task DeletingTheCursorPhotoMovesToANeighbor()
+    {
+        var photos = Enumerable.Range(0, 4).Select(i => RealPhoto(i)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        lib.Click(1, false, false);
+        await lib.DeleteAsync(new[] { photos[1] }, DeleteMode.Permanent, new PermanentRemover());
+        Assert.Equal(3, lib.Photos.Count);
+        Assert.Equal("IMG_0002.ARW", lib.CurrentPhoto?.Name);
+    }
+
+    [Fact]
+    public async Task DeleteReportsFailuresAndKeepsThosePhotosInTheList()
+    {
+        var photos = Enumerable.Range(0, 3).Select(i => RealPhoto(i)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        var remover = new FailingRemover("IMG_0001.ARW");
+        var outcome = await lib.DeleteAsync(photos, DeleteMode.Permanent, remover);
+        Assert.Single(outcome.Failures);
+        Assert.Equal(new[] { "IMG_0001.ARW" }, lib.Photos.Select(p => p.Name));
+        Assert.Contains("could not be removed", lib.Toast);
+    }
+
+    private sealed class FailingRemover(string failName) : IFileRemover
+    {
+        public void Remove(string path, DeleteMode mode)
+        {
+            if (Path.GetFileName(path) == failName) throw new IOException("in use");
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task CopyPhotosToAFolderCopiesAndRefusesTheSourceFolder()
+    {
+        var src = Path.Combine(Dir, "src");
+        RealPhoto(1, sidecar: true, folder: src); RealPhoto(2, folder: src);
+        var t = NewLibrary(0); var lib = t.Lib;
+        await lib.OpenAsync(src);
+        Assert.Equal(2, lib.TotalCount);
+        var dest = Path.Combine(Dir, "selects");
+        Directory.CreateDirectory(dest);
+
+        await lib.CopyPhotos(new[] { 0, 1 }, src);
+        Assert.Null(lib.CopyJob);                                              // dropping on the folder you're already in does nothing
+        Assert.Equal("Those photos are already in this folder", lib.Toast);
+
+        await lib.CopyPhotos(new[] { 0, 1 }, dest);
+        Assert.True(File.Exists(Path.Combine(dest, "IMG_0001.ARW")));
+        Assert.True(File.Exists(Path.Combine(dest, "IMG_0002.ARW")));
+        Assert.True(File.Exists(Path.Combine(dest, "IMG_0001.xmp")));          // sidecar comes along
+        Assert.True(File.Exists(Path.Combine(src, "IMG_0001.ARW")) && File.Exists(Path.Combine(src, "IMG_0002.ARW")));   // originals stay put
+        Assert.Contains("Copied 2 photos to selects", lib.Toast);
+    }
+}
+
+public class FolderBrowserTests : TempDirTests
+{
+    [Fact]
+    public void SubfoldersAreSortedLikeExplorerAndSkipHidden()
+    {
+        foreach (var name in new[] { "b", "a10", "a2", ".hidden", "$Recycle.Bin" })
+            Directory.CreateDirectory(Path.Combine(Dir, name));
+        Touch("file.txt");
+        Assert.Equal(new[] { "a2", "a10", "b" }, FolderBrowser.Subfolders(Dir).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public void CreateFolderSanitizesNames()
+    {
+        var path = FolderBrowser.CreateFolder("  2026/Selects  ", Dir);
+        Assert.Equal("2026-Selects", Path.GetFileName(path));
+        Assert.True(Directory.Exists(path));
+        Assert.Throws<ArgumentException>(() => FolderBrowser.CreateFolder("   ", Dir));
+        Assert.Throws<ArgumentException>(() => FolderBrowser.CreateFolder("..", Dir));
+    }
+
+    [Fact]
+    public void VolumeRootDetection()
+    {
+        var root = Path.GetPathRoot(Dir)!;
+        Assert.True(FolderBrowser.IsVolumeRoot(root));
+        Assert.False(FolderBrowser.IsVolumeRoot(Dir));
+    }
+
+    [Fact]
+    public void IsInsideKnowsParentsAndSiblings()
+    {
+        var a = Path.Combine(Dir, "a");
+        Assert.True(FolderBrowser.IsInside(Dir, a));
+        Assert.True(FolderBrowser.IsInside(a, a));
+        Assert.False(FolderBrowser.IsInside(a, Path.Combine(Dir, "ab")));
+        Assert.False(FolderBrowser.IsInside(a, Dir));
+    }
+
+    [Fact]
+    public void FavoritesOnlyListFoldersThatExist()
+    {
+        Assert.All(FolderBrowser.Favorites(), f => Assert.True(Directory.Exists(f.Path)));
+    }
+}
