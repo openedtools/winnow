@@ -17,6 +17,7 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
+            Log(args.Exception);
             services?.Library.Flash($"Something went wrong: {args.Exception.Message}", 8);
             args.Handled = true;
         };
@@ -30,6 +31,21 @@ public partial class App : Application
         if (e.Args.Length > 0) window.OpenPath(e.Args[0]);
     }
 #pragma warning restore WPF0001
+
+    /// <summary>Unhandled UI exceptions are swallowed so a bug can't close the window mid-cull, which also makes them
+    /// invisible. Keep a small log (%LOCALAPPDATA%\Winnow\winnow.log) so they can be found and reported.</summary>
+    private static void Log(Exception exception)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Winnow");
+            System.IO.Directory.CreateDirectory(dir);
+            var path = System.IO.Path.Combine(dir, "winnow.log");
+            if (System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 1_000_000) System.IO.File.Delete(path);
+            System.IO.File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {exception}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { /* logging must never throw */ }
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {
