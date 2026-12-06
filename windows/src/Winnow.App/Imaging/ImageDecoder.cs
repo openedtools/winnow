@@ -17,7 +17,8 @@ public static class ImageDecoder
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            // No IgnoreImageCache: WPF's image cache is keyed by UriSource, and with a StreamSource (no Uri)
+            // that flag throws ArgumentNullException("key") on .NET 11, so every decode failed.
             bmp.StreamSource = new MemoryStream(jpeg, writable: false);
             if (maxPixel > 0 && Math.Max(storedWidth, storedHeight) > maxPixel)
             {
@@ -47,7 +48,7 @@ public static class ImageDecoder
             int width = 0, height = 0;
             if (maxPixel > 0)
             {
-                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.None);
+                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation,BitmapCacheOption.None);
                 width = frame.PixelWidth;
                 height = frame.PixelHeight;
                 stream.Position = 0;
@@ -56,8 +57,7 @@ public static class ImageDecoder
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            bmp.StreamSource = stream;
+            bmp.StreamSource = stream;                  // no IgnoreImageCache: see FromJpegBytes
             if (maxPixel > 0 && Math.Max(width, height) > maxPixel)
             {
                 if (width >= height) bmp.DecodePixelWidth = maxPixel;
