@@ -59,10 +59,14 @@ public sealed class MainWindow : Window
         settings = services.Settings;
 
         Title = "Winnow";
-        Width = 1280;
-        Height = 820;
-        MinWidth = 860;
-        MinHeight = 560;
+        // Fit the default size to the screen: on a 1080p laptop at 125-150% scaling, 820 DIPs is taller than the
+        // work area and the status bar opened hidden behind the taskbar.
+        var work = SystemParameters.WorkArea;
+        MinWidth = Math.Min(860, work.Width);
+        MinHeight = Math.Min(560, work.Height);
+        Width = Math.Max(MinWidth, Math.Min(1280, work.Width - 40));
+        Height = Math.Max(MinHeight, Math.Min(820, work.Height - 40));
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Theme.Window;
         Foreground = Theme.Primary;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
