@@ -200,6 +200,16 @@ public sealed class SidebarView : Border
         }
     }
 
+    /// <summary>Drops the lookup entries for every row below <paramref name="item"/> before those rows are thrown away.</summary>
+    private void Forget(TreeViewItem item)
+    {
+        foreach (var child in item.Items.OfType<TreeViewItem>())
+        {
+            Forget(child);
+            nodes.Remove(child);
+        }
+    }
+
     private ContextMenu BuildMenu(TreeViewItem item, Node node)
     {
         var menu = new ContextMenu();
@@ -220,10 +230,13 @@ public sealed class SidebarView : Border
         try
         {
             FolderBrowser.CreateFolder(name, node.Path);
+            Forget(item);
             item.Items.Clear();
             item.Items.Add(Placeholder);
             LoadChildren(item);
             item.IsExpanded = true;
+            // Rebuilding the rows discarded the open folder's row if it lived under here; mark it again.
+            Reveal();
         }
         catch (Exception e)
         {
