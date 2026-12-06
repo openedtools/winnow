@@ -1,0 +1,258 @@
+import XCTest
+@testable import Winnow
+
+/// Photos backed by real files, so deletion and copying can be exercised for real (in temp dirs only).
+class RealFilesTestCase: TempDirTestCase {
+    @discardableResult
+    func realPhoto(_ id: Int, jpeg: Bool = false, sidecar: Bool = false, label: ColorLabel? = nil, rating: Int = 0,
+                   in folder: URL? = nil) throws -> Photo {
+        let name = String(format: "IMG_%04d.ARW", id)
+        let url = try touch(name, bytes: 1000 + id, in: folder)
+        var p = Photo(id: id, url: url, name: name, stem: String(name.dropLast(4)), fileSize: Int64(1000 + id),
+                      modified: Date(timeIntervalSince1970: 1_000_000 + Double(id)), isRAW: true)
+        if jpeg { p.companions = [try touch(String(format: "IMG_%04d.JPG", id), bytes: 50, in: folder)] }
+        if sidecar {
+            let xmp = XMPSidecar.url(for: url)
+            try XMPSidecar.write(to: xmp, label: .red, rating: 0, rejected: false)
+            p.sidecar = xmp
+        }
+        p.label = label; p.rating = rating
+        return p
+    }
+
+    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    func waitUntil(_ timeout: TimeInterval = 10, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+}
+
+final class CardCleanerTests: RealFilesTestCase {
+
+    func testFilesForPhotoIncludesJpegAndSidecar() throws {
+        let p = try realPhoto(1, jpeg: true, sidecar: true)
+        XCTAssertEqual(Set(CardCleaner.files(for: p).map(\.lastPathComponent)), ["IMG_0001.ARW", "IMG_0001.JPG", "IMG_0001.xmp"])
+    }
+
+    func testPlanTotalsSizeAndCountsMarkedPhotos() throws {
+        let a = try realPhoto(1, label: .red), b = try realPhoto(2, rating: 3), c = try realPhoto(3)
+        let plan = CardCleaner.plan([a, b, c])
+        XCTAssertEqual(plan.count, 3)
+        XCTAssertEqual(plan.marked, 2)
+        XCTAssertEqual(plan.bytes, 1001 + 1002 + 1003)
+    }
+
+    func testLeftoversNeverIncludeExportedLabeledOrRatedPhotos() throws {
+        let kept = try realPhoto(1, label: .red)
+        let labeledNotCopied = try realPhoto(2, label: .blue)
+        let ratedNotCopied = try realPhoto(3, rating: 2)
+        let plain = try realPhoto(4)
+        let rejected = try realPhoto(5)
+        var rej = rejected; rej.rejected = true
+
+        let leftovers = CardCleaner.leftovers(in: [kept, labeledNotCopied, ratedNotCopied, plain, rej], excluding: [kept])
+        XCTAssertEqual(leftovers.map(\.id), [4, 5], "only plain and rejected photos are fair game")
+    }
+
+    func testPermanentDeleteRemovesRawJpegAndSidecar() throws {
+        let p = try realPhoto(1, jpeg: true, sidecar: true), keep = try realPhoto(2, jpeg: true, sidecar: true)
+        let outcome = CardCleaner.delete([p], mode: .permanent)
+        XCTAssertEqual(outcome.deleted, [1])
+        XCTAssertTrue(outcome.failures.isEmpty)
+        for url in CardCleaner.files(for: keep) { XCTAssertTrue(exists(url), "other photos are untouched") }
+        XCTAssertFalse(exists(p.url)); XCTAssertFalse(exists(p.companions[0])); XCTAssertFalse(exists(XMPSidecar.url(for: p.url)))
+    }
+
+    func testFailedRawDeleteKeepsItsSidecarAndJpeg() throws {
+        let p = try realPhoto(1, jpeg: true, sidecar: true)
+        struct Boom: Error {}
+        let outcome = CardCleaner.delete([p], mode: .permanent) { url, mode in
+            if url.pathExtension == "ARW" { throw Boom() }
+            try FileManager.default.removeItem(at: url)
+        }
+        XCTAssertTrue(outcome.deleted.isEmpty)
+        XCTAssertEqual(outcome.failures.count, 1)
+        XCTAssertTrue(exists(p.url) && exists(p.companions[0]) && exists(XMPSidecar.url(for: p.url)),
+                      "a photo that couldn't be deleted must keep its labels and JPEG")
+    }
+
+    func testTrashModeAsksTheRemoverForTrashNotPermanent() throws {
+        let p = try realPhoto(1, jpeg: true)
+        var modes: [CardCleaner.Mode] = []
+        let outcome = CardCleaner.delete([p], mode: .trash) { _, mode in modes.append(mode) }   // pretend-trash: nothing touched
+        XCTAssertEqual(outcome.deleted, [1])
+        XCTAssertEqual(modes.count, 2)
+        XCTAssertTrue(modes.allSatisfy { $0 == .trash })
+    }
+
+    func testOneFailureDoesNotStopTheRest() throws {
+        let a = try realPhoto(1), b = try realPhoto(2), c = try realPhoto(3)
+        struct Boom: Error {}
+        let outcome = CardCleaner.delete([a, b, c], mode: .permanent) { url, _ in
+            if url.lastPathComponent == "IMG_0002.ARW" { throw Boom() }
+            try FileManager.default.removeItem(at: url)
+        }
+        XCTAssertEqual(outcome.deleted, [1, 3])
+        XCTAssertTrue(exists(b.url))
+    }
+}
+
+final class LibraryDeleteAndCopyTests: RealFilesTestCase {
+
+    private func library(_ photos: [Photo]) -> Library {
+        Pref.register()
+        UserDefaults.standard.set(false, forKey: "writeSidecars")
+        let lib = Library()
+        lib.photos = photos
+        lib.folderURL = dir
+        lib.recount()
+        lib.rebuildVisible(preserveCursor: false)
+        lib.setSelection([0], cursor: 0)
+        return lib
+    }
+
+    func testSelectAllSelectsTheWholeFolderNotJustTheScreen() throws {
+        let lib = library((0..<500).map { photo($0) })
+        lib.selectAll()
+        XCTAssertEqual(lib.selection.count, 500)
+        XCTAssertEqual(lib.selectionCount, 500)
+        XCTAssertEqual(lib.targetIDs.count, 500, "a label command must reach every selected photo")
+        lib.setLabel(.red)
+        XCTAssertEqual(lib.labeledCount, 500)
+    }
+
+    func testSelectAllUnderAFilterSelectsEverythingShown() throws {
+        let lib = library((0..<20).map { photo($0, label: $0 % 4 == 0 ? .green : nil) })
+        lib.toggleUnlabeledOnly()
+        XCTAssertEqual(lib.visibleCount, 15)
+        lib.selectAll()
+        XCTAssertEqual(lib.selection.count, 15)
+        XCTAssertTrue(lib.selection.allSatisfy { lib.photos[$0].label == nil })
+    }
+
+    func testUnlabeledFilterShowsTheRestAndExcludesLabeled() throws {
+        let lib = library((0..<10).map { photo($0, label: $0 < 3 ? .red : nil) })
+        XCTAssertEqual(lib.unlabeledCount, 7)
+        lib.toggleUnlabeledOnly()
+        XCTAssertEqual(lib.visibleCount, 7)
+        XCTAssertTrue(lib.visible.allSatisfy { lib.photos[$0].label == nil })
+        lib.toggleLabeledOnly()                       // switching filters replaces, not stacks
+        XCTAssertEqual(lib.visibleCount, 3)
+        XCTAssertFalse(lib.filter.onlyUnlabeled)
+    }
+
+    func testAutoAdvanceCanBeToggledOff() throws {
+        let lib = library((0..<5).map { photo($0) })
+        UserDefaults.standard.set(true, forKey: "advanceAfterLabel")
+        lib.setLabel(.red); XCTAssertEqual(lib.cursorID, 1)
+        lib.toggleAdvance()
+        XCTAssertFalse(Pref.advanceAfterLabel)
+        lib.setLabel(.red); XCTAssertEqual(lib.cursorID, 1, "stays put when auto-advance is off")
+        lib.toggleAdvance()
+        XCTAssertTrue(Pref.advanceAfterLabel)
+    }
+
+    func testDeletingRepacksIdsAndKeepsKeepers() throws {
+        let photos = try (0..<6).map { try realPhoto($0, label: $0 < 2 ? .red : nil) }
+        let lib = library(photos)
+        lib.toggleUnlabeledOnly()
+        lib.selectAll()
+        var done = false
+        lib.delete(lib.photosForDeletion, mode: .permanent) { _ in done = true }
+        waitUntil { done }
+
+        XCTAssertEqual(lib.photos.map(\.name), ["IMG_0000.ARW", "IMG_0001.ARW"])
+        XCTAssertEqual(lib.photos.map(\.id), [0, 1], "ids stay equal to array indices")
+        XCTAssertFalse(lib.filter.isActive, "the emptied Unlabeled filter is cleared so the keepers show")
+        XCTAssertEqual(lib.visibleCount, 2)
+        XCTAssertEqual(lib.totalCount, 2)
+        XCTAssertTrue(exists(photos[0].url) && exists(photos[1].url))
+        XCTAssertFalse(exists(photos[5].url))
+        XCTAssertNotNil(lib.cursorID)
+    }
+
+    func testDeletingTheCursorPhotoMovesToANeighbor() throws {
+        let photos = try (0..<4).map { try realPhoto($0) }
+        let lib = library(photos)
+        lib.click(id: 1, shift: false, command: false)
+        var done = false
+        lib.delete([photos[1]], mode: .permanent) { _ in done = true }
+        waitUntil { done }
+        XCTAssertEqual(lib.photos.count, 3)
+        XCTAssertEqual(lib.currentPhoto?.name, "IMG_0002.ARW")
+    }
+
+    func testCopyPhotosToAFolderCopiesAndRefusesTheSourceFolder() throws {
+        let src = dir.appendingPathComponent("src")
+        let a = try realPhoto(1, sidecar: true, in: src), b = try realPhoto(2, in: src)
+        let lib = library([a, b]); lib.photos[0].id = 0; lib.photos[1].id = 1
+        lib.folderURL = src
+        let dest = dir.appendingPathComponent("selects", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        lib.copyPhotos(ids: [0, 1], to: src)
+        XCTAssertNil(lib.copyJob, "dropping on the folder you're already in does nothing")
+
+        lib.copyPhotos(ids: [0, 1], to: dest)
+        waitUntil { lib.copyJob == nil }
+        XCTAssertTrue(exists(dest.appendingPathComponent("IMG_0001.ARW")))
+        XCTAssertTrue(exists(dest.appendingPathComponent("IMG_0002.ARW")))
+        XCTAssertTrue(exists(dest.appendingPathComponent("IMG_0001.xmp")), "sidecar comes along")
+        XCTAssertTrue(exists(a.url) && exists(b.url), "originals stay put")
+    }
+}
+
+final class FolderBrowserTests: RealFilesTestCase {
+
+    func testSubfoldersAreSortedLikeFinderAndSkipHiddenAndPackages() throws {
+        for name in ["b", "a10", "a2", ".hidden", "Thing.app"] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try touch("file.txt")
+        let names = FolderBrowser.subfolders(of: dir).map(\.lastPathComponent)
+        XCTAssertEqual(names, ["a2", "a10", "b"])
+    }
+
+    func testCreateFolderSanitizesNames() throws {
+        let url = try FolderBrowser.createFolder(named: "  2026/Selects  ", in: dir)
+        XCTAssertEqual(url.lastPathComponent, "2026-Selects")
+        XCTAssertTrue(exists(url))
+        XCTAssertThrowsError(try FolderBrowser.createFolder(named: "   ", in: dir))
+        XCTAssertThrowsError(try FolderBrowser.createFolder(named: "..", in: dir))
+    }
+
+    func testVolumeRootDetection() {
+        XCTAssertTrue(FolderBrowser.isVolumeRoot(URL(fileURLWithPath: "/Volumes/Untitled")))
+        XCTAssertTrue(FolderBrowser.isVolumeRoot(URL(fileURLWithPath: "/")))
+        XCTAssertFalse(FolderBrowser.isVolumeRoot(URL(fileURLWithPath: "/Volumes/Untitled/DCIM")))
+        XCTAssertFalse(FolderBrowser.isVolumeRoot(URL(fileURLWithPath: NSHomeDirectory())))
+    }
+
+    func testRevealExpandsDownToTheOpenFolder() throws {
+        let deep = dir.appendingPathComponent("2026/Iceland/Day1", isDirectory: true)
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        let model = SidebarModel()
+        model.favorites = [FolderNode(url: dir, title: "Root")]
+        model.reveal(deep)
+
+        let root = model.favorites[0]
+        XCTAssertTrue(root.isExpanded)
+        let year = try XCTUnwrap(root.children?.first)
+        XCTAssertEqual(year.title, "2026"); XCTAssertTrue(year.isExpanded)
+        let trip = try XCTUnwrap(year.children?.first)
+        XCTAssertEqual(trip.title, "Iceland"); XCTAssertTrue(trip.isExpanded)
+        XCTAssertEqual(trip.children?.first?.title, "Day1")
+    }
+
+    func testExportJobCallsOnFinish() throws {
+        let p = try realPhoto(1)
+        let job = ExportJob()
+        var finished = false
+        job.onFinish = { finished = true }
+        job.start(photos: [p], to: dir.appendingPathComponent("out"), options: .init())
+        waitUntil { finished }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(job.copied, 1)
+    }
+}

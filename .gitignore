@@ -1,0 +1,35 @@
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+xcuserdata/
+DerivedData/
+*.xcscmblueprint
+
+# App bundle produced by scripts/build-app.sh
+build/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Never commit photos or sidecars used while testing
+*.ARW
+*.CR2
+*.CR3
+*.NEF
+*.RAF
+*.DNG
+*.ORF
+*.RW2
+*.xmp
+
+# Local scratch
+*.log

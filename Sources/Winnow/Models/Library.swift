@@ -1,0 +1,649 @@
+import Foundation
+import AppKit
+import Observation
+
+enum ViewMode { case grid, loupe }
+
+enum SortKey: String, CaseIterable, Identifiable {
+    case name = "File Name"
+    case captureTime = "Capture Time"
+    case modified = "Date Modified"
+    var id: String { rawValue }
+}
+
+struct PhotoFilter: Equatable {
+    var colors: Set<ColorLabel> = []
+    var onlyLabeled = false
+    var onlyUnlabeled = false
+    var minRating = 0
+    var hideRejected = false
+
+    var isActive: Bool {
+        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected
+    }
+
+    func matches(_ p: Photo) -> Bool {
+        if hideRejected && p.rejected { return false }
+        if p.rating < minRating { return false }
+        if !colors.isEmpty { return p.label.map(colors.contains) ?? false }
+        if onlyLabeled && p.label == nil { return false }
+        if onlyUnlabeled && p.label != nil { return false }
+        return true
+    }
+}
+
+/// The grid view implements this so the model can tell it exactly what changed
+/// (no SwiftUI diffing on a 5,000-photo folder).
+protocol GridEventSink: AnyObject {
+    func libraryReloaded()
+    func libraryItemsChanged(_ ids: [Int])
+    func librarySelectionChanged(_ ids: Set<Int>, scrollToCursor: Bool)
+}
+
+@Observable
+final class Library {
+    static let shared: Library = {
+        let library = Library()
+        SidecarWriter.shared.onError = { [weak library] message in library?.flash(message, duration: 6) }
+        return library
+    }()
+
+    // MARK: Observed state (drives SwiftUI)
+    var folderURL: URL?
+    var isScanning = false
+    var viewMode: ViewMode = .grid
+    var filter = PhotoFilter()
+    var sort: SortKey = .name
+    var totalCount = 0
+    var visibleCount = 0
+    var selectionCount = 0
+    var cursorID: Int?
+    /// Bumped whenever the cursor photo's data changes (labels, metadata) so the inspector refreshes.
+    var revision = 0
+    var labelCounts: [ColorLabel: Int] = [:]
+    var labeledCount = 0
+    var rejectedCount = 0
+    var toast: String?
+    var zoomed = false
+    var fullLoading = false
+    var thumbsDone = 0
+    var metaDone = 0
+    var currentExif: ExifDetail?
+    var showShortcuts = false
+    var showExport = false
+    var canUndo = false
+    var canRedo = false
+    var unlabeledCount = 0
+    /// A drag-to-folder copy that is running (or just finished).
+    var copyJob: ExportJob?
+
+    // MARK: Plain state
+    @ObservationIgnored var photos: [Photo] = []
+    @ObservationIgnored private(set) var visible: [Int] = []
+    @ObservationIgnored private(set) var posByID: [Int: Int] = [:]
+    @ObservationIgnored private(set) var selection: Set<Int> = []
+    @ObservationIgnored var columns = 1
+    @ObservationIgnored weak var grid: GridEventSink?
+    @ObservationIgnored weak var mainWindow: NSWindow?
+
+    /// Photos being dragged out of the grid right now (so the sidebar knows what a drop means).
+    @ObservationIgnored var dragIDs: [Int] = []
+    @ObservationIgnored private(set) var deepFallback = true
+    @ObservationIgnored private var anchor: Int?
+    @ObservationIgnored private var scanGeneration = 0
+    @ObservationIgnored private var thumbsFinished = 0
+    @ObservationIgnored private var metaFinished = 0
+    @ObservationIgnored private var toastWork: DispatchWorkItem?
+
+    private struct MarkChange { let id: Int; let before: MarkState; let after: MarkState }
+    @ObservationIgnored private var undoStack: [[MarkChange]] = []
+    @ObservationIgnored private var redoStack: [[MarkChange]] = []
+
+    private let pipeline = ImagePipeline.shared
+
+    init() {}
+
+    var hasFolder: Bool { folderURL != nil }
+    var hasPhotos: Bool { !photos.isEmpty }
+
+    var currentPhoto: Photo? {
+        guard let id = cursorID, photos.indices.contains(id) else { return nil }
+        return photos[id]
+    }
+
+    var folderTitle: String { folderURL?.lastPathComponent ?? "Winnow" }
+
+    // MARK: - Opening folders
+
+    /// - Parameter deepFallback: if the folder holds no photos itself, look inside its subfolders
+    ///   (right for a card root or DCIM; wrong for browsing Home, so the sidebar turns it off).
+    func open(_ url: URL, selecting fileName: String? = nil, deepFallback: Bool = true) {
+        self.deepFallback = deepFallback
+        isScanning = true
+        folderURL = url
+        Recents.add(url)
+        scanGeneration += 1
+        let generation = scanGeneration
+        let recursive = Pref.includeSubfolders
+        let deepFallback = deepFallback
+        SidecarWriter.shared.resetErrorState()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found = FolderScanner.scan(url, recursive: recursive)
+            // A card root or DCIM folder has no photos of its own — look one level deeper.
+            if found.isEmpty && !recursive && deepFallback { found = FolderScanner.scan(url, recursive: true) }
+            DispatchQueue.main.async {
+                guard generation == self.scanGeneration else { return }
+                self.finishOpen(found, selecting: fileName)
+            }
+        }
+    }
+
+    func reload() { if let url = folderURL { open(url, deepFallback: deepFallback) } }
+
+    func closeFolder() {
+        scanGeneration += 1
+        pipeline.resetForNewFolder()
+        photos = []
+        folderURL = nil
+        filter = PhotoFilter()
+        viewMode = .grid
+        zoomed = false
+        recount()
+        rebuildVisible(preserveCursor: false)
+        setSelection([], cursor: nil, scroll: false)
+    }
+
+    private func finishOpen(_ found: [Photo], selecting fileName: String?) {
+        pipeline.resetForNewFolder()
+        photos = found
+        undoStack = []; redoStack = []
+        updateUndoFlags()
+        thumbsFinished = 0; thumbsDone = 0
+        metaFinished = 0; metaDone = 0
+        zoomed = false
+        viewMode = .grid
+        selection = []; anchor = nil; cursorID = nil
+        recount()
+        rebuildVisible(preserveCursor: false)
+
+        let start = fileName.flatMap { name in found.first(where: { $0.name == name })?.id } ?? visible.first
+        if let start { anchor = start; setSelection([start], cursor: start) } else { setSelection([], cursor: nil, scroll: false) }
+        isScanning = false
+        startBackgroundWork()
+    }
+
+    private func startBackgroundWork() {
+        let ids = visible
+        // Cache the whole folder at background priority; anything on screen jumps the queue.
+        for id in ids {
+            let photo = photos[id]
+            pipeline.loadThumbnail(photo, priority: Priority.background) { [weak self] _ in
+                guard let self else { return }
+                self.thumbsFinished += 1
+                if self.thumbsFinished % 8 == 0 || self.thumbsFinished == self.totalCount { self.thumbsDone = self.thumbsFinished }
+                self.grid?.libraryItemsChanged([id])
+            }
+            pipeline.loadMeta(photo, priority: Priority.background) { [weak self] meta in
+                guard let self, self.photos.indices.contains(id), self.photos[id].url == photo.url else { return }
+                if let meta {
+                    self.photos[id].captured = meta.captured
+                    self.photos[id].pixelSize = meta.size
+                }
+                self.metaFinished += 1
+                if self.metaFinished % 16 == 0 || self.metaFinished == self.totalCount { self.metaDone = self.metaFinished }
+                if id == self.cursorID { self.revision += 1 }
+                if self.metaFinished == self.totalCount, self.sort == .captureTime {
+                    self.rebuildVisible(preserveCursor: true, scroll: false)
+                }
+            }
+        }
+    }
+
+    // MARK: - Visible list (filter + sort)
+
+    func setFilter(_ new: PhotoFilter) {
+        guard new != filter else { return }
+        filter = new
+        rebuildVisible(preserveCursor: true)
+    }
+
+    func setSort(_ key: SortKey) {
+        sort = key
+        rebuildVisible(preserveCursor: true)
+    }
+
+    func rebuildVisible(preserveCursor: Bool, scroll: Bool = true) {
+        let oldPos = cursorID.flatMap { posByID[$0] }
+        var ids = photos.indices.filter { filter.matches(photos[$0]) }
+        switch sort {
+        case .name: break
+        case .captureTime:
+            ids.sort {
+                let a = photos[$0], b = photos[$1]
+                return a.sortDate == b.sortDate ? a.name.localizedStandardCompare(b.name) == .orderedAscending : a.sortDate < b.sortDate
+            }
+        case .modified:
+            ids.sort { photos[$0].modified < photos[$1].modified }
+        }
+        visible = ids
+        posByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        visibleCount = ids.count
+
+        let kept = selection.filter { posByID[$0] != nil }
+        var cursor = cursorID
+        if let c = cursor, posByID[c] == nil {
+            // The cursor photo was filtered out: land on whatever now sits at its old position.
+            cursor = ids.isEmpty ? nil : ids[min(oldPos ?? 0, ids.count - 1)]
+            selection = cursor.map { [$0] } ?? []
+        } else if !preserveCursor && cursor == nil {
+            cursor = ids.first
+            selection = cursor.map { [$0] } ?? []
+        } else {
+            selection = kept
+        }
+        if cursor != cursorID { cursorID = cursor; cursorChanged() }
+        selectionCount = selection.count
+        grid?.libraryReloaded()
+        if let c = cursorID { grid?.librarySelectionChanged([c], scrollToCursor: scroll) }
+    }
+
+    func recount() {
+        var counts: [ColorLabel: Int] = [:]
+        var labeled = 0, rejected = 0
+        for p in photos {
+            if let l = p.label { counts[l, default: 0] += 1; labeled += 1 }
+            if p.rejected { rejected += 1 }
+        }
+        labelCounts = counts
+        labeledCount = labeled
+        unlabeledCount = photos.count - labeled
+        rejectedCount = rejected
+        totalCount = photos.count
+    }
+
+    func position(of id: Int) -> Int? { posByID[id] }
+
+    // MARK: - Selection & navigation
+
+    func setSelection(_ new: Set<Int>, cursor newCursor: Int?, scroll: Bool = true) {
+        let old = selection
+        let oldCursor = cursorID
+        selection = new
+        cursorID = newCursor
+        selectionCount = new.count
+        var changed = old.symmetricDifference(new)
+        if let c = oldCursor { changed.insert(c) }
+        if let c = newCursor { changed.insert(c) }
+        grid?.librarySelectionChanged(changed, scrollToCursor: scroll && newCursor != oldCursor)
+        if newCursor != oldCursor { cursorChanged() }
+    }
+
+    private func cursorChanged() {
+        revision += 1
+        currentExif = nil
+        guard let photo = currentPhoto else { return }
+        let id = photo.id
+        pipeline.loadExif(photo) { [weak self] detail in
+            guard let self, self.cursorID == id else { return }
+            self.currentExif = detail
+            if let size = detail?.size, size != .zero, self.photos[id].pixelSize != size { self.photos[id].pixelSize = size }
+        }
+    }
+
+    func click(id: Int, shift: Bool, command: Bool) {
+        if shift, let a = anchor ?? cursorID, let ap = posByID[a], let p = posByID[id] {
+            setSelection(Set(visible[min(ap, p)...max(ap, p)]), cursor: id)
+        } else if command {
+            var s = selection
+            if s.contains(id) {
+                s.remove(id)
+                let next = s.max(by: { (posByID[$0] ?? 0) < (posByID[$1] ?? 0) })
+                setSelection(s, cursor: next)
+            } else {
+                s.insert(id)
+                setSelection(s, cursor: id)
+            }
+            anchor = id
+        } else {
+            anchor = id
+            setSelection([id], cursor: id)
+        }
+    }
+
+    /// Keep the multi-selection, but make `id` the cursor (clicking inside a selection to start a drag).
+    func setCursorKeepingSelection(_ id: Int) {
+        setSelection(selection, cursor: id, scroll: false)
+    }
+
+    func selectAll() {
+        guard !visible.isEmpty else { return }
+        setSelection(Set(visible), cursor: cursorID ?? visible.first, scroll: false)
+        flash(visible.count == totalCount ? "Selected all \(visible.count) photos" : "Selected all \(visible.count) shown photos")
+    }
+
+    func deselectAll() {
+        setSelection(cursorID.map { [$0] } ?? [], cursor: cursorID, scroll: false)
+    }
+
+    func setSelectionFromRubberBand(_ ids: Set<Int>) {
+        let cursor = ids.contains(cursorID ?? -1) ? cursorID : ids.min(by: { (posByID[$0] ?? 0) < (posByID[$1] ?? 0) })
+        setSelection(ids, cursor: cursor, scroll: false)
+    }
+
+    func moveCursor(by delta: Int, extend: Bool = false) {
+        guard !visible.isEmpty else { return }
+        let current = cursorID.flatMap { posByID[$0] } ?? (delta >= 0 ? -1 : visible.count)
+        let target = max(0, min(visible.count - 1, current + delta))
+        goto(position: target, extend: extend)
+    }
+
+    func moveRow(_ rows: Int, extend: Bool = false) {
+        guard !visible.isEmpty, let c = cursorID, let current = posByID[c] else { moveCursor(by: rows > 0 ? 1 : -1); return }
+        var target = current + rows * columns
+        if target < 0 { return }                                   // already on the first row
+        if target >= visible.count {
+            let lastRow = (visible.count - 1) / columns
+            if current / columns >= lastRow { return }             // already on the last row
+            target = visible.count - 1
+        }
+        goto(position: target, extend: extend)
+    }
+
+    func jump(toFirst: Bool, extend: Bool = false) {
+        guard !visible.isEmpty else { return }
+        goto(position: toFirst ? 0 : visible.count - 1, extend: extend)
+    }
+
+    private func goto(position: Int, extend: Bool) {
+        let id = visible[position]
+        if extend {
+            let a = anchor ?? cursorID ?? id
+            let ap = posByID[a] ?? position
+            anchor = a
+            setSelection(Set(visible[min(ap, position)...max(ap, position)]), cursor: id)
+        } else {
+            anchor = id
+            setSelection([id], cursor: id)
+        }
+    }
+
+    /// Photos the next label/rating/reject command applies to.
+    var targetIDs: [Int] {
+        if selection.count > 1 { return selection.sorted { (posByID[$0] ?? 0) < (posByID[$1] ?? 0) } }
+        if let c = cursorID { return [c] }
+        return []
+    }
+
+    /// Ids on either side of the cursor, nearest first — what the loupe pre-loads.
+    func neighborIDs(radius: Int) -> [Int] {
+        guard let c = cursorID, let pos = posByID[c] else { return [] }
+        var out: [Int] = []
+        for d in 1...max(1, radius) {
+            if pos + d < visible.count { out.append(visible[pos + d]) }
+            if pos - d >= 0 { out.append(visible[pos - d]) }
+        }
+        return out
+    }
+
+    // MARK: - Marking (label / rating / reject) with undo
+
+    func setLabel(_ label: ColorLabel?, toggle: Bool = true) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return }
+        let allHave = label != nil && ids.allSatisfy { photos[$0].label == label }
+        let new = (toggle && allHave) ? nil : label
+        let oldPos = cursorID.flatMap { posByID[$0] }
+        applyMarks(ids) { $0.label = new }
+        flash(markMessage(new.map { $0.name } ?? "Label cleared", count: ids.count))
+        advanceIfWanted(from: oldPos, count: ids.count)
+    }
+
+    func setRating(_ rating: Int, toggle: Bool = true) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return }
+        let allHave = rating > 0 && ids.allSatisfy { photos[$0].rating == rating && !photos[$0].rejected }
+        let new = (toggle && allHave) ? 0 : rating
+        let oldPos = cursorID.flatMap { posByID[$0] }
+        applyMarks(ids) { $0.rating = new; if new > 0 { $0.rejected = false } }
+        flash(markMessage(new == 0 ? "Rating cleared" : String(repeating: "★", count: new), count: ids.count))
+        advanceIfWanted(from: oldPos, count: ids.count)
+    }
+
+    func toggleReject() {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return }
+        let allRejected = ids.allSatisfy { photos[$0].rejected }
+        let oldPos = cursorID.flatMap { posByID[$0] }
+        applyMarks(ids) { $0.rejected = !allRejected }
+        flash(markMessage(allRejected ? "Un-rejected" : "Rejected", count: ids.count))
+        advanceIfWanted(from: oldPos, count: ids.count)
+    }
+
+    private func markMessage(_ text: String, count: Int) -> String {
+        count > 1 ? "\(text) · \(count) photos" : text
+    }
+
+    private func advanceIfWanted(from oldPos: Int?, count: Int) {
+        guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID else { return }
+        // If a filter just removed this photo, the cursor already landed on the next one.
+        guard let p = posByID[cursor], p == oldPos else { return }
+        if p + 1 < visible.count { moveCursor(by: 1) }
+    }
+
+    private func applyMarks(_ ids: [Int], _ mutate: (inout Photo) -> Void) {
+        var changes: [MarkChange] = []
+        for id in ids {
+            let before = photos[id].markState
+            mutate(&photos[id])
+            let after = photos[id].markState
+            if before != after { changes.append(MarkChange(id: id, before: before, after: after)) }
+        }
+        guard !changes.isEmpty else { return }
+        undoStack.append(changes)
+        if undoStack.count > 500 { undoStack.removeFirst() }
+        redoStack.removeAll()
+        updateUndoFlags()
+        marksDidChange(changes.map(\.id))
+    }
+
+    func undo() {
+        guard let changes = undoStack.popLast() else { return }
+        redoStack.append(changes)
+        replay(changes, forward: false, verb: "Undo")
+    }
+
+    func redo() {
+        guard let changes = redoStack.popLast() else { return }
+        undoStack.append(changes)
+        replay(changes, forward: true, verb: "Redo")
+    }
+
+    private func replay(_ changes: [MarkChange], forward: Bool, verb: String) {
+        for c in changes { photos[c.id].markState = forward ? c.after : c.before }
+        updateUndoFlags()
+        marksDidChange(changes.map(\.id))
+        if let first = changes.first, posByID[first.id] != nil {
+            setSelection(Set(changes.map(\.id).filter { posByID[$0] != nil }), cursor: first.id)
+        }
+        flash("\(verb) · \(changes.count) photo\(changes.count == 1 ? "" : "s")")
+    }
+
+    private func updateUndoFlags() { canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty }
+
+    private func marksDidChange(_ ids: [Int]) {
+        for id in ids { persist(id) }
+        recount()
+        revision += 1
+        if filter.isActive { rebuildVisible(preserveCursor: true) } else { grid?.libraryItemsChanged(ids) }
+    }
+
+    private func persist(_ id: Int) {
+        let p = photos[id]
+        MarkStore.shared.set(p.markState, for: p.fingerprint)
+        if Pref.writeSidecars {
+            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url),
+                                         label: p.label, rating: p.rating, rejected: p.rejected)
+        }
+    }
+
+    // MARK: - Filters
+
+    func toggleColorFilter(_ label: ColorLabel) {
+        var f = filter
+        f.onlyLabeled = false; f.onlyUnlabeled = false
+        if f.colors.contains(label) { f.colors.remove(label) } else { f.colors.insert(label) }
+        setFilter(f)
+    }
+
+    func toggleLabeledOnly() {
+        var f = filter
+        f.colors = []; f.onlyUnlabeled = false
+        f.onlyLabeled.toggle()
+        setFilter(f)
+        flash(f.onlyLabeled ? "Showing labeled photos only" : "Showing all photos")
+    }
+
+    /// The photos you did *not* label — what's left to review or clear off the card.
+    func toggleUnlabeledOnly() {
+        var f = filter
+        f.colors = []; f.onlyLabeled = false
+        f.onlyUnlabeled.toggle()
+        setFilter(f)
+        flash(f.onlyUnlabeled ? "Showing unlabeled photos only" : "Showing all photos")
+    }
+
+    func toggleAdvance() {
+        Pref.advanceAfterLabel.toggle()
+        flash(Pref.advanceAfterLabel ? "Auto-advance on" : "Auto-advance off")
+    }
+
+    func clearFilters() { setFilter(PhotoFilter()) }
+
+    // MARK: - Copy to a folder (sidebar drops)
+
+    /// Copy photos into `folder` (verified, never overwriting, sidecars along) with a progress toast.
+    func copyPhotos(ids: [Int], to folder: URL) {
+        let chosen = ids.filter { photos.indices.contains($0) }.map { photos[$0] }
+        guard !chosen.isEmpty else { return }
+        if let running = copyJob, running.state == .running { flash("Still copying — one moment"); return }
+        if folder.standardizedFileURL == folderURL?.standardizedFileURL { flash("Those photos are already in this folder"); return }
+
+        let job = ExportJob()
+        copyJob = job
+        let name = folder.lastPathComponent
+        job.onFinish = { [weak self, weak job] in
+            guard let self, let job else { return }
+            let failed = job.failures.count
+            if job.state == .cancelled { self.flash("Copy stopped") }
+            else if failed > 0 { self.flash("Copied \(job.copied) to \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
+            else { self.flash("Copied \(job.copied) photo\(job.copied == 1 ? "" : "s") to \(name)", duration: 2.5) }
+            self.copyJob = nil
+        }
+        job.start(photos: chosen, to: folder, options: ExportJob.Options())
+    }
+
+    // MARK: - Deleting from disk
+
+    /// Photos a delete command would act on: the selection (or the cursor photo).
+    var photosForDeletion: [Photo] { targetIDs.map { photos[$0] } }
+
+    /// Remove photos from the list after their files are gone and re-pack ids.
+    func removePhotos(ids deleted: Set<Int>) {
+        guard !deleted.isEmpty else { return }
+        let oldPos = cursorID.flatMap { posByID[$0] } ?? 0
+        let survivors = photos.filter { !deleted.contains($0.id) }
+        photos = survivors.enumerated().map { index, photo in var p = photo; p.id = index; return p }
+        undoStack = []; redoStack = []
+        updateUndoFlags()
+        thumbsFinished = min(thumbsFinished, photos.count); thumbsDone = thumbsFinished
+        metaFinished = min(metaFinished, photos.count); metaDone = metaFinished
+        selection = []; anchor = nil; cursorID = nil
+        recount()
+        rebuildVisible(preserveCursor: false)
+        if visible.isEmpty && !photos.isEmpty { clearFilters() }       // e.g. the Unlabeled filter just emptied
+        if let target = visible.isEmpty ? nil : visible[min(oldPos, visible.count - 1)] {
+            anchor = target
+            setSelection([target], cursor: target)
+        } else {
+            setSelection([], cursor: nil, scroll: false)
+        }
+        grid?.libraryReloaded()
+    }
+
+    /// Delete `photos`' files, then drop them from the grid. Reports the outcome in a toast.
+    func delete(_ photos: [Photo], mode: CardCleaner.Mode, completion: ((CardCleaner.Outcome) -> Void)? = nil) {
+        guard !photos.isEmpty else { return }
+        flash("Deleting \(photos.count) photo\(photos.count == 1 ? "" : "s")…", duration: 30)
+        SidecarWriter.shared.flush()                                   // no half-written sidecars racing the delete
+        CardCleaner.run(photos, mode: mode, progress: { _, _ in }) { [weak self] outcome in
+            guard let self else { return }
+            self.removePhotos(ids: outcome.deleted)
+            let size = ByteCountFormatter.string(fromByteCount: outcome.bytes, countStyle: .file)
+            let verb = mode == .trash ? "Moved" : "Deleted"
+            if outcome.failures.isEmpty {
+                self.flash("\(verb) \(outcome.deleted.count) photo\(outcome.deleted.count == 1 ? "" : "s") · \(size)", duration: 3)
+            } else {
+                self.flash("\(verb) \(outcome.deleted.count) · \(outcome.failures.count) could not be removed (\(outcome.failures[0]))", duration: 8)
+            }
+            completion?(outcome)
+        }
+    }
+
+    // MARK: - Export / Finder helpers
+
+    var exportSelectionCount: Int { selection.count > 1 ? selection.count : 0 }
+
+    func photosForExport(selectedOnly: Bool) -> [Photo] {
+        let ids = selectedOnly ? targetIDs : visible
+        return ids.map { photos[$0] }
+    }
+
+    /// Every file that should travel with a photo when it's dragged or copied.
+    func filesToTransfer(for p: Photo, includeSidecar: Bool = true, includeCompanions: Bool = true) -> [URL] {
+        var urls = [p.url]
+        if includeCompanions { urls += p.companions }
+        if includeSidecar {
+            let sidecar = p.sidecar ?? XMPSidecar.url(for: p.url)
+            if FileManager.default.fileExists(atPath: sidecar.path) { urls.append(sidecar) }
+        }
+        return urls
+    }
+
+    func revealInFinder() {
+        let urls = targetIDs.map { photos[$0].url }
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    func openInDefaultApp() {
+        for id in targetIDs.prefix(10) { NSWorkspace.shared.open(photos[id].url) }
+    }
+
+    // MARK: - Mode
+
+    func toggleLoupe() {
+        guard hasPhotos else { return }
+        viewMode = viewMode == .grid ? .loupe : .grid
+        if viewMode == .grid { zoomed = false }
+    }
+
+    func showGrid() { viewMode = .grid; zoomed = false }
+    func showLoupe() { if hasPhotos { viewMode = .loupe } }
+
+    func toggleZoom() {
+        guard hasPhotos else { return }
+        if viewMode == .grid { viewMode = .loupe }
+        zoomed.toggle()
+    }
+
+    // MARK: - Toast
+
+    func flash(_ message: String, duration: TimeInterval = 1.4) {
+        toast = message
+        toastWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.toast = nil }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+}

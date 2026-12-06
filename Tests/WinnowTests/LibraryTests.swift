@@ -1,0 +1,185 @@
+import XCTest
+@testable import Winnow
+
+final class LibraryTests: TempDirTestCase {
+
+    private func makeLibrary(count: Int = 10, advance: Bool = false, sidecars: Bool = false) -> Library {
+        Pref.register()
+        UserDefaults.standard.set(advance, forKey: "advanceAfterLabel")
+        UserDefaults.standard.set(sidecars, forKey: "writeSidecars")
+        let lib = Library()
+        lib.photos = (0..<count).map { photo($0) }
+        lib.rebuildVisible(preserveCursor: false)
+        lib.setSelection([0], cursor: 0)
+        return lib
+    }
+
+    // MARK: navigation
+
+    func testArrowNavigationClampsAtTheEnds() {
+        let lib = makeLibrary(count: 3)
+        lib.moveCursor(by: -1); XCTAssertEqual(lib.cursorID, 0)
+        lib.moveCursor(by: 1); lib.moveCursor(by: 1); lib.moveCursor(by: 1)
+        XCTAssertEqual(lib.cursorID, 2)
+    }
+
+    func testShiftExtendsAndShrinksSelection() {
+        let lib = makeLibrary()
+        lib.moveCursor(by: 1, extend: true); lib.moveCursor(by: 1, extend: true)
+        XCTAssertEqual(lib.selection, [0, 1, 2])
+        lib.moveCursor(by: -1, extend: true)
+        XCTAssertEqual(lib.selection, [0, 1])
+    }
+
+    func testRowNavigationUsesColumnCount() {
+        let lib = makeLibrary(count: 10)
+        lib.columns = 4
+        lib.moveRow(1); XCTAssertEqual(lib.cursorID, 4)
+        lib.moveRow(1); XCTAssertEqual(lib.cursorID, 8)
+        lib.moveRow(1); XCTAssertEqual(lib.cursorID, 8, "last row — stays put")
+        lib.moveRow(-1); XCTAssertEqual(lib.cursorID, 4)
+        lib.moveRow(-1); lib.moveRow(-1); XCTAssertEqual(lib.cursorID, 0, "first row — stays put")
+    }
+
+    func testShiftClickSelectsRangeAndCommandClickToggles() {
+        let lib = makeLibrary()
+        lib.click(id: 2, shift: false, command: false)
+        lib.click(id: 5, shift: true, command: false)
+        XCTAssertEqual(lib.selection, [2, 3, 4, 5])
+        lib.click(id: 9, shift: false, command: true)
+        XCTAssertTrue(lib.selection.contains(9))
+        lib.click(id: 3, shift: false, command: true)
+        XCTAssertFalse(lib.selection.contains(3))
+    }
+
+    // MARK: labeling
+
+    func testPressingTheSameLabelTwiceClearsIt() {
+        let lib = makeLibrary()
+        lib.setLabel(.red); XCTAssertEqual(lib.photos[0].label, .red)
+        lib.setLabel(.red); XCTAssertNil(lib.photos[0].label)
+        lib.setLabel(.red); lib.setLabel(.blue)
+        XCTAssertEqual(lib.photos[0].label, .blue, "a different color replaces it")
+    }
+
+    func testLabelsApplyToWholeSelection() {
+        let lib = makeLibrary()
+        lib.click(id: 1, shift: false, command: false)
+        lib.click(id: 3, shift: true, command: false)
+        lib.setLabel(.green)
+        XCTAssertEqual([1, 2, 3].map { lib.photos[$0].label }, [.green, .green, .green])
+        XCTAssertNil(lib.photos[0].label)
+        XCTAssertEqual(lib.labeledCount, 3)
+        XCTAssertEqual(lib.labelCounts[.green], 3)
+    }
+
+    func testAdvanceMovesToNextPhotoOnlyForSinglePhotoLabels() {
+        let lib = makeLibrary(advance: true)
+        lib.setLabel(.red)
+        XCTAssertEqual(lib.cursorID, 1)
+        lib.click(id: 3, shift: false, command: false)
+        lib.click(id: 5, shift: true, command: false)
+        lib.setLabel(.blue)
+        XCTAssertEqual(lib.cursorID, 5, "multi-selection labeling must not advance")
+    }
+
+    func testAdvanceStopsAtTheLastPhoto() {
+        let lib = makeLibrary(count: 2, advance: true)
+        lib.setLabel(.red); lib.setLabel(.red)
+        XCTAssertEqual(lib.cursorID, 1)
+    }
+
+    func testRatingAndRejectInteract() {
+        let lib = makeLibrary()
+        lib.setRating(4); XCTAssertEqual(lib.photos[0].rating, 4)
+        lib.setRating(4); XCTAssertEqual(lib.photos[0].rating, 0, "same rating toggles off")
+        lib.setRating(3); lib.toggleReject()
+        XCTAssertTrue(lib.photos[0].rejected)
+        lib.setRating(5)
+        XCTAssertFalse(lib.photos[0].rejected, "rating a rejected photo un-rejects it")
+    }
+
+    // MARK: undo
+
+    func testUndoAndRedoRestoreExactPreviousState() {
+        let lib = makeLibrary()
+        lib.setLabel(.red); lib.setLabel(.blue); lib.setRating(2)
+        lib.undo(); XCTAssertEqual(lib.photos[0].rating, 0)
+        lib.undo(); XCTAssertEqual(lib.photos[0].label, .red)
+        lib.undo(); XCTAssertNil(lib.photos[0].label)
+        XCTAssertFalse(lib.canUndo)
+        lib.redo(); XCTAssertEqual(lib.photos[0].label, .red)
+        XCTAssertTrue(lib.canRedo)
+        lib.setLabel(.green)
+        XCTAssertFalse(lib.canRedo, "a new action clears redo")
+    }
+
+    // MARK: filtering
+
+    func testLabeledOnlyFilterAndCounts() {
+        let lib = makeLibrary()
+        lib.click(id: 2, shift: false, command: false); lib.setLabel(.red)
+        lib.click(id: 6, shift: false, command: false); lib.setLabel(.blue)
+        lib.toggleLabeledOnly()
+        XCTAssertEqual(lib.visibleCount, 2)
+        XCTAssertEqual(lib.totalCount, 10)
+        lib.clearFilters()
+        XCTAssertEqual(lib.visibleCount, 10)
+    }
+
+    func testColorFilterIsAnyOfSelectedColors() {
+        let lib = makeLibrary()
+        for (id, label) in [(0, ColorLabel.red), (1, .blue), (2, .red), (3, .green)] {
+            lib.click(id: id, shift: false, command: false); lib.setLabel(label)
+        }
+        lib.toggleColorFilter(.red); XCTAssertEqual(lib.visibleCount, 2)
+        lib.toggleColorFilter(.blue); XCTAssertEqual(lib.visibleCount, 3)
+        lib.toggleColorFilter(.red); XCTAssertEqual(lib.visibleCount, 1)
+    }
+
+    func testRelabelingUnderAFilterKeepsCursorOnTheNextPhoto() {
+        let lib = makeLibrary(advance: true)
+        for id in [0, 1, 2] { lib.click(id: id, shift: false, command: false); lib.setLabel(.red) }
+        lib.toggleColorFilter(.red)
+        XCTAssertEqual(lib.visible, [0, 1, 2])
+        lib.click(id: 1, shift: false, command: false)
+        lib.setLabel(.blue)            // photo 1 leaves the red filter
+        XCTAssertEqual(lib.visible, [0, 2])
+        XCTAssertEqual(lib.cursorID, 2, "cursor lands on the photo that took its place — nothing skipped")
+    }
+
+    func testHideRejected() {
+        let lib = makeLibrary()
+        lib.click(id: 4, shift: false, command: false); lib.toggleReject()
+        var f = lib.filter; f.hideRejected = true; lib.setFilter(f)
+        XCTAssertEqual(lib.visibleCount, 9)
+        XCTAssertFalse(lib.visible.contains(4))
+    }
+
+    func testSortByCaptureTimeKeepsEveryPhoto() {
+        let lib = makeLibrary(count: 4)
+        let base = Date(timeIntervalSince1970: 5_000)
+        lib.photos[0].captured = base.addingTimeInterval(30)
+        lib.photos[1].captured = base.addingTimeInterval(10)
+        lib.photos[2].captured = base.addingTimeInterval(20)
+        lib.photos[3].captured = base
+        lib.setSort(.captureTime)
+        XCTAssertEqual(lib.visible, [3, 1, 2, 0])
+    }
+
+    // MARK: persistence
+
+    func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {
+        let lib = makeLibrary(count: 2, sidecars: true)
+        lib.setLabel(.purple)
+        SidecarWriter.shared.flush()
+        let sidecar = XMPSidecar.url(for: lib.photos[0].url)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .purple)
+        XCTAssertEqual(MarkStore.shared.state(for: lib.photos[0].fingerprint)?.label, ColorLabel.purple.rawValue)
+
+        lib.setLabel(nil, toggle: false)
+        SidecarWriter.shared.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
+        XCTAssertNil(MarkStore.shared.state(for: lib.photos[0].fingerprint))
+    }
+}
