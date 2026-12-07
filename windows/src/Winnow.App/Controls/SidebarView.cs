@@ -39,14 +39,16 @@ public sealed class SidebarView : Border
     }
 
     /// <param name="open">Opens a folder: (path, deepFallback).</param>
-    public SidebarView(Library lib, Action<string, bool> open)
+    /// <param name="width">Starting width; the user can drag the right edge to change it.</param>
+    /// <param name="widthChanged">Called with the new width when a drag ends (to remember it).</param>
+    public SidebarView(Library lib, Action<string, bool> open, double width, Action<double> widthChanged)
     {
         this.lib = lib;
         this.open = open;
         Background = Theme.Bar;
         BorderBrush = Theme.Hairline;
         BorderThickness = new Thickness(0, 0, 1, 0);
-        Width = 230;
+        Width = width;
 
         tree.Background = Brushes.Transparent;
         tree.BorderThickness = new Thickness(0);
@@ -60,7 +62,7 @@ public sealed class SidebarView : Border
         VirtualizingPanel.SetVirtualizationMode(tree, VirtualizationMode.Standard);
         VirtualizingPanel.SetScrollUnit(tree, ScrollUnit.Pixel);
         tree.ItemsPanel = VirtualPanel;
-        Child = tree;
+        Child = BuildLayout(widthChanged);
 
         favoritesRoot = Section("FAVORITES");
         devicesRoot = Section("DEVICES");
@@ -75,6 +77,47 @@ public sealed class SidebarView : Border
         {
             if (e.PropertyName == nameof(Library.FolderPath)) Reveal();
         };
+    }
+
+    /// <summary>The tree plus a thin grip on the right edge. Drag it to resize (long folder names get cut off at the
+    /// default width); double-click it to go back to the default.</summary>
+    private Grid BuildLayout(Action<double> widthChanged)
+    {
+        var grip = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize · double-click to reset" };
+        grip.MouseEnter += (_, _) => grip.Background = Theme.Hover;
+        grip.MouseLeave += (_, _) => { if (!grip.IsMouseCaptured) grip.Background = Brushes.Transparent; };
+        grip.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.ClickCount == 2)
+            {
+                Width = AppSettings.DefaultSidebarWidth;
+                widthChanged(Width);
+                return;
+            }
+            grip.CaptureMouse();
+        };
+        grip.MouseMove += (_, e) =>
+        {
+            // The sidebar's left edge never moves, so the pointer's x inside it is the width it should have.
+            if (grip.IsMouseCaptured) Width = Math.Clamp(e.GetPosition(this).X, AppSettings.MinSidebarWidth, AppSettings.MaxSidebarWidth);
+        };
+        grip.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!grip.IsMouseCaptured) return;
+            grip.ReleaseMouseCapture();
+            grip.Background = grip.IsMouseOver ? Theme.Hover : Brushes.Transparent;
+            widthChanged(Width);
+            e.Handled = true;
+        };
+
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        Grid.SetColumn(grip, 1);
+        layout.Children.Add(tree);
+        layout.Children.Add(grip);
+        return layout;
     }
 
     private static TreeViewItem Section(string title) => new()
@@ -104,6 +147,85 @@ public sealed class SidebarView : Border
         foreach (var v in volumes)
             devicesRoot.Items.Add(MakeItem(new Node(v.Path, v.Name, v.Removable ? "" : "", IsVolume: true)));
         if (lib.FolderPath is not null) Reveal();
+    }
+
+    // MARK: Folders changed outside Winnow
+
+    private bool refreshingFolders;
+    private DateTime lastFolderRefresh = DateTime.MinValue;
+
+    /// <summary>Picks up folders created, renamed or deleted outside Winnow (in Explorer, by another app). Only folders the
+    /// tree has already read are looked at again — never one the user hasn't opened — and the reading happens off the UI
+    /// thread. Cheap and throttled; call when the window is activated.</summary>
+    public async void RefreshFolders()
+    {
+        if (refreshingFolders || DateTime.UtcNow - lastFolderRefresh < TimeSpan.FromSeconds(2)) return;
+
+        var targets = new List<(TreeViewItem Item, string Path)>();
+        CollectLoaded(favoritesRoot, targets);
+        CollectLoaded(devicesRoot, targets);
+        if (targets.Count == 0) return;
+
+        refreshingFolders = true;
+        try
+        {
+            var paths = targets.Select(t => t.Path).ToList();
+            // A null entry means "couldn't tell" (folder gone, drive asleep or unplugged): leave that part of the tree alone.
+            var listings = await Task.Run(() => paths.Select(p => Directory.Exists(p) ? FolderBrowser.Subfolders(p) : null).ToList());
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (listings[i] is { } desired) SyncChildren(targets[i].Item, desired);
+            }
+            // The open folder's row was removed (it was deleted or renamed outside Winnow): find it again, or clear the mark.
+            if (current is not null && !nodes.ContainsKey(current)) Reveal(scroll: false);
+        }
+        catch
+        {
+            // a refresh is a nicety; never worth surfacing
+        }
+        finally
+        {
+            refreshingFolders = false;
+            lastFolderRefresh = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>Every row (under <paramref name="parent"/>) whose subfolders have already been read, parents before children.</summary>
+    private void CollectLoaded(TreeViewItem parent, List<(TreeViewItem, string)> into)
+    {
+        foreach (var child in parent.Items.OfType<TreeViewItem>())
+        {
+            if (!nodes.TryGetValue(child, out var node) || !ChildrenRead(child)) continue;
+            into.Add((child, node.Path));
+            CollectLoaded(child, into);
+        }
+    }
+
+    private static bool ChildrenRead(TreeViewItem item) => !(item.Items.Count == 1 && ReferenceEquals(item.Items[0], Placeholder));
+
+    /// <summary>Makes <paramref name="item"/>'s rows match <paramref name="desired"/> (already sorted), keeping the rows that
+    /// are still there so their expansion, and the open folder's highlight, survive.</summary>
+    private void SyncChildren(TreeViewItem item, List<string> desired)
+    {
+        if (!nodes.ContainsKey(item) || !ChildrenRead(item)) return;       // dropped or rebuilt while we were reading
+
+        var keep = new HashSet<string>(desired, StringComparer.OrdinalIgnoreCase);
+        foreach (var child in item.Items.OfType<TreeViewItem>().ToList())
+        {
+            if (nodes.TryGetValue(child, out var node) && keep.Contains(node.Path)) continue;
+            Forget(child);
+            nodes.Remove(child);
+            item.Items.Remove(child);
+        }
+
+        for (int i = 0; i < desired.Count; i++)
+        {
+            if (i < item.Items.Count && item.Items[i] is TreeViewItem existing
+                && nodes.TryGetValue(existing, out var here)
+                && string.Equals(here.Path, desired[i], StringComparison.OrdinalIgnoreCase)) continue;
+            item.Items.Insert(i, MakeItem(new Node(desired[i], System.IO.Path.GetFileName(desired[i]), "", IsVolume: false)));
+        }
     }
 
     // MARK: Items
@@ -246,8 +368,9 @@ public sealed class SidebarView : Border
 
     // MARK: Showing the open folder
 
-    /// <summary>Expands the tree down to the open folder and marks it. Only the folders on the way are read.</summary>
-    public void Reveal()
+    /// <summary>Expands the tree down to the open folder and marks it. Only the folders on the way are read.
+    /// <paramref name="scroll"/> false re-marks it without moving the tree under the user's pointer.</summary>
+    public void Reveal(bool scroll = true)
     {
         if (current is not null) SetCurrent(current, false);
         current = null;
@@ -283,6 +406,7 @@ public sealed class SidebarView : Border
 
         current = item;
         SetCurrent(item, true);
+        if (!scroll) return;
         var target = item;
         Dispatcher.BeginInvoke(() => ScrollTo(target), System.Windows.Threading.DispatcherPriority.Loaded);
     }

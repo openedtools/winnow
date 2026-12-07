@@ -85,7 +85,7 @@ public sealed class MainWindow : Window
             Focusable = false,
         };
         loupe = new LoupeView(lib, services.Pipeline) { Visibility = Visibility.Collapsed };
-        sidebar = new SidebarView(lib, (path, deep) => OpenFolder(path, null, deep));
+        sidebar = new SidebarView(lib, (path, deep) => OpenFolder(path, null, deep), settings.SidebarWidth, w => settings.SidebarWidth = w);
         filterBar = new FilterBar(lib);
         inspector = new InspectorView(lib);
         welcome = new WelcomeView(settings, ChooseFolder, (path, deep) => OpenFolder(path, null, deep));
@@ -219,7 +219,7 @@ public sealed class MainWindow : Window
         DragOver += OnDragOver;
         DragLeave += (_, _) => dropOverlay.Visibility = Visibility.Collapsed;
         Drop += OnDrop;
-        Activated += (_, _) => { sidebar.RefreshDevices(); if (!lib.HasFolder) welcome.Reload(); };
+        Activated += (_, _) => { sidebar.RefreshDevices(); sidebar.RefreshFolders(); if (!lib.HasFolder) welcome.Reload(); };
         Closing += (_, _) => services.Flush();
         Loaded += (_, _) => Keyboard.Focus(grid);
 

@@ -16,6 +16,7 @@ public sealed class AppSettings : ILibrarySettings
         public double ThumbSize { get; set; } = 200;
         public bool InspectorVisible { get; set; }
         public bool SidebarVisible { get; set; } = true;
+        public double SidebarWidth { get; set; } = 230;
         public List<string> Recents { get; set; } = new();
     }
 
@@ -41,6 +42,14 @@ public sealed class AppSettings : ILibrarySettings
     public bool IncludeSubfolders { get => data.IncludeSubfolders; set { data.IncludeSubfolders = value; Changed(); } }
     public bool InspectorVisible { get => data.InspectorVisible; set { data.InspectorVisible = value; Changed(); } }
     public bool SidebarVisible { get => data.SidebarVisible; set { data.SidebarVisible = value; Changed(); } }
+
+    public double SidebarWidth
+    {
+        get => Math.Clamp(data.SidebarWidth, MinSidebarWidth, MaxSidebarWidth);
+        set { data.SidebarWidth = Math.Clamp(value, MinSidebarWidth, MaxSidebarWidth); Changed(); }
+    }
+
+    public const double MinSidebarWidth = 180, MaxSidebarWidth = 520, DefaultSidebarWidth = 230;
 
     public double ThumbSize
     {
