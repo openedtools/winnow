@@ -219,7 +219,14 @@ public sealed class MainWindow : Window
         DragOver += OnDragOver;
         DragLeave += (_, _) => dropOverlay.Visibility = Visibility.Collapsed;
         Drop += OnDrop;
-        Activated += (_, _) => { sidebar.RefreshDevices(); sidebar.RefreshFolders(); if (!lib.HasFolder) welcome.Reload(); };
+        Activated += async (_, _) =>
+        {
+            sidebar.RefreshDevices(); sidebar.RefreshFolders();
+            // Checked off the UI thread: a dropped network share can take seconds to answer.
+            if (lib.FolderPath is { } open && !await Task.Run(() => System.IO.Directory.Exists(open)) && lib.FolderPath == open)
+                lib.CloseIfFolderGone();
+            if (!lib.HasFolder) welcome.Reload();
+        };
         Closing += (_, _) => services.Flush();
         Loaded += (_, _) => Keyboard.Focus(grid);
 
