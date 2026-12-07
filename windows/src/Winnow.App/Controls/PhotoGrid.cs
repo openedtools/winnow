@@ -277,9 +277,11 @@ public sealed class PhotoGrid : FrameworkElement, IScrollInfo
     private void RequestThumbnail(int id, Photo photo, int priority)
     {
         if (!requested.Add(id)) return;
-        pipeline.LoadThumbnailImage(photo, priority, _ => Dispatcher.BeginInvoke(() =>
+        pipeline.LoadThumbnailImage(photo, priority, image => Dispatcher.BeginInvoke(() =>
         {
-            requested.Remove(id);
+            // A photo that can't be decoded stays "requested" (placeholder) until the folder reloads.
+            // Forgetting it made every repaint queue the same failing decode again, forever.
+            if (image is not null) requested.Remove(id);
             InvalidateVisual();
         }));
     }

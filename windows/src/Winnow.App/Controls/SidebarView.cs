@@ -28,6 +28,16 @@ public sealed class SidebarView : Border
 
     private static readonly object Placeholder = new();
 
+    /// <summary>Nested items need their own virtualizing panel, or each expanded folder realizes all its children.</summary>
+    private static readonly ItemsPanelTemplate VirtualPanel = MakeVirtualPanel();
+
+    private static ItemsPanelTemplate MakeVirtualPanel()
+    {
+        var template = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
+        template.Seal();
+        return template;
+    }
+
     /// <param name="open">Opens a folder: (path, deepFallback).</param>
     public SidebarView(Library lib, Action<string, bool> open)
     {
@@ -43,6 +53,13 @@ public sealed class SidebarView : Border
         tree.Padding = new Thickness(6, 8, 6, 8);
         tree.Focusable = false;
         ScrollViewer.SetHorizontalScrollBarVisibility(tree, ScrollBarVisibility.Disabled);
+        // Only realize the rows on screen. Revealing a folder expands every ancestor, and a parent with thousands of
+        // subfolders (e.g. %TEMP%) otherwise built thousands of rows plus their UI Automation peers, and the window hung.
+        ScrollViewer.SetCanContentScroll(tree, true);
+        VirtualizingPanel.SetIsVirtualizing(tree, true);
+        VirtualizingPanel.SetVirtualizationMode(tree, VirtualizationMode.Standard);
+        VirtualizingPanel.SetScrollUnit(tree, ScrollUnit.Pixel);
+        tree.ItemsPanel = VirtualPanel;
         Child = tree;
 
         favoritesRoot = Section("FAVORITES");
@@ -63,6 +80,7 @@ public sealed class SidebarView : Border
     private static TreeViewItem Section(string title) => new()
     {
         IsExpanded = true,
+        ItemsPanel = VirtualPanel,
         Focusable = false,
         Header = new TextBlock
         {
@@ -109,7 +127,7 @@ public sealed class SidebarView : Border
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, name } },
         };
 
-        var item = new TreeViewItem { Header = row, Focusable = false };
+        var item = new TreeViewItem { Header = row, Focusable = false, ItemsPanel = VirtualPanel };
         nodes[item] = node;
         item.Items.Add(Placeholder);                                    // gives the expander arrow; replaced on first expand
 
@@ -182,6 +200,16 @@ public sealed class SidebarView : Border
         }
     }
 
+    /// <summary>Drops the lookup entries for every row below <paramref name="item"/> before those rows are thrown away.</summary>
+    private void Forget(TreeViewItem item)
+    {
+        foreach (var child in item.Items.OfType<TreeViewItem>())
+        {
+            Forget(child);
+            nodes.Remove(child);
+        }
+    }
+
     private ContextMenu BuildMenu(TreeViewItem item, Node node)
     {
         var menu = new ContextMenu();
@@ -202,10 +230,13 @@ public sealed class SidebarView : Border
         try
         {
             FolderBrowser.CreateFolder(name, node.Path);
+            Forget(item);
             item.Items.Clear();
             item.Items.Add(Placeholder);
             LoadChildren(item);
             item.IsExpanded = true;
+            // Rebuilding the rows discarded the open folder's row if it lived under here; mark it again.
+            Reveal();
         }
         catch (Exception e)
         {
@@ -252,7 +283,41 @@ public sealed class SidebarView : Border
 
         current = item;
         SetCurrent(item, true);
-        item.BringIntoView();
+        var target = item;
+        Dispatcher.BeginInvoke(() => ScrollTo(target), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>With virtualization the open folder's row may not exist yet, so plain BringIntoView does nothing.
+    /// Walk down from the top, asking each level's panel to realize the next row on the path.</summary>
+    private void ScrollTo(TreeViewItem target)
+    {
+        if (!ReferenceEquals(current, target)) return;          // another folder was opened meanwhile
+        var path = new List<TreeViewItem>();
+        for (DependencyObject? at = target; at is TreeViewItem t; at = ItemsControl.ItemsControlFromItemContainer(t))
+            path.Insert(0, t);
+
+        ItemsControl parent = tree;
+        foreach (var step in path)
+        {
+            parent.ApplyTemplate();
+            parent.UpdateLayout();
+            int index = parent.Items.IndexOf(step);
+            if (index < 0) return;
+            if (FindPanel(parent) is { } panel) panel.BringIndexIntoViewPublic(index);
+            parent = step;
+        }
+        target.BringIntoView();
+    }
+
+    private static VirtualizingStackPanel? FindPanel(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is VirtualizingStackPanel panel) return panel;
+            if (child is not TreeViewItem && FindPanel(child) is { } found) return found;
+        }
+        return null;
     }
 
     private static void SetCurrent(TreeViewItem item, bool on)
