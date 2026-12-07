@@ -100,6 +100,24 @@ Tick these off and note anything that is wrong. Items marked ⚠ are the ones I'
 - [ ] Closing and reopening restores thumbnail size, sidebar and inspector visibility.
 - [ ] DPI: check at 100% and 150% scaling if you can; text should be crisp, nothing misaligned.
 
+## Second pass: changes not yet run on Windows
+
+The first pass (PR #1) verified the main checklist above on Windows 11 at 125% scaling. These changes came
+afterwards and have only been compile-checked:
+
+- [ ] **Resizable sidebar.** Drag the thin strip on the sidebar's right edge: the width follows the pointer
+      (180–520 px), it is remembered after a restart, and double-clicking the strip resets it to 230.
+      The strip must not get in the way of the tree's scroll bar.
+- [ ] **Folders created outside Winnow.** Open a folder, make a new subfolder of an *expanded* parent in
+      Explorer, switch back to Winnow: the new folder appears within a moment (no restart), the open folder
+      stays highlighted, and the tree does not jump. Renaming or deleting a folder in Explorer updates it too.
+- [ ] **`R` with several photos selected** opens Explorer with *all* of them selected, not just the first.
+      Also try a selection spread over several folders (include-subfolders on): at most three Explorer
+      windows open.
+
+Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD card/USB flows (including the
+"no Recycle Bin" dialog), 150% scaling, folders of a few thousand photos, holding a digit key down.
+
 ## How the code is organized (so you can find things fast)
 
 - All behavior and state: `src/Winnow.Core/Library.cs` (selection, cursor, labels, filters, undo, copy, delete).
