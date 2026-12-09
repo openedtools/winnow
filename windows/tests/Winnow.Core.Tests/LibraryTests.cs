@@ -301,6 +301,24 @@ public class LibraryTests : TempDirTests
     }
 
     [Fact]
+    public async Task AFolderDeletedOutsideWinnowIsClosedWithANotice()
+    {
+        var shoot = Path.Combine(Dir, "shoot");
+        Touch("IMG_0001.ARW", folder: shoot); Touch("IMG_0002.ARW", folder: shoot);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(shoot);
+        Assert.False(lib.CloseIfFolderGone());                    // still there: nothing happens
+        Assert.Equal(2, lib.TotalCount);
+
+        Directory.Delete(shoot, true);
+        Assert.True(lib.CloseIfFolderGone());
+        Assert.False(lib.HasFolder);
+        Assert.Equal(0, lib.TotalCount);
+        Assert.Contains("shoot", lib.Toast);
+        Assert.False(lib.CloseIfFolderGone());                    // nothing open any more
+    }
+
+    [Fact]
     public void ToastIsSetAndRaisesPropertyChanged()
     {
         var lib = NewLibrary(3).Lib;

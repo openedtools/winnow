@@ -182,6 +182,17 @@ public sealed class Library : INotifyPropertyChanged
         SetSelection(Array.Empty<int>(), null, scroll: false);
     }
 
+    /// <summary>If the open folder was moved, renamed or deleted outside Winnow (or its card was pulled), close it
+    /// and say why, instead of leaving photos on screen that no longer exist. Returns true if it closed.</summary>
+    public bool CloseIfFolderGone()
+    {
+        if (FolderPath is not { } path || Directory.Exists(path)) return false;
+        var name = FolderTitle;
+        CloseFolder();
+        Flash($"“{name}” was moved or deleted outside Winnow, so it was closed.", 5);
+        return true;
+    }
+
     /// <summary>Installs a freshly scanned photo list and starts the background thumbnail/metadata work.
     /// <see cref="OpenAsync"/> calls this; tests call it directly.</summary>
     public void Load(List<Photo> found, string? selecting = null)

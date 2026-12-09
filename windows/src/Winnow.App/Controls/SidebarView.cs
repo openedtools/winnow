@@ -28,6 +28,9 @@ public sealed class SidebarView : Border
 
     private static readonly object Placeholder = new();
 
+    /// <summary>Segoe Fluent Icons "folder" (U+E8B7). One constant so rows added by a refresh look like rows read on expand.</summary>
+    private const string FolderGlyph = "";
+
     /// <summary>Nested items need their own virtualizing panel, or each expanded folder realizes all its children.</summary>
     private static readonly ItemsPanelTemplate VirtualPanel = MakeVirtualPanel();
 
@@ -224,7 +227,7 @@ public sealed class SidebarView : Border
             if (i < item.Items.Count && item.Items[i] is TreeViewItem existing
                 && nodes.TryGetValue(existing, out var here)
                 && string.Equals(here.Path, desired[i], StringComparison.OrdinalIgnoreCase)) continue;
-            item.Items.Insert(i, MakeItem(new Node(desired[i], System.IO.Path.GetFileName(desired[i]), "", IsVolume: false)));
+            item.Items.Insert(i, MakeItem(new Node(desired[i], System.IO.Path.GetFileName(desired[i]), FolderGlyph, IsVolume: false)));
         }
     }
 
@@ -318,7 +321,7 @@ public sealed class SidebarView : Border
         {
             item.Items.Clear();
             foreach (var path in FolderBrowser.Subfolders(node.Path))
-                item.Items.Add(MakeItem(new Node(path, System.IO.Path.GetFileName(path), "", IsVolume: false)));
+                item.Items.Add(MakeItem(new Node(path, System.IO.Path.GetFileName(path), FolderGlyph, IsVolume: false)));
         }
     }
 
