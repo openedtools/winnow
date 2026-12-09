@@ -118,6 +118,22 @@ afterwards and have only been compile-checked:
 Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD card/USB flows (including the
 "no Recycle Bin" dialog), 150% scaling, folders of a few thousand photos, holding a digit key down.
 
+## Third pass: small fixes from the second pass, not yet run on Windows
+
+- [ ] **Mouse wheel scales with the wheel's delta.** A notched mouse scrolls the grid exactly as before; a
+      precision touchpad (or a free-spinning wheel) scrolls in proportion to how far you swipe instead of a full
+      notch per event. In the loupe, one notch moves one photo, and a gentle touchpad swipe moves one photo, not
+      dozens. (Needs a real touchpad to judge.)
+- [ ] **Refresh no longer drops a quick switch.** Create a folder in Explorer, switch to Winnow within 2 s of
+      having switched to it before: the folder still appears (after at most about 2 s).
+- [ ] **Sidebar grip** is 8 DIP wide with a thin blue line on hover/drag. A slightly-off grab should resize, not
+      page the tree; the tree's scroll bar must still work.
+- [ ] **Loupe on an unreadable file** (a garbage `.jpg`) shows "Can't show this photo" instead of a black screen.
+      A good photo next to it must still show normally, and arrowing back and forth must not leave the message
+      on a good photo.
+- [ ] **Memory on a big folder** (several thousand photos): note private bytes after the thumbnail pass; if it
+      stays near 1.8 GB, say so (candidates: `GCConserveMemory`, smaller decode concurrency). Don't change it blind.
+
 ## How the code is organized (so you can find things fast)
 
 - All behavior and state: `src/Winnow.Core/Library.cs` (selection, cursor, labels, filters, undo, copy, delete).
