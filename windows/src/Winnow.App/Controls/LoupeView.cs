@@ -19,6 +19,7 @@ public sealed class LoupeView : FrameworkElement
     private bool imageIsFull;
     private bool shownZoomed;
     private bool loadingFull;
+    private bool unreadable;                    // the preview failed to decode and there is nothing else to show
     private Vector pan;
     private Point? dragLast;
 
@@ -37,7 +38,7 @@ public sealed class LoupeView : FrameworkElement
     {
         if (lib.CurrentPhoto is not { } photo)
         {
-            shown = null; image = null; loadingFull = false;
+            shown = null; image = null; loadingFull = false; unreadable = false;
             InvalidateVisual();
             return;
         }
@@ -49,6 +50,7 @@ public sealed class LoupeView : FrameworkElement
             pan = default;
             loadingFull = false;
             imageIsFull = false;
+            unreadable = false;
             image = (lib.Zoomed ? pipeline.CachedFull(photo) : null) ?? pipeline.CachedPreview(photo) ?? pipeline.CachedThumbnail(photo);
             if (lib.Zoomed && pipeline.CachedFull(photo) is not null) imageIsFull = true;
 
@@ -68,7 +70,15 @@ public sealed class LoupeView : FrameworkElement
 
     private void OnPreview(Photo photo, BitmapSource? preview)
     {
-        if (preview is null || !ReferenceEquals(shown, photo) || imageIsFull) return;
+        if (!ReferenceEquals(shown, photo)) return;
+        if (preview is null)
+        {
+            // A cancelled load never calls back, so null here means the file really couldn't be decoded.
+            if (image is null) { unreadable = true; InvalidateVisual(); }
+            return;
+        }
+        if (imageIsFull) return;
+        unreadable = false;
         image = preview;
         InvalidateVisual();
     }
@@ -125,7 +135,19 @@ public sealed class LoupeView : FrameworkElement
     {
         dc.DrawRectangle(Theme.LoupeBackground, null, new Rect(0, 0, ActualWidth, ActualHeight));
         if (image is not null) dc.DrawImage(image, ImageRect(image));
+        else if (unreadable) DrawUnreadable(dc);
         if (shown is { } photo) DrawHud(dc, photo);
+    }
+
+    /// <summary>Said instead of leaving a silent black screen when a file can't be shown (damaged, or no Windows codec for it).</summary>
+    private void DrawUnreadable(DrawingContext dc)
+    {
+        double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var title = Theme.Text("Can’t show this photo", 16, Theme.White, dip, FontWeights.SemiBold);
+        var detail = Theme.Text("The file may be damaged, or Windows has no codec for this format.", 12, Theme.Secondary, dip);
+        double y = ActualHeight / 2 - (title.Height + 6 + detail.Height) / 2;
+        dc.DrawText(title, new Point((ActualWidth - title.Width) / 2, y));
+        dc.DrawText(detail, new Point((ActualWidth - detail.Width) / 2, y + title.Height + 6));
     }
 
     private void DrawHud(DrawingContext dc, Photo photo)
@@ -222,11 +244,25 @@ public sealed class LoupeView : FrameworkElement
         if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
+    private double wheelRemainder;
+
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
         if (lib.Zoomed) { pan += new Vector(0, e.Delta); InvalidateVisual(); }
-        else lib.MoveCursor(e.Delta > 0 ? -1 : 1);
+        else
+        {
+            // One notch (Delta 120) is one photo. A touchpad sends many small deltas: add them up so a gentle swipe
+            // doesn't flick through dozens of photos.
+            if (Math.Sign(e.Delta) != Math.Sign(wheelRemainder)) wheelRemainder = 0;
+            wheelRemainder += e.Delta;
+            int steps = (int)(wheelRemainder / 120);
+            if (steps != 0)
+            {
+                wheelRemainder -= steps * 120;
+                lib.MoveCursor(-steps);
+            }
+        }
         e.Handled = true;
     }
 }
