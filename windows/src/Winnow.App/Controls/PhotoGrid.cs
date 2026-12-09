@@ -170,6 +170,17 @@ public sealed class PhotoGrid : FrameworkElement, IScrollInfo
     public void PageDown() => SetVerticalOffset(offsetY + viewport.Height * 0.9);
     public void MouseWheelUp() => SetVerticalOffset(offsetY - 110);
     public void MouseWheelDown() => SetVerticalOffset(offsetY + 110);
+
+    /// <summary>IScrollInfo's MouseWheelUp/Down don't say how far the wheel turned, so ScrollViewer would move a full notch
+    /// per event. A notched mouse sends Delta 120 per click (110 DIP, same as before); a precision touchpad or a free-spinning
+    /// wheel sends many small deltas, which now add up in proportion instead of each scrolling a whole notch.</summary>
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (e.Handled) return;
+        SetVerticalOffset(offsetY - e.Delta / 120.0 * 110);
+        e.Handled = true;
+    }
     public void LineLeft() { }
     public void LineRight() { }
     public void PageLeft() { }
