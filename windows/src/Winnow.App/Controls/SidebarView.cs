@@ -86,9 +86,12 @@ public sealed class SidebarView : Border
     /// default width); double-click it to go back to the default.</summary>
     private Grid BuildLayout(Action<double> widthChanged)
     {
-        var grip = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize · double-click to reset" };
-        grip.MouseEnter += (_, _) => grip.Background = Theme.Hover;
-        grip.MouseLeave += (_, _) => { if (!grip.IsMouseCaptured) grip.Background = Brushes.Transparent; };
+        // An 8 DIP target, so a slightly-off grab doesn't land on the tree's overlay scroll bar next to it; only a
+        // thin line at the sidebar's edge lights up while hovering or dragging.
+        var line = new Border { Width = 2, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent };
+        var grip = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize · double-click to reset", Child = line };
+        grip.MouseEnter += (_, _) => line.Background = Theme.Accent;
+        grip.MouseLeave += (_, _) => { if (!grip.IsMouseCaptured) line.Background = Brushes.Transparent; };
         grip.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
@@ -109,14 +112,14 @@ public sealed class SidebarView : Border
         {
             if (!grip.IsMouseCaptured) return;
             grip.ReleaseMouseCapture();
-            grip.Background = grip.IsMouseOver ? Theme.Hover : Brushes.Transparent;
+            line.Background = grip.IsMouseOver ? Theme.Accent : Brushes.Transparent;
             widthChanged(Width);
             e.Handled = true;
         };
 
         var layout = new Grid();
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         Grid.SetColumn(grip, 1);
         layout.Children.Add(tree);
         layout.Children.Add(grip);
@@ -154,15 +157,22 @@ public sealed class SidebarView : Border
 
     // MARK: Folders changed outside Winnow
 
-    private bool refreshingFolders;
+    private static readonly TimeSpan RefreshThrottle = TimeSpan.FromSeconds(2);
+    private bool refreshingFolders, refreshQueued;
     private DateTime lastFolderRefresh = DateTime.MinValue;
 
     /// <summary>Picks up folders created, renamed or deleted outside Winnow (in Explorer, by another app). Only folders the
     /// tree has already read are looked at again — never one the user hasn't opened — and the reading happens off the UI
-    /// thread. Cheap and throttled; call when the window is activated.</summary>
+    /// thread. Cheap and throttled; call when the window is activated. A call that arrives too soon is not dropped: it
+    /// runs once the throttle has passed, so switching away and straight back still shows what changed meanwhile.</summary>
     public async void RefreshFolders()
     {
-        if (refreshingFolders || DateTime.UtcNow - lastFolderRefresh < TimeSpan.FromSeconds(2)) return;
+        var wait = lastFolderRefresh + RefreshThrottle - DateTime.UtcNow;
+        if (refreshingFolders || wait > TimeSpan.Zero)
+        {
+            QueueRefresh(refreshingFolders && wait <= TimeSpan.Zero ? RefreshThrottle : wait);
+            return;
+        }
 
         var targets = new List<(TreeViewItem Item, string Path)>();
         CollectLoaded(favoritesRoot, targets);
@@ -192,6 +202,16 @@ public sealed class SidebarView : Border
             refreshingFolders = false;
             lastFolderRefresh = DateTime.UtcNow;
         }
+    }
+
+    /// <summary>Runs <see cref="RefreshFolders"/> again after <paramref name="delay"/>. Only one retry waits at a time.</summary>
+    private async void QueueRefresh(TimeSpan delay)
+    {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        try { await Task.Delay(delay + TimeSpan.FromMilliseconds(50)); }
+        finally { refreshQueued = false; }
+        RefreshFolders();
     }
 
     /// <summary>Every row (under <paramref name="parent"/>) whose subfolders have already been read, parents before children.</summary>
