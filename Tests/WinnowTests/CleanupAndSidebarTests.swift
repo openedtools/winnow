@@ -251,6 +251,50 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
     }
 }
 
+final class BackToTopTests: RealFilesTestCase {
+
+    @MainActor
+    func testScrollingMoreThanAScreenOffersBackToTopAndItScrollsHome() throws {
+        let lib = Library.shared
+        lib.photos = (0..<400).map { photo($0) }
+        lib.recount()
+        lib.rebuildVisible(preserveCursor: false)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        scroll.hasVerticalScroller = true
+        let grid = GridView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        scroll.documentView = grid
+        window.contentView?.addSubview(scroll)
+        lib.grid = grid
+        defer {
+            lib.grid = nil
+            lib.photos = []; lib.recount(); lib.rebuildVisible(preserveCursor: false)
+            lib.gridScrolledDown = false
+        }
+
+        grid.libraryReloaded()
+        let clip = scroll.contentView
+        XCTAssertGreaterThan(grid.frame.height, 3 * clip.bounds.height, "400 photos make a long grid")
+        XCTAssertFalse(lib.gridScrolledDown)
+
+        func scrollTo(y: CGFloat) {
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        scrollTo(y: clip.bounds.height * 0.5)
+        XCTAssertFalse(lib.gridScrolledDown, "half a screen down is not far enough")
+        scrollTo(y: clip.bounds.height * 2)
+        XCTAssertTrue(lib.gridScrolledDown, "more than a screen down offers the button")
+
+        lib.scrollGridToTop()
+        waitUntil { clip.bounds.origin.y == 0 }
+        XCTAssertEqual(clip.bounds.origin.y, 0, accuracy: 0.5, "the button scrolls the grid back to the first row")
+        XCTAssertFalse(lib.gridScrolledDown, "and the button goes away again")
+    }
+}
+
 final class FolderBrowserTests: RealFilesTestCase {
 
     // MARK: spring-loaded folders

@@ -381,6 +381,7 @@ struct BackToTopButton: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
         .help("Back to the top")
+        .accessibilityLabel("Back to the top")
     }
 }
 
