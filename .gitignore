@@ -40,3 +40,6 @@ windows/**/obj/
 windows/**/TestResults/
 .vs/
 *.user
+
+# release packaging output
+dist/
