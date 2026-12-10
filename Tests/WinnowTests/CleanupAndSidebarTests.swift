@@ -253,6 +253,39 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
 
 final class FolderBrowserTests: RealFilesTestCase {
 
+    // MARK: spring-loaded folders
+
+    @MainActor
+    func testARestingDragOpensAClosedFolderButALeavingDragDoesNot() throws {
+        let node = FolderNode(url: dir)
+        let spring = SpringLoader(delay: 0.05)
+
+        spring.arm(node)
+        XCTAssertFalse(node.isExpanded, "not before the drag has rested")
+        waitUntil { node.isExpanded }
+        XCTAssertTrue(node.isExpanded, "it opens once the drag has rested on it")
+
+        let other = FolderNode(url: dir)
+        spring.arm(other)
+        spring.cancel()                                   // the drag moved on (or dropped)
+        let later = expectation(description: "past the delay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { later.fulfill() }
+        wait(for: [later], timeout: 3)
+        XCTAssertFalse(other.isExpanded)
+    }
+
+    @MainActor
+    func testAFolderKnownToBeEmptyDoesNotSpringOpen() {
+        let empty = FolderNode(url: dir)
+        empty.children = []                               // read once and found to hold no subfolders
+        let spring = SpringLoader(delay: 0.02)
+        spring.arm(empty)
+        let later = expectation(description: "past the delay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { later.fulfill() }
+        wait(for: [later], timeout: 3)
+        XCTAssertFalse(empty.isExpanded)
+    }
+
     func testSubfoldersAreSortedLikeFinderAndSkipHiddenAndPackages() throws {
         for name in ["b", "a10", "a2", ".hidden", "Thing.app"] {
             try FileManager.default.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
