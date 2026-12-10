@@ -102,6 +102,22 @@ public static class ImageDecoder
 
     public static long Cost(BitmapSource image) => (long)image.PixelWidth * image.PixelHeight * 4;
 
+    /// <summary>A frozen copy that holds only its own 32-bit pixels. A decoded <see cref="BitmapImage"/> keeps its
+    /// StreamSource (the whole embedded preview JPEG) and a rotated one keeps its decode chain, so a cached thumbnail
+    /// really cost about 4x what <see cref="Cost"/> counts: 3,000 RAWs left the app near 1.6 GB.</summary>
+    public static BitmapSource Detached(BitmapSource source)
+    {
+        BitmapSource bgr = source.Format == PixelFormats.Bgr32 || source.Format == PixelFormats.Bgra32 || source.Format == PixelFormats.Pbgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgr32, null, 0);
+        int stride = bgr.PixelWidth * 4;
+        var pixels = new byte[stride * bgr.PixelHeight];
+        bgr.CopyPixels(pixels, stride, 0);
+        var copy = BitmapSource.Create(bgr.PixelWidth, bgr.PixelHeight, source.DpiX, source.DpiY, bgr.Format, null, pixels, stride);
+        copy.Freeze();
+        return copy;
+    }
+
     /// <summary>Writes a thumbnail as a compact JPEG (used for the on-disk cache).</summary>
     public static void SaveJpeg(BitmapSource image, string path, int quality = 82)
     {
