@@ -107,13 +107,11 @@ final class FolderNode: Identifiable {
 /// going down to the right subfolder. Arm it when a drag enters a folder; cancel when the drag leaves or drops.
 @MainActor
 final class SpringLoader {
-    /// How long a drag has to rest on a closed folder before it opens.
-    static let defaultDelay: TimeInterval = 0.7
-
     private let delay: TimeInterval
     private var work: DispatchWorkItem?
 
-    init(delay: TimeInterval = SpringLoader.defaultDelay) { self.delay = delay }
+    /// `delay` is how long a drag has to rest on a closed folder before it opens (0.7 s, like Windows).
+    init(delay: TimeInterval = 0.7) { self.delay = delay }
 
     func arm(_ node: FolderNode) {
         cancel()
