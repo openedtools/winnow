@@ -74,6 +74,7 @@ struct WinnowCommands: Commands {
                 .disabled(lib.currentPhoto == nil)
             Button("Reload Folder") { lib.reload() }.keyboardShortcut("r")
                 .disabled(!lib.hasFolder)
+            SubfoldersToggle(lib: lib)
         }
 
         CommandGroup(replacing: .undoRedo) {
@@ -126,6 +127,13 @@ struct WinnowCommands: Commands {
             }
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(lib.currentPhoto == nil)
+            Button("Delete Rejected from Disk…") {
+                if Self.isEditingText { return }
+                guard lib.mainWindow?.attachedSheet == nil else { return }
+                DeleteFlow.confirmAndDeleteRejected(lib: lib)
+            }
+            .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            .disabled(lib.rejectedCount == 0)
         }
 
         CommandGroup(after: .toolbar) {
@@ -138,6 +146,16 @@ struct WinnowCommands: Commands {
             Divider()
             Button("Keyboard Shortcuts    ?") { lib.showShortcuts = true }
         }
+    }
+}
+
+private struct SubfoldersToggle: View {
+    let lib: Library
+    @AppStorage("includeSubfolders") private var on = false
+    var body: some View {
+        Toggle("Include Subfolders", isOn: Binding(get: { on }, set: { _ in lib.toggleSubfolders() }))
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!lib.hasFolder)
     }
 }
 

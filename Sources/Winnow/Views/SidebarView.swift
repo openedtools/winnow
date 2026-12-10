@@ -32,6 +32,7 @@ private struct FolderRow: View {
     var isRoot = false
     var isVolume = false
     @State private var targeted = false
+    @State private var spring = SpringLoader()
 
     private var isCurrent: Bool { lib.folderURL?.standardizedFileURL == node.url.standardizedFileURL }
 
@@ -65,7 +66,7 @@ private struct FolderRow: View {
             .fill(targeted ? Color.accentColor.opacity(0.40) : isCurrent ? Color.accentColor.opacity(0.22) : .clear))
         .contentShape(Rectangle())
         .onTapGesture { lib.open(node.url, deepFallback: isVolume || FolderBrowser.isVolumeRoot(node.url)) }
-        .onDrop(of: [UTType.fileURL], delegate: PhotoDropDelegate(url: node.url, lib: lib, targeted: $targeted))
+        .onDrop(of: [UTType.fileURL], delegate: PhotoDropDelegate(node: node, lib: lib, spring: spring, targeted: $targeted))
         .contextMenu {
             Button("New Folder…") { newFolder() }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
@@ -96,17 +97,24 @@ private struct FolderRow: View {
 
 /// Accepts a drag that started in Winnow's own grid (and nothing else) as "copy these photos here".
 private struct PhotoDropDelegate: DropDelegate {
-    let url: URL
+    let node: FolderNode
     let lib: Library
+    let spring: SpringLoader
     @Binding var targeted: Bool
 
+    private var url: URL { node.url }
+
     func validateDrop(info: DropInfo) -> Bool { !lib.dragIDs.isEmpty }
-    func dropEntered(info: DropInfo) { targeted = !lib.dragIDs.isEmpty }
-    func dropExited(info: DropInfo) { targeted = false }
+    func dropEntered(info: DropInfo) {
+        targeted = !lib.dragIDs.isEmpty
+        if targeted { spring.arm(node) }                   // rest here for a moment and the folder opens
+    }
+    func dropExited(info: DropInfo) { targeted = false; spring.cancel() }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: lib.dragIDs.isEmpty ? .forbidden : .copy) }
 
     func performDrop(info: DropInfo) -> Bool {
         targeted = false
+        spring.cancel()
         let ids = lib.dragIDs
         guard !ids.isEmpty else { return false }
         lib.copyPhotos(ids: ids, to: url)

@@ -203,6 +203,74 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.toast?.contains("shoot"), true)
     }
 
+    // MARK: sort by size, type filter, status text
+
+    /// A photo with a chosen name, size and RAW-ness (the shared `photo(_:)` helper is always a 100-byte ARW).
+    private func sized(_ id: Int, _ name: String, _ bytes: Int64, raw: Bool) -> Photo {
+        Photo(id: id, url: dir.appendingPathComponent(name), name: name, stem: (name as NSString).deletingPathExtension,
+              fileSize: bytes, modified: Date(timeIntervalSince1970: 1_000_000 + Double(id)), isRAW: raw)
+    }
+
+    private func library(_ photos: [Photo]) -> Library {
+        let lib = makeLibrary(count: 0)
+        lib.photos = photos
+        lib.recount()
+        lib.rebuildVisible(preserveCursor: false)
+        lib.setSelection([0], cursor: 0)
+        return lib
+    }
+
+    func testSortByFileSizePutsTheLargestFirst() {
+        let lib = library([sized(0, "a.ARW", 300, raw: true), sized(1, "b.ARW", 900, raw: true),
+                           sized(2, "c.JPG", 100, raw: false), sized(3, "d.ARW", 900, raw: true)])
+        lib.setSort(.fileSize)
+        XCTAssertEqual(lib.visible, [1, 3, 0, 2], "biggest first; photos of equal size keep name order")
+        XCTAssertEqual(SortKey.fileSize.rawValue, "File Size")
+        XCTAssertTrue(SortKey.allCases.contains(.fileSize), "the toolbar's sort menu lists every case")
+    }
+
+    func testFilterByFileTypeAndCountsPerType() {
+        let lib = library([sized(0, "a.ARW", 1, raw: true), sized(1, "b.arw", 1, raw: true), sized(2, "c.JPG", 1, raw: false),
+                           sized(3, "d.DNG", 1, raw: true), sized(4, "e.jpeg", 1, raw: false), sized(5, "f.png", 1, raw: false)])
+
+        XCTAssertEqual(lib.typeCounts.map(\.type), ["ARW", "DNG", "JPEG", "JPG", "PNG"], "capitals, sorted, extensions merged regardless of case")
+        XCTAssertEqual(lib.typeCounts.map(\.count), [2, 1, 1, 1, 1])
+        XCTAssertEqual(lib.rawCount, 3)
+
+        var f = lib.filter; f.fileType = "ARW"; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0, 1])
+        XCTAssertTrue(lib.filter.isActive, "a type filter counts as an active filter, so All lights up only when it is cleared")
+
+        f.fileType = PhotoFilter.anyRAW; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0, 1, 3], "All RAW takes every RAW format")
+
+        lib.clearFilters()
+        XCTAssertEqual(lib.visibleCount, 6)
+        XCTAssertNil(lib.filter.fileType)
+    }
+
+    func testTheTypeFilterCombinesWithTheOtherFilters() {
+        var rejected = sized(1, "b.ARW", 1, raw: true); rejected.rejected = true
+        let lib = library([sized(0, "a.ARW", 1, raw: true), rejected, sized(2, "c.JPG", 1, raw: false)])
+        var f = lib.filter; f.fileType = "ARW"; f.hideRejected = true; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0])
+    }
+
+    func testSelectionSummaryShowsTheFileSizeOrTheTotal() {
+        func mb(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        let lib = library([sized(0, "a.ARW", 24_600_000, raw: true), sized(1, "b.ARW", 2_500_000, raw: true), sized(2, "c.JPG", 512_000, raw: false)])
+
+        lib.click(id: 0, shift: false, command: false)
+        XCTAssertEqual(lib.selectionSummary, "a.ARW  ·  \(mb(24_600_000))")
+        XCTAssertTrue(lib.selectionSummary.hasSuffix("24.6 MB"), "the example in FEEDBACK.md")
+
+        lib.click(id: 1, shift: false, command: true)
+        XCTAssertEqual(lib.selectionSummary, "2 selected  ·  \(mb(27_100_000))", "several photos show their total")
+
+        lib.closeFolder()
+        XCTAssertEqual(lib.selectionSummary, "", "nothing to say with no photo under the cursor")
+    }
+
     // MARK: persistence
 
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {

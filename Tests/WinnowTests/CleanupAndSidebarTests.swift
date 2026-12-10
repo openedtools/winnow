@@ -112,6 +112,54 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
         return lib
     }
 
+    func testTogglingSubfoldersRereadsTheOpenFolderAtOnce() throws {
+        Pref.register()
+        UserDefaults.standard.set(false, forKey: "includeSubfolders")
+        defer { UserDefaults.standard.set(false, forKey: "includeSubfolders") }
+        try touch("IMG_0000.ARW")
+        try touch("IMG_0001.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
+        try touch("IMG_0002.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
+
+        let lib = Library()
+        lib.open(dir, deepFallback: false)
+        waitUntil { !lib.isScanning && lib.hasPhotos }
+        XCTAssertEqual(lib.photos.count, 1, "only the photo sitting directly in the folder")
+
+        lib.toggleSubfolders()
+        XCTAssertTrue(Pref.includeSubfolders)
+        waitUntil { !lib.isScanning && lib.photos.count == 3 }
+        XCTAssertEqual(lib.photos.count, 3, "the grid changes right away, without reopening the folder")
+        XCTAssertEqual(lib.toast, "Showing photos in subfolders too")
+
+        lib.toggleSubfolders()
+        XCTAssertFalse(Pref.includeSubfolders)
+        waitUntil { !lib.isScanning && lib.photos.count == 1 }
+        XCTAssertEqual(lib.photos.count, 1)
+        XCTAssertEqual(lib.toast, "Showing only this folder’s photos")
+    }
+
+    func testDeletingAllRejectedRemovesOnlyTheRejectsEvenWhenHidden() throws {
+        let photos = try (0..<5).map { try realPhoto($0, jpeg: $0 == 3) }
+        let lib = library(photos)
+        lib.click(id: 1, shift: false, command: false); lib.toggleReject()
+        lib.click(id: 3, shift: false, command: false); lib.toggleReject()
+        var f = lib.filter; f.hideRejected = true; lib.setFilter(f)             // rejects hidden from the grid
+        XCTAssertEqual(lib.visibleCount, 3)
+
+        let rejects = lib.rejectedPhotos
+        XCTAssertEqual(rejects.map(\.name), ["IMG_0001.ARW", "IMG_0003.ARW"], "hidden rejects are included, in name order")
+
+        var done = false
+        lib.delete(rejects, mode: .permanent) { _ in done = true }
+        waitUntil { done }
+
+        XCTAssertEqual(lib.photos.map(\.name), ["IMG_0000.ARW", "IMG_0002.ARW", "IMG_0004.ARW"])
+        XCTAssertEqual(lib.rejectedCount, 0)
+        XCTAssertTrue(lib.rejectedPhotos.isEmpty)
+        XCTAssertFalse(exists(dir.appendingPathComponent("IMG_0003.JPG")), "the paired JPEG goes with its RAW")
+        XCTAssertTrue(exists(dir.appendingPathComponent("IMG_0002.ARW")), "keepers are untouched")
+    }
+
     func testSelectAllSelectsTheWholeFolderNotJustTheScreen() throws {
         let lib = library((0..<500).map { photo($0) })
         lib.selectAll()
@@ -203,7 +251,84 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
     }
 }
 
+final class BackToTopTests: RealFilesTestCase {
+
+    @MainActor
+    func testScrollingMoreThanAScreenOffersBackToTopAndItScrollsHome() throws {
+        let lib = Library.shared
+        lib.photos = (0..<400).map { photo($0) }
+        lib.recount()
+        lib.rebuildVisible(preserveCursor: false)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        scroll.hasVerticalScroller = true
+        let grid = GridView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        scroll.documentView = grid
+        window.contentView?.addSubview(scroll)
+        lib.grid = grid
+        defer {
+            lib.grid = nil
+            lib.photos = []; lib.recount(); lib.rebuildVisible(preserveCursor: false)
+            lib.gridScrolledDown = false
+        }
+
+        grid.libraryReloaded()
+        let clip = scroll.contentView
+        XCTAssertGreaterThan(grid.frame.height, 3 * clip.bounds.height, "400 photos make a long grid")
+        XCTAssertFalse(lib.gridScrolledDown)
+
+        func scrollTo(y: CGFloat) {
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        scrollTo(y: clip.bounds.height * 0.5)
+        XCTAssertFalse(lib.gridScrolledDown, "half a screen down is not far enough")
+        scrollTo(y: clip.bounds.height * 2)
+        XCTAssertTrue(lib.gridScrolledDown, "more than a screen down offers the button")
+
+        lib.scrollGridToTop()
+        waitUntil { clip.bounds.origin.y == 0 }
+        XCTAssertEqual(clip.bounds.origin.y, 0, accuracy: 0.5, "the button scrolls the grid back to the first row")
+        XCTAssertFalse(lib.gridScrolledDown, "and the button goes away again")
+    }
+}
+
 final class FolderBrowserTests: RealFilesTestCase {
+
+    // MARK: spring-loaded folders
+
+    @MainActor
+    func testARestingDragOpensAClosedFolderButALeavingDragDoesNot() throws {
+        let node = FolderNode(url: dir)
+        let spring = SpringLoader(delay: 0.05)
+
+        spring.arm(node)
+        XCTAssertFalse(node.isExpanded, "not before the drag has rested")
+        waitUntil { node.isExpanded }
+        XCTAssertTrue(node.isExpanded, "it opens once the drag has rested on it")
+
+        let other = FolderNode(url: dir)
+        spring.arm(other)
+        spring.cancel()                                   // the drag moved on (or dropped)
+        let later = expectation(description: "past the delay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { later.fulfill() }
+        wait(for: [later], timeout: 3)
+        XCTAssertFalse(other.isExpanded)
+    }
+
+    @MainActor
+    func testAFolderKnownToBeEmptyDoesNotSpringOpen() {
+        let empty = FolderNode(url: dir)
+        empty.children = []                               // read once and found to hold no subfolders
+        let spring = SpringLoader(delay: 0.02)
+        spring.arm(empty)
+        let later = expectation(description: "past the delay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { later.fulfill() }
+        wait(for: [later], timeout: 3)
+        XCTAssertFalse(empty.isExpanded)
+    }
 
     func testSubfoldersAreSortedLikeFinderAndSkipHiddenAndPackages() throws {
         for name in ["b", "a10", "a2", ".hidden", "Thing.app"] {

@@ -56,6 +56,13 @@ struct ContentView: View {
                 if dropTargeted && lib.dragIDs.isEmpty { DropOverlay() }
             }
             .overlay(alignment: .bottom) { ToastView(text: lib.toast).padding(.bottom, 14) }
+            .overlay(alignment: .bottomTrailing) {
+                if lib.hasFolder && lib.viewMode == .grid && lib.gridScrolledDown {
+                    BackToTopButton { lib.scrollGridToTop() }.padding(.trailing, 22).padding(.bottom, 16)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: lib.gridScrolledDown)
 
             if lib.hasFolder { StatusBar(lib: lib) }
         }
@@ -99,7 +106,7 @@ struct LoupeHUD: View {
                     Text(lib.zoomed ? "100%" : "Fit").font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.black.opacity(0.45), in: Capsule())
+                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             Spacer()
@@ -108,7 +115,7 @@ struct LoupeHUD: View {
                 if let exif = lib.currentExif, !exif.summary.isEmpty {
                     Text(exif.summary).font(.system(size: 12, weight: .medium, design: .rounded))
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.black.opacity(0.45), in: Capsule())
+                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 Spacer()
                 MarkBadge(photo: photo)
@@ -141,7 +148,7 @@ struct MarkBadge: View {
         .font(.system(size: 13, weight: .semibold))
         .padding(.horizontal, photo.label == nil && photo.rating == 0 && !photo.rejected ? 0 : 12)
         .padding(.vertical, photo.label == nil && photo.rating == 0 && !photo.rejected ? 0 : 7)
-        .background(.black.opacity(0.45), in: Capsule())
+        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -182,6 +189,9 @@ struct FilterBar: View {
             .foregroundStyle(lib.filter.hideRejected ? Color.accentColor : .secondary)
             .help("Hide rejected photos")
 
+            // Worth showing only when there is a choice to make (or one is already made).
+            if lib.typeCounts.count > 1 || lib.filter.fileType != nil { typeMenu }
+
             Spacer()
 
             if lib.filter.isActive {
@@ -190,18 +200,18 @@ struct FilterBar: View {
             }
 
             if lib.filter.onlyUnlabeled && lib.visibleCount > 0 {
-                Button {
+                deleteChip("Delete \(lib.visibleCount)…", help: "Delete every photo shown here from disk (asks first)") {
                     DeleteFlow.confirmAndDelete(lib.visible.map { lib.photos[$0] }, lib: lib,
                                                 reason: "These are the photos you didn’t label.")
-                } label: {
-                    Label("Delete \(lib.visibleCount)…", systemImage: "trash")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.red.opacity(0.22)))
-                        .foregroundStyle(Color(nsColor: .systemRed))
                 }
-                .buttonStyle(.plain)
-                .help("Delete every photo shown here from disk (asks first)")
+            }
+
+            // Reject as you go (X), then clear every reject off the card in one step — even ones the filter hides.
+            if lib.rejectedCount > 0 {
+                deleteChip("Delete \(lib.rejectedCount) Rejected…",
+                           help: "Delete every rejected photo in this folder from disk (asks first) (⇧⌘⌫)") {
+                    DeleteFlow.confirmAndDeleteRejected(lib: lib)
+                }
             }
 
             Button { lib.toggleAdvance() } label: {
@@ -210,7 +220,7 @@ struct FilterBar: View {
                     Text("Auto-advance").font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(advance ? Color.accentColor.opacity(0.22) : Color.clear))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(advance ? Color.accentColor.opacity(0.22) : Color.clear))
                 .foregroundStyle(advance ? Color.accentColor : .secondary)
             }
             .buttonStyle(.plain)
@@ -221,6 +231,50 @@ struct FilterBar: View {
         .frame(height: 38)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func deleteChip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "trash")
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.red.opacity(0.22)))
+                .foregroundStyle(Color(nsColor: .systemRed))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: file type
+
+    /// Show only one kind of file: the types in this folder with their counts (ARW 120, JPG 14…), plus "All RAW".
+    private var typeMenu: some View {
+        let type = lib.filter.fileType
+        return Menu {
+            typeItem("All Types   (\(lib.totalCount))", type: nil)
+            if lib.rawCount > 0 && lib.rawCount < lib.totalCount {
+                typeItem("All RAW   (\(lib.rawCount))", type: PhotoFilter.anyRAW)
+            }
+            Divider()
+            ForEach(lib.typeCounts, id: \.type) { typeItem("\($0.type)   (\($0.count))", type: $0.type) }
+        } label: {
+            Text(type == nil ? "All Types" : type == PhotoFilter.anyRAW ? "All RAW" : type ?? "")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(type != nil ? Color.accentColor.opacity(0.22) : Color.clear))
+        .foregroundStyle(type != nil ? Color.accentColor : .secondary)
+        .help("Show only one file type")
+    }
+
+    private func typeItem(_ title: String, type: String?) -> some View {
+        Button {
+            var f = lib.filter; f.fileType = type; lib.setFilter(f)
+        } label: {
+            if lib.filter.fileType == type { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 
     private func colorChip(_ label: ColorLabel) -> some View {
@@ -234,7 +288,7 @@ struct FilterBar: View {
                     .foregroundStyle(count == 0 ? .tertiary : .secondary)
             }
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(Capsule().fill(active ? label.color.opacity(0.28) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? label.color.opacity(0.28) : Color.clear))
             .opacity(count == 0 && !active ? 0.55 : 1)
         }
         .buttonStyle(.plain)
@@ -248,7 +302,7 @@ struct FilterBar: View {
                 Text("\(count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Capsule().fill(active ? Color.white.opacity(0.16) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? Color.white.opacity(0.16) : Color.clear))
         }
         .buttonStyle(.plain)
     }
@@ -261,11 +315,7 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            if lib.selectionCount > 1 {
-                Text("\(lib.selectionCount) selected").foregroundStyle(.primary)
-            } else if let p = lib.currentPhoto {
-                Text(p.name).foregroundStyle(.primary)
-            }
+            if !lib.selectionSummary.isEmpty { Text(lib.selectionSummary).foregroundStyle(.primary) }
             Text("\(lib.visibleCount) shown")
             if lib.rejectedCount > 0 { Text("\(lib.rejectedCount) rejected") }
 
@@ -301,16 +351,37 @@ struct ToastView: View {
     var body: some View {
         Group {
             if let text {
+                // A small panel in the app's own shape (8 pt corners like the inspector and sheet panels), not a capsule.
                 Text(text)
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(.ultraThickMaterial, in: Capsule())
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
                     .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.15), value: text)
         .allowsHitTesting(false)
+    }
+}
+
+/// A small up-arrow over the grid's bottom right corner: a rounded rectangle like the rest of the app, not a circle.
+struct BackToTopButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        .help("Back to the top")
+        .accessibilityLabel("Back to the top")
     }
 }
 
@@ -327,6 +398,7 @@ struct DropOverlay: View {
 
 struct EmptyFolderView: View {
     @Bindable var lib: Library
+    @AppStorage("includeSubfolders") private var includeSubfolders = false
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary)
@@ -334,6 +406,10 @@ struct EmptyFolderView: View {
             Text("Winnow reads RAW (ARW, CR2/CR3, NEF, RAF, DNG, ORF, RW2 …), JPEG, HEIC and TIFF.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             Button("Choose Another Folder…") { AppActions.openFolderPanel() }.controlSize(.large)
+            if !includeSubfolders {
+                Button("Include Subfolders") { lib.toggleSubfolders() }.controlSize(.large)
+                    .help("Also look in this folder’s subfolders (⇧⌘S)")
+            }
         }
         .padding(30)
         .background(Color(nsColor: Theme.window))

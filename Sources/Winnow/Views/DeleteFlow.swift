@@ -3,6 +3,13 @@ import AppKit
 /// The one place photos get deleted from disk. Always asks first, says exactly what will go,
 /// defaults to the Trash, and warns when labeled or rated photos are in the set.
 enum DeleteFlow {
+    /// Delete every rejected photo in the folder (including any the filter hides) through the usual dialog.
+    @MainActor
+    static func confirmAndDeleteRejected(lib: Library) {
+        confirmAndDelete(lib.rejectedPhotos, lib: lib,
+                         reason: "These are the photos you marked as rejected (X or ⌫), including any the filter hides.")
+    }
+
     @MainActor
     static func confirmAndDelete(_ photos: [Photo], lib: Library, reason: String? = nil) {
         guard !photos.isEmpty else { return }

@@ -67,7 +67,23 @@ final class GridView: NSView, NSDraggingSource, GridEventSink {
         syncWidthToClip()
     }
 
-    @objc private func scrolled() { schedulePrefetch() }
+    @objc private func scrolled() { schedulePrefetch(); updateScrolledDown() }
+
+    /// More than a screen down? A new sort order keeps the current photo in view, which can leave the grid far down
+    /// the list, so the back-to-top button appears past one viewport height.
+    private func updateScrolledDown() {
+        guard let clip = superview as? NSClipView else { return }
+        let far = clip.bounds.origin.y > clip.bounds.height
+        if far != lib.gridScrolledDown { lib.gridScrolledDown = far }
+    }
+
+    func scrollToTop() {
+        guard let clip = superview as? NSClipView, let scroll = enclosingScrollView else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            clip.animator().setBoundsOrigin(.zero)
+        } completionHandler: { scroll.reflectScrolledClipView(clip) }
+    }
     @objc private func clipResized() { syncWidthToClip() }
 
     /// Always exactly as wide as the visible area (autoresizing masks drift if the clip was
@@ -269,6 +285,7 @@ final class GridView: NSView, NSDraggingSource, GridEventSink {
         recomputeLayout()
         needsDisplay = true
         schedulePrefetch()
+        updateScrolledDown()
     }
 
     func libraryItemsChanged(_ ids: [Int]) { ids.forEach(invalidate) }

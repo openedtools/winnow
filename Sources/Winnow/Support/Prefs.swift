@@ -21,7 +21,10 @@ enum Pref {
         get { defaults.bool(forKey: "advanceAfterLabel") }
         set { defaults.set(newValue, forKey: "advanceAfterLabel") }
     }
-    static var includeSubfolders: Bool { defaults.bool(forKey: "includeSubfolders") }
+    static var includeSubfolders: Bool {
+        get { defaults.bool(forKey: "includeSubfolders") }
+        set { defaults.set(newValue, forKey: "includeSubfolders") }
+    }
     static var darkAppearance: Bool { defaults.bool(forKey: "darkAppearance") }
 
     static var thumbSize: Double {

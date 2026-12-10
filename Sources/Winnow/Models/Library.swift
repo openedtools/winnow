@@ -4,10 +4,16 @@ import Observation
 
 enum ViewMode { case grid, loupe }
 
+struct TypeCount: Equatable {
+    let type: String
+    let count: Int
+}
+
 enum SortKey: String, CaseIterable, Identifiable {
     case name = "File Name"
     case captureTime = "Capture Time"
     case modified = "Date Modified"
+    case fileSize = "File Size"
     var id: String { rawValue }
 }
 
@@ -17,12 +23,29 @@ struct PhotoFilter: Equatable {
     var onlyUnlabeled = false
     var minRating = 0
     var hideRejected = false
+    /// A file type in capitals ("ARW", "JPG"), or `anyRAW` for every RAW format; nil shows all types.
+    var fileType: String?
+
+    /// `fileType` value meaning "any RAW format".
+    static let anyRAW = "RAW"
 
     var isActive: Bool {
-        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected
+        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || fileType != nil
+    }
+
+    /// A photo's type as the filter sees it: its extension in capitals.
+    static func typeOf(_ p: Photo) -> String { p.url.pathExtension.uppercased() }
+
+    private func typeMatches(_ p: Photo) -> Bool {
+        switch fileType {
+        case nil: return true
+        case Self.anyRAW?: return p.isRAW
+        case let t?: return Self.typeOf(p) == t
+        }
     }
 
     func matches(_ p: Photo) -> Bool {
+        if !typeMatches(p) { return false }
         if hideRejected && p.rejected { return false }
         if p.rating < minRating { return false }
         if !colors.isEmpty { return p.label.map(colors.contains) ?? false }
@@ -38,6 +61,7 @@ protocol GridEventSink: AnyObject {
     func libraryReloaded()
     func libraryItemsChanged(_ ids: [Int])
     func librarySelectionChanged(_ ids: Set<Int>, scrollToCursor: Bool)
+    func scrollToTop()
 }
 
 @Observable
@@ -63,6 +87,11 @@ final class Library {
     var labelCounts: [ColorLabel: Int] = [:]
     var labeledCount = 0
     var rejectedCount = 0
+    /// Photos per file type ("ARW" → 120), sorted by type, for the Type menu.
+    /// True once the grid is scrolled more than a screen down — when the back-to-top button shows.
+    var gridScrolledDown = false
+    var typeCounts: [TypeCount] = []
+    var rawCount = 0
     var toast: String?
     var zoomed = false
     var fullLoading = false
@@ -111,6 +140,18 @@ final class Library {
         return photos[id]
     }
 
+    /// Status-bar text for the selection: "DSC0001.ARW  ·  24.6 MB", or "3 selected  ·  71.2 MB" in total,
+    /// so the size is in view while deciding what to cull.
+    var selectionSummary: String {
+        func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        if selectionCount > 1 {
+            let total = selection.reduce(Int64(0)) { $0 + (photos.indices.contains($1) ? photos[$1].fileSize : 0) }
+            return "\(selectionCount) selected  ·  \(size(total))"
+        }
+        guard let p = currentPhoto else { return "" }
+        return "\(p.name)  ·  \(size(p.fileSize))"
+    }
+
     var folderTitle: String { folderURL?.lastPathComponent ?? "Winnow" }
 
     // MARK: - Opening folders
@@ -141,8 +182,21 @@ final class Library {
 
     func reload() { if let url = folderURL { open(url, deepFallback: deepFallback) } }
 
+    /// Turns "include subfolders" on or off and re-reads the open folder at once, so the grid changes right away
+    /// instead of on the next open.
+    func toggleSubfolders() {
+        Pref.includeSubfolders.toggle()
+        guard hasFolder else { return }
+        reload()
+        flash(Pref.includeSubfolders ? "Showing photos in subfolders too" : "Showing only this folder’s photos")
+    }
+
+    /// Scroll the grid back to the first row (the cursor stays where it is; Home moves it).
+    func scrollGridToTop() { grid?.scrollToTop() }
+
     func closeFolder() {
         scanGeneration += 1
+        gridScrolledDown = false
         pipeline.resetForNewFolder()
         photos = []
         folderURL = nil
@@ -253,6 +307,12 @@ final class Library {
             }
         case .modified:
             ids.sort { photos[$0].modified < photos[$1].modified }
+        case .fileSize:
+            // Biggest first; equal sizes keep their name order (ids are in name order), so the result is stable.
+            ids.sort {
+                let a = photos[$0].fileSize, b = photos[$1].fileSize
+                return a == b ? $0 < $1 : a > b
+            }
         }
         visible = ids
         posByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
@@ -278,11 +338,16 @@ final class Library {
 
     func recount() {
         var counts: [ColorLabel: Int] = [:]
-        var labeled = 0, rejected = 0
+        var types: [String: Int] = [:]
+        var labeled = 0, rejected = 0, raws = 0
         for p in photos {
             if let l = p.label { counts[l, default: 0] += 1; labeled += 1 }
             if p.rejected { rejected += 1 }
+            if p.isRAW { raws += 1 }
+            types[PhotoFilter.typeOf(p), default: 0] += 1
         }
+        typeCounts = types.keys.sorted().map { TypeCount(type: $0, count: types[$0] ?? 0) }
+        rawCount = raws
         labelCounts = counts
         labeledCount = labeled
         unlabeledCount = photos.count - labeled
@@ -575,6 +640,10 @@ final class Library {
 
     /// Photos a delete command would act on: the selection (or the cursor photo).
     var photosForDeletion: [Photo] { targetIDs.map { photos[$0] } }
+
+    /// Every rejected photo in the folder, shown or hidden by the filter: "mark as you go, then clear the rejects
+    /// off the card in one go".
+    var rejectedPhotos: [Photo] { photos.filter(\.rejected) }
 
     /// Remove photos from the list after their files are gone and re-pack ids.
     func removePhotos(ids deleted: Set<Int>) {

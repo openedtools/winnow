@@ -103,6 +103,31 @@ final class FolderNode: Identifiable {
     }
 }
 
+/// Spring-loaded folders, like Finder's: a drag that rests on a closed sidebar folder opens it, so you can keep
+/// going down to the right subfolder. Arm it when a drag enters a folder; cancel when the drag leaves or drops.
+@MainActor
+final class SpringLoader {
+    private let delay: TimeInterval
+    private var work: DispatchWorkItem?
+
+    /// `delay` is how long a drag has to rest on a closed folder before it opens (0.7 s, like Windows).
+    init(delay: TimeInterval = 0.7) { self.delay = delay }
+
+    func arm(_ node: FolderNode) {
+        cancel()
+        // Already open, or read once and found empty: nothing to open.
+        guard !node.isExpanded, node.children?.isEmpty != true else { return }
+        let item = DispatchWorkItem { [weak node] in node?.isExpanded = true }
+        work = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func cancel() {
+        work?.cancel()
+        work = nil
+    }
+}
+
 /// Everything the sidebar shows, plus "expand down to this folder".
 @Observable
 final class SidebarModel {
