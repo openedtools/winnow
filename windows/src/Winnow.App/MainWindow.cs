@@ -417,7 +417,7 @@ public sealed class MainWindow : Window
         if (loupeMode) loupe.Sync();
 
         // status bar
-        statusSelection.Text = lib.SelectionCount > 1 ? $"{lib.SelectionCount} selected" : lib.CurrentPhoto?.Name ?? "";
+        statusSelection.Text = lib.SelectionSummary;
         statusShown.Text = $"{lib.VisibleCount} shown";
         statusRejected.Text = lib.RejectedCount > 0 ? $"{lib.RejectedCount} rejected" : "";
         statusRejected.Visibility = lib.RejectedCount > 0 ? Visibility.Visible : Visibility.Collapsed;

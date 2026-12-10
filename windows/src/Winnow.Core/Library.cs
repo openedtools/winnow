@@ -109,7 +109,19 @@ public sealed class Library : INotifyPropertyChanged
     public bool HasPhotos => Photos.Count > 0;
     public bool AdvanceAfterLabel => settings.AdvanceAfterLabel;
 
-    public Photo? CurrentPhoto => CursorId is { } id && id >= 0 && id < Photos.Count ? Photos[id] : null;
+    /// <summary>Status-bar text for the selection: "DSC0001.ARW  ·  24.6 MB", or "3 selected  ·  71.2 MB" in total,
+    /// so the size is in view while deciding what to cull.</summary>
+    public string SelectionSummary
+    {
+        get
+        {
+            if (SelectionCount > 1)
+                return $"{SelectionCount} selected  ·  {Format.Bytes(selection.Where(i => i >= 0 && i < Photos.Count).Sum(i => Photos[i].FileSize))}";
+            return CurrentPhoto is { } p ? $"{p.Name}  ·  {Format.Bytes(p.FileSize)}" : "";
+        }
+    }
+
+    public Photo? CurrentPhoto =>CursorId is { } id && id >= 0 && id < Photos.Count ? Photos[id] : null;
 
     public string FolderTitle
     {

@@ -1,4 +1,4 @@
-using Winnow.Core;
+﻿using Winnow.Core;
 
 namespace Winnow.Core.Tests;
 
@@ -228,6 +228,20 @@ public class LibraryTests : TempDirTests
 
         lib.ClearFilters();
         Assert.Equal(6, lib.VisibleCount);
+    }
+
+    [Fact]
+    public void SelectionSummaryShowsTheFileSizeOrTheTotal()
+    {
+        var lib = NewLibrary(new[]
+        {
+            Sized(0, "a.ARW", 25 * 1024 * 1024, true), Sized(1, "b.ARW", 5 * 1024 * 1024 / 2, true), Sized(2, "c.JPG", 512 * 1024, false),
+        }).Lib;
+        lib.Click(0, false, false);
+        Assert.Equal("a.ARW  ·  25 MB", lib.SelectionSummary);
+
+        lib.Click(1, shift: false, command: true);
+        Assert.Equal("2 selected  ·  27.5 MB", lib.SelectionSummary);
     }
 
     // MARK: select all / unlabeled filter / auto-advance
