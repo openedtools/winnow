@@ -1,0 +1,70 @@
+# Feedback for both apps
+
+Requests that apply to **both** the macOS and the Windows app. Each platform ticks its own column
+when its change is merged. Newest round first.
+
+- [v0.1.0 release test (December 2026)](#v010-release-test-december-2026)
+  - [1. Include subfolders, in plain sight](#1-include-subfolders-in-plain-sight)
+  - [2. Sidebar folders spring open during a drag](#2-sidebar-folders-spring-open-during-a-drag)
+  - [3. The toast should not be a capsule](#3-the-toast-should-not-be-a-capsule)
+
+## v0.1.0 release test (December 2026)
+
+<table>
+  <tr><th colspan="3">Status</th></tr>
+  <tr><th>Request</th><th>Windows</th><th>macOS</th></tr>
+  <tr><td>1. Include subfolders, in plain sight</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>2. Sidebar folders spring open during a drag</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>3. The toast should not be a capsule</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+</table>
+
+### 1. Include subfolders, in plain sight
+
+**What was seen.** Opening a parent such as Pictures shows only the few photos sitting directly in it, though its
+subfolders hold many more. He wants to see everything under a parent folder in one grid.
+
+**Why.** Both apps already have the setting, but it is hard to find and takes effect only on the next open.
+- Windows had it only in the *More* (⋯) menu.
+- macOS has it only on the welcome screen: `Sources/Winnow/Views/WelcomeView.swift` (the "Include subfolders when
+  opening a folder" toggle). `Library.open` reads `Pref.includeSubfolders` once, when a folder opens
+  (`Sources/Winnow/Models/Library.swift`).
+
+**What Windows did.**
+- A *Subfolders* button in the toolbar, next to Reload. It lights up when on.
+- Clicking it, or `Ctrl+Shift+S`, flips the setting and re-reads the open folder at once, with a toast saying
+  which mode is on.
+- The *More* menu item does the same.
+- The "No photos in this folder" screen offers *Include Subfolders*.
+
+**For macOS.** The same: a toolbar toggle bound to `includeSubfolders` that calls `reload()` on change,
+`⌘⇧S` as the shortcut, and the button on the empty-folder screen. Keep the welcome-screen toggle.
+
+### 2. Sidebar folders spring open during a drag
+
+**What was seen.** While dragging photos to a folder, resting on a parent folder should open it after a moment, so
+you can keep going down to the right subfolder.
+
+**Where this applies.** Winnow's own sidebar, which accepts drags from the grid. Finder already spring-loads folders
+natively. On Windows, Explorer's left pane expands a folder you rest on, but its main pane does not, and Winnow
+cannot change that.
+
+**What Windows did.** Resting a drag from the grid on a closed sidebar folder for 0.7 s expands it. Resting near
+the top or bottom edge of the tree scrolls it.
+
+**For macOS.** In `Sources/Winnow/Views/SidebarView.swift`, `PhotoDropDelegate` already handles
+targeting. Start a 0.7 s timer in `dropEntered` that sets `node.isExpanded = true` (the
+`DisclosureGroup` already loads children on that change), and cancel it in `dropExited` and `performDrop`.
+Only for drags that came from Winnow's grid (`lib.dragIDs` not empty).
+
+### 3. The toast should not be a capsule
+
+**What was seen.** The toast (for example "Auto-advance on") looked like an oblong oval, which felt tacky
+and out of step with the rest of the app.
+
+**What Windows did.** The toast is now a small panel with 8-point corners (the radius the app's tiles and fields
+use), a hairline border and a soft shadow. On Windows the old corner radius was larger than the toast itself,
+so WPF drew a true ellipse.
+
+**For macOS.** In `Sources/Winnow/Views/ContentView.swift`, `ToastView`: replace `Capsule()` with
+`RoundedRectangle(cornerRadius: 8, style: .continuous)`, add a hairline stroke (`.white.opacity(0.1)`,
+1 pt), and keep the material and shadow. Check that it matches the inspector and sheet panels.
