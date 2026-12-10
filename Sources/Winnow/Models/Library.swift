@@ -4,6 +4,11 @@ import Observation
 
 enum ViewMode { case grid, loupe }
 
+struct TypeCount: Equatable {
+    let type: String
+    let count: Int
+}
+
 enum SortKey: String, CaseIterable, Identifiable {
     case name = "File Name"
     case captureTime = "Capture Time"
@@ -18,12 +23,29 @@ struct PhotoFilter: Equatable {
     var onlyUnlabeled = false
     var minRating = 0
     var hideRejected = false
+    /// A file type in capitals ("ARW", "JPG"), or `anyRAW` for every RAW format; nil shows all types.
+    var fileType: String?
+
+    /// `fileType` value meaning "any RAW format".
+    static let anyRAW = "RAW"
 
     var isActive: Bool {
-        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected
+        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || fileType != nil
+    }
+
+    /// A photo's type as the filter sees it: its extension in capitals.
+    static func typeOf(_ p: Photo) -> String { p.url.pathExtension.uppercased() }
+
+    private func typeMatches(_ p: Photo) -> Bool {
+        switch fileType {
+        case nil: return true
+        case Self.anyRAW?: return p.isRAW
+        case let t?: return Self.typeOf(p) == t
+        }
     }
 
     func matches(_ p: Photo) -> Bool {
+        if !typeMatches(p) { return false }
         if hideRejected && p.rejected { return false }
         if p.rating < minRating { return false }
         if !colors.isEmpty { return p.label.map(colors.contains) ?? false }
@@ -64,6 +86,9 @@ final class Library {
     var labelCounts: [ColorLabel: Int] = [:]
     var labeledCount = 0
     var rejectedCount = 0
+    /// Photos per file type ("ARW" → 120), sorted by type, for the Type menu.
+    var typeCounts: [TypeCount] = []
+    var rawCount = 0
     var toast: String?
     var zoomed = false
     var fullLoading = false
@@ -285,11 +310,16 @@ final class Library {
 
     func recount() {
         var counts: [ColorLabel: Int] = [:]
-        var labeled = 0, rejected = 0
+        var types: [String: Int] = [:]
+        var labeled = 0, rejected = 0, raws = 0
         for p in photos {
             if let l = p.label { counts[l, default: 0] += 1; labeled += 1 }
             if p.rejected { rejected += 1 }
+            if p.isRAW { raws += 1 }
+            types[PhotoFilter.typeOf(p), default: 0] += 1
         }
+        typeCounts = types.keys.sorted().map { TypeCount(type: $0, count: types[$0] ?? 0) }
+        rawCount = raws
         labelCounts = counts
         labeledCount = labeled
         unlabeledCount = photos.count - labeled

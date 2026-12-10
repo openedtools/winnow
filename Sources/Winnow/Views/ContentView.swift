@@ -182,6 +182,9 @@ struct FilterBar: View {
             .foregroundStyle(lib.filter.hideRejected ? Color.accentColor : .secondary)
             .help("Hide rejected photos")
 
+            // Worth showing only when there is a choice to make (or one is already made).
+            if lib.typeCounts.count > 1 || lib.filter.fileType != nil { typeMenu }
+
             Spacer()
 
             if lib.filter.isActive {
@@ -221,6 +224,38 @@ struct FilterBar: View {
         .frame(height: 38)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    // MARK: file type
+
+    /// Show only one kind of file: the types in this folder with their counts (ARW 120, JPG 14…), plus "All RAW".
+    private var typeMenu: some View {
+        let type = lib.filter.fileType
+        return Menu {
+            typeItem("All Types   (\(lib.totalCount))", type: nil)
+            if lib.rawCount > 0 && lib.rawCount < lib.totalCount {
+                typeItem("All RAW   (\(lib.rawCount))", type: PhotoFilter.anyRAW)
+            }
+            Divider()
+            ForEach(lib.typeCounts, id: \.type) { typeItem("\($0.type)   (\($0.count))", type: $0.type) }
+        } label: {
+            Text(type == nil ? "All Types" : type == PhotoFilter.anyRAW ? "All RAW" : type ?? "")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(type != nil ? Color.accentColor.opacity(0.22) : Color.clear))
+        .foregroundStyle(type != nil ? Color.accentColor : .secondary)
+        .help("Show only one file type")
+    }
+
+    private func typeItem(_ title: String, type: String?) -> some View {
+        Button {
+            var f = lib.filter; f.fileType = type; lib.setFilter(f)
+        } label: {
+            if lib.filter.fileType == type { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 
     private func colorChip(_ label: ColorLabel) -> some View {

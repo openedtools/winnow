@@ -229,6 +229,33 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertTrue(SortKey.allCases.contains(.fileSize), "the toolbar's sort menu lists every case")
     }
 
+    func testFilterByFileTypeAndCountsPerType() {
+        let lib = library([sized(0, "a.ARW", 1, raw: true), sized(1, "b.arw", 1, raw: true), sized(2, "c.JPG", 1, raw: false),
+                           sized(3, "d.DNG", 1, raw: true), sized(4, "e.jpeg", 1, raw: false), sized(5, "f.png", 1, raw: false)])
+
+        XCTAssertEqual(lib.typeCounts.map(\.type), ["ARW", "DNG", "JPEG", "JPG", "PNG"], "capitals, sorted, extensions merged regardless of case")
+        XCTAssertEqual(lib.typeCounts.map(\.count), [2, 1, 1, 1, 1])
+        XCTAssertEqual(lib.rawCount, 3)
+
+        var f = lib.filter; f.fileType = "ARW"; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0, 1])
+        XCTAssertTrue(lib.filter.isActive, "a type filter counts as an active filter, so All lights up only when it is cleared")
+
+        f.fileType = PhotoFilter.anyRAW; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0, 1, 3], "All RAW takes every RAW format")
+
+        lib.clearFilters()
+        XCTAssertEqual(lib.visibleCount, 6)
+        XCTAssertNil(lib.filter.fileType)
+    }
+
+    func testTheTypeFilterCombinesWithTheOtherFilters() {
+        var rejected = sized(1, "b.ARW", 1, raw: true); rejected.rejected = true
+        let lib = library([sized(0, "a.ARW", 1, raw: true), rejected, sized(2, "c.JPG", 1, raw: false)])
+        var f = lib.filter; f.fileType = "ARW"; f.hideRejected = true; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [0])
+    }
+
     // MARK: persistence
 
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {
