@@ -12,6 +12,7 @@ when its change is merged. Newest round first.
   - [6. Filter by file type](#6-filter-by-file-type)
   - [7. File size in the status bar](#7-file-size-in-the-status-bar)
   - [8. Back-to-top button in the grid](#8-back-to-top-button-in-the-grid)
+  - [9. Delete all rejected photos](#9-delete-all-rejected-photos)
 
 ## v0.1.0 release test (December 2026)
 
@@ -26,6 +27,7 @@ when its change is merged. Newest round first.
   <tr><td>6. Filter by file type</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>7. File size in the status bar</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>8. Back-to-top button in the grid</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>9. Delete all rejected photos</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
 </table>
 
 ### 1. Include subfolders, in plain sight
@@ -135,3 +137,20 @@ the bottom right of the grid once it is scrolled more than a screen down. Clicki
 **For macOS.** In `Sources/Winnow/Views/GridView.swift`, overlay the same button at the bottom trailing corner,
 shown when the scroll offset is more than one viewport height, and scroll to the first item on click. Keep it a
 rounded rectangle, not a circle or capsule (see items 3 and 4).
+### 9. Delete all rejected photos
+
+**What was asked.** Reject photos while culling (marking them for deletion), then delete every reject in one step,
+to clean up SD cards and get rid of duplicates. He was unsure whether pressing Delete deletes a file; it only rejects.
+
+**What Windows did.**
+- `Library.RejectedPhotos()` lists every rejected photo in the folder, including ones the filter hides (Core, with a test).
+- A red *Delete N Rejected…* button in the filter bar, next to the existing *Delete N…*, whenever anything is
+  rejected. `Ctrl+Shift+Delete` does the same.
+- It goes through the usual delete dialog: says what will go and how much space it frees, warns about labeled or
+  rated photos, offers only *Delete Permanently* on a card, and uses the Recycle Bin on fixed disks. Paired JPEGs
+  and sidecars go with their RAW.
+
+**For macOS.** In `Sources/Winnow/Views/ContentView.swift`, add a *Delete N Rejected…* button beside the existing
+`Delete \(lib.visibleCount)…` one, shown when `lib.rejectedCount > 0`, that sends every rejected photo
+(not just the visible ones) through `DeleteFlow`. Add `⇧⌘⌫` as its shortcut, a `rejectedPhotos` helper on
+`Library`, and a test that hidden rejects are included.
