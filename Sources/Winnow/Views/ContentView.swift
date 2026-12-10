@@ -106,7 +106,7 @@ struct LoupeHUD: View {
                     Text(lib.zoomed ? "100%" : "Fit").font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.black.opacity(0.45), in: Capsule())
+                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             Spacer()
@@ -115,7 +115,7 @@ struct LoupeHUD: View {
                 if let exif = lib.currentExif, !exif.summary.isEmpty {
                     Text(exif.summary).font(.system(size: 12, weight: .medium, design: .rounded))
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.black.opacity(0.45), in: Capsule())
+                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 Spacer()
                 MarkBadge(photo: photo)
@@ -148,7 +148,7 @@ struct MarkBadge: View {
         .font(.system(size: 13, weight: .semibold))
         .padding(.horizontal, photo.label == nil && photo.rating == 0 && !photo.rejected ? 0 : 12)
         .padding(.vertical, photo.label == nil && photo.rating == 0 && !photo.rejected ? 0 : 7)
-        .background(.black.opacity(0.45), in: Capsule())
+        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -220,7 +220,7 @@ struct FilterBar: View {
                     Text("Auto-advance").font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(advance ? Color.accentColor.opacity(0.22) : Color.clear))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(advance ? Color.accentColor.opacity(0.22) : Color.clear))
                 .foregroundStyle(advance ? Color.accentColor : .secondary)
             }
             .buttonStyle(.plain)
@@ -238,7 +238,7 @@ struct FilterBar: View {
             Label(title, systemImage: "trash")
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(Color.red.opacity(0.22)))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.red.opacity(0.22)))
                 .foregroundStyle(Color(nsColor: .systemRed))
         }
         .buttonStyle(.plain)
@@ -288,7 +288,7 @@ struct FilterBar: View {
                     .foregroundStyle(count == 0 ? .tertiary : .secondary)
             }
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(Capsule().fill(active ? label.color.opacity(0.28) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? label.color.opacity(0.28) : Color.clear))
             .opacity(count == 0 && !active ? 0.55 : 1)
         }
         .buttonStyle(.plain)
@@ -302,7 +302,7 @@ struct FilterBar: View {
                 Text("\(count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Capsule().fill(active ? Color.white.opacity(0.16) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? Color.white.opacity(0.16) : Color.clear))
         }
         .buttonStyle(.plain)
     }
