@@ -130,6 +130,7 @@ struct ShortcutsSheet: View {
             ("⌘E", "Copy shown / selected photos to a folder"),
             ("Drag", "Drag a selection to Finder or onto a sidebar folder — always a copy"),
             ("⌘⌫", "Delete the selected photos from disk (asks first)"),
+            ("⇧⌘⌫", "Delete every rejected photo in the folder from disk (asks first)"),
             ("⌃⌘S", "Show / hide the folder sidebar"),
         ]),
         ("Moving around", [

@@ -126,6 +126,13 @@ struct WinnowCommands: Commands {
             }
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(lib.currentPhoto == nil)
+            Button("Delete Rejected from Disk…") {
+                if Self.isEditingText { return }
+                guard lib.mainWindow?.attachedSheet == nil else { return }
+                DeleteFlow.confirmAndDeleteRejected(lib: lib)
+            }
+            .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            .disabled(lib.rejectedCount == 0)
         }
 
         CommandGroup(after: .toolbar) {

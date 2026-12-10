@@ -112,6 +112,28 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
         return lib
     }
 
+    func testDeletingAllRejectedRemovesOnlyTheRejectsEvenWhenHidden() throws {
+        let photos = try (0..<5).map { try realPhoto($0, jpeg: $0 == 3) }
+        let lib = library(photos)
+        lib.click(id: 1, shift: false, command: false); lib.toggleReject()
+        lib.click(id: 3, shift: false, command: false); lib.toggleReject()
+        var f = lib.filter; f.hideRejected = true; lib.setFilter(f)             // rejects hidden from the grid
+        XCTAssertEqual(lib.visibleCount, 3)
+
+        let rejects = lib.rejectedPhotos
+        XCTAssertEqual(rejects.map(\.name), ["IMG_0001.ARW", "IMG_0003.ARW"], "hidden rejects are included, in name order")
+
+        var done = false
+        lib.delete(rejects, mode: .permanent) { _ in done = true }
+        waitUntil { done }
+
+        XCTAssertEqual(lib.photos.map(\.name), ["IMG_0000.ARW", "IMG_0002.ARW", "IMG_0004.ARW"])
+        XCTAssertEqual(lib.rejectedCount, 0)
+        XCTAssertTrue(lib.rejectedPhotos.isEmpty)
+        XCTAssertFalse(exists(dir.appendingPathComponent("IMG_0003.JPG")), "the paired JPEG goes with its RAW")
+        XCTAssertTrue(exists(dir.appendingPathComponent("IMG_0002.ARW")), "keepers are untouched")
+    }
+
     func testSelectAllSelectsTheWholeFolderNotJustTheScreen() throws {
         let lib = library((0..<500).map { photo($0) })
         lib.selectAll()

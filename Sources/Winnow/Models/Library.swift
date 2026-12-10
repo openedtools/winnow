@@ -625,6 +625,10 @@ final class Library {
     /// Photos a delete command would act on: the selection (or the cursor photo).
     var photosForDeletion: [Photo] { targetIDs.map { photos[$0] } }
 
+    /// Every rejected photo in the folder, shown or hidden by the filter: "mark as you go, then clear the rejects
+    /// off the card in one go".
+    var rejectedPhotos: [Photo] { photos.filter(\.rejected) }
+
     /// Remove photos from the list after their files are gone and re-pack ids.
     func removePhotos(ids deleted: Set<Int>) {
         guard !deleted.isEmpty else { return }

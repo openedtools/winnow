@@ -193,18 +193,18 @@ struct FilterBar: View {
             }
 
             if lib.filter.onlyUnlabeled && lib.visibleCount > 0 {
-                Button {
+                deleteChip("Delete \(lib.visibleCount)…", help: "Delete every photo shown here from disk (asks first)") {
                     DeleteFlow.confirmAndDelete(lib.visible.map { lib.photos[$0] }, lib: lib,
                                                 reason: "These are the photos you didn’t label.")
-                } label: {
-                    Label("Delete \(lib.visibleCount)…", systemImage: "trash")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.red.opacity(0.22)))
-                        .foregroundStyle(Color(nsColor: .systemRed))
                 }
-                .buttonStyle(.plain)
-                .help("Delete every photo shown here from disk (asks first)")
+            }
+
+            // Reject as you go (X), then clear every reject off the card in one step — even ones the filter hides.
+            if lib.rejectedCount > 0 {
+                deleteChip("Delete \(lib.rejectedCount) Rejected…",
+                           help: "Delete every rejected photo in this folder from disk (asks first) (⇧⌘⌫)") {
+                    DeleteFlow.confirmAndDeleteRejected(lib: lib)
+                }
             }
 
             Button { lib.toggleAdvance() } label: {
@@ -224,6 +224,18 @@ struct FilterBar: View {
         .frame(height: 38)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func deleteChip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "trash")
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Capsule().fill(Color.red.opacity(0.22)))
+                .foregroundStyle(Color(nsColor: .systemRed))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     // MARK: file type
