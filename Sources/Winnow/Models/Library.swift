@@ -137,6 +137,18 @@ final class Library {
         return photos[id]
     }
 
+    /// Status-bar text for the selection: "DSC0001.ARW  ·  24.6 MB", or "3 selected  ·  71.2 MB" in total,
+    /// so the size is in view while deciding what to cull.
+    var selectionSummary: String {
+        func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        if selectionCount > 1 {
+            let total = selection.reduce(Int64(0)) { $0 + (photos.indices.contains($1) ? photos[$1].fileSize : 0) }
+            return "\(selectionCount) selected  ·  \(size(total))"
+        }
+        guard let p = currentPhoto else { return "" }
+        return "\(p.name)  ·  \(size(p.fileSize))"
+    }
+
     var folderTitle: String { folderURL?.lastPathComponent ?? "Winnow" }
 
     // MARK: - Opening folders

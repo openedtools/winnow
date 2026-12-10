@@ -296,11 +296,7 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            if lib.selectionCount > 1 {
-                Text("\(lib.selectionCount) selected").foregroundStyle(.primary)
-            } else if let p = lib.currentPhoto {
-                Text(p.name).foregroundStyle(.primary)
-            }
+            if !lib.selectionSummary.isEmpty { Text(lib.selectionSummary).foregroundStyle(.primary) }
             Text("\(lib.visibleCount) shown")
             if lib.rejectedCount > 0 { Text("\(lib.rejectedCount) rejected") }
 

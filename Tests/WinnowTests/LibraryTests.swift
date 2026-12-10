@@ -256,6 +256,21 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.visible, [0])
     }
 
+    func testSelectionSummaryShowsTheFileSizeOrTheTotal() {
+        func mb(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        let lib = library([sized(0, "a.ARW", 24_600_000, raw: true), sized(1, "b.ARW", 2_500_000, raw: true), sized(2, "c.JPG", 512_000, raw: false)])
+
+        lib.click(id: 0, shift: false, command: false)
+        XCTAssertEqual(lib.selectionSummary, "a.ARW  ·  \(mb(24_600_000))")
+        XCTAssertTrue(lib.selectionSummary.hasSuffix("24.6 MB"), "the example in FEEDBACK.md")
+
+        lib.click(id: 1, shift: false, command: true)
+        XCTAssertEqual(lib.selectionSummary, "2 selected  ·  \(mb(27_100_000))", "several photos show their total")
+
+        lib.closeFolder()
+        XCTAssertEqual(lib.selectionSummary, "", "nothing to say with no photo under the cursor")
+    }
+
     // MARK: persistence
 
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {
