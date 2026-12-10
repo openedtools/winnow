@@ -7,6 +7,9 @@ when its change is merged. Newest round first.
   - [1. Include subfolders, in plain sight](#1-include-subfolders-in-plain-sight)
   - [2. Sidebar folders spring open during a drag](#2-sidebar-folders-spring-open-during-a-drag)
   - [3. The toast should not be a capsule](#3-the-toast-should-not-be-a-capsule)
+  - [4. Button highlights are rounded rectangles, not ovals](#4-button-highlights-are-rounded-rectangles-not-ovals)
+  - [5. Sort by file size](#5-sort-by-file-size)
+  - [6. Filter by file type](#6-filter-by-file-type)
 
 ## v0.1.0 release test (December 2026)
 
@@ -16,6 +19,9 @@ when its change is merged. Newest round first.
   <tr><td>1. Include subfolders, in plain sight</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>2. Sidebar folders spring open during a drag</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>3. The toast should not be a capsule</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>4. Button highlights are rounded rectangles, not ovals</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>5. Sort by file size</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>6. Filter by file type</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
 </table>
 
 ### 1. Include subfolders, in plain sight
@@ -68,3 +74,37 @@ so WPF drew a true ellipse.
 **For macOS.** In `Sources/Winnow/Views/ContentView.swift`, `ToastView`: replace `Capsule()` with
 `RoundedRectangle(cornerRadius: 8, style: .continuous)`, add a hairline stroke (`.white.opacity(0.1)`,
 1 pt), and keep the material and shadow. Check that it matches the inspector and sheet panels.
+
+### 4. Button highlights are rounded rectangles, not ovals
+
+**What was seen.** The hover and selected highlights on toolbar buttons and filter chips were ovals, like the old toast.
+
+**What Windows did.** Buttons and chips now use 6-point corners; the Grid/Loupe switch frame uses 8. Color dots stay round.
+
+**For macOS.** In `Sources/Winnow/Views/ContentView.swift`, the filter-bar chips fill `Capsule()` for their
+active state (the Labeled/Unlabeled, auto-advance, color and hide-rejected chips, and the delete chip).
+Use `RoundedRectangle(cornerRadius: 6, style: .continuous)` instead. Do the same for the capsule badges over the
+loupe if they read as ovals. Check `Toolbar.swift` buttons too.
+
+### 5. Sort by file size
+
+**What Windows did.** *File Size* in the sort menu, largest first; photos of equal size keep name order.
+
+**For macOS.** Add a `fileSize` case to `SortKey` in `Sources/Winnow/Models/Library.swift` (the toolbar's sort
+picker lists `SortKey.allCases`) and sort by `fileSize` descending where the visible list is rebuilt. Add a test.
+
+### 6. Filter by file type
+
+**What was asked.** Show only one kind of file, for example just the ARWs or just the JPEGs.
+
+**What Windows did.**
+- `PhotoFilter` gained a file type: an extension in capitals (`ARW`, `JPG`), or `RAW` for any RAW format.
+- The library counts photos per type.
+- A *Type* button in the filter bar, after hide-rejected, opens a menu: *All Types*, *All RAW* (when the folder
+  mixes RAW and non-RAW), then each type with its count. It appears only when the folder has more than one type.
+- *All* in the filter bar clears it with the other filters.
+- A RAW with a paired JPEG counts as its RAW type; the JPEG travels with it as before.
+
+**For macOS.** Add `fileType: String?` to `PhotoFilter` (count it in `isActive`, check it in `matches`), a
+per-type count next to the label counts, and a `Menu` in the filter bar with the same entries. Add a test like
+`FilterByFileTypeAndCountsPerType` in `windows/tests/Winnow.Core.Tests/LibraryTests.cs`.
