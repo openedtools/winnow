@@ -118,21 +118,28 @@ afterwards and have only been compile-checked:
 Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD card/USB flows (including the
 "no Recycle Bin" dialog), 150% scaling, folders of a few thousand photos, holding a digit key down.
 
-## Third pass: small fixes from the second pass, not yet run on Windows
+## Third pass: small fixes from the second pass, run on Windows 11 at 150% (PR "windows: third pass")
 
-- [ ] **Mouse wheel scales with the wheel's delta.** A notched mouse scrolls the grid exactly as before; a
-      precision touchpad (or a free-spinning wheel) scrolls in proportion to how far you swipe instead of a full
-      notch per event. In the loupe, one notch moves one photo, and a gentle touchpad swipe moves one photo, not
-      dozens. (Needs a real touchpad to judge.)
-- [ ] **Refresh no longer drops a quick switch.** Create a folder in Explorer, switch to Winnow within 2 s of
-      having switched to it before: the folder still appears (after at most about 2 s).
-- [ ] **Sidebar grip** is 8 DIP wide with a thin blue line on hover/drag. A slightly-off grab should resize, not
-      page the tree; the tree's scroll bar must still work.
-- [ ] **Loupe on an unreadable file** (a garbage `.jpg`) shows "Can't show this photo" instead of a black screen.
-      A good photo next to it must still show normally, and arrowing back and forth must not leave the message
-      on a good photo.
-- [ ] **Memory on a big folder** (several thousand photos): note private bytes after the thumbnail pass; if it
-      stays near 1.8 GB, say so (candidates: `GCConserveMemory`, smaller decode concurrency). Don't change it blind.
+- [x] **Mouse wheel scales with the wheel's delta.** Checked with injected wheel input (`mouse_event`, not a
+      finger on a pad). Grid: one notch, 12 x delta 10 and 120 x delta 1 each move exactly the same distance.
+      Loupe: one notch and 12 x 10 each move one photo; half a swipe (6 x 10) moves none; reversing drops the
+      leftover. A real touchpad swipe has not been tried by a person yet.
+- [x] **Refresh no longer drops a quick switch.** Real clicks (desktop, then Winnow 1.3 s after the previous
+      activation): the refresh was queued for 736 ms, ran, and the new folder appeared.
+- [x] **Sidebar grip.** 8 DIP; the blue line and tooltip show on hover. A grab at the grip's left edge resizes;
+      a click on the tree's overlay scroll bar right next to it still pages the tree and leaves the width alone.
+- [x] **Loupe on an unreadable file.** "Can't show this photo" on the garbage `.jpg`, also at 100% zoom. Arrowing
+      to either neighbor, slowly or quickly, shows the photo with no leftover message.
+- [x] **Memory on a big folder** (3,152 photos, thumbnail cache emptied first; private bytes, 40 s, about
+      ±150 MB run to run):
+      - as shipped: peak 1.68 GB, settles at 1.61 GB (warm cache: 0.55 GB);
+      - `DOTNET_GCConserveMemory=7`: peak 1.50, settles 1.36;
+      - 2 decode threads instead of 6: settles 1.31, and the pass takes about twice as long;
+      - managed heap capped at 400 MB (`DOTNET_GCHeapHardLimit`): settles 1.14 GB, so most of it is native;
+      - a forced full GC + finalizers at 35 s frees only about 20 MB (live managed heap about 360 MB);
+      - skipping the disk-cache JPEG save changes nothing.
+      None of the candidates is a clear win, so nothing was changed. What stays is native memory from the cold
+      path (RAW preview extract + large JPEG decode), not GC slack and not the thumbnail LRU.
 
 ## How the code is organized (so you can find things fast)
 
