@@ -16,7 +16,8 @@ public sealed class FilterBar : Border
     private readonly Coalescer refresh;
 
     private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), advance = new(), delete = new();
-    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing;
+    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel;
+    private readonly Chip typeChip = new();
     private readonly Dictionary<ColorLabel, (Chip Chip, TextBlock Count, System.Windows.Shapes.Ellipse Dot)> colors = new();
 
     /// <summary>Delete everything currently shown (offered only while the Unlabeled filter is on).</summary>
@@ -66,6 +67,17 @@ public sealed class FilterBar : Border
         hideRejected.Click += () => lib.SetFilter(lib.Filter with { HideRejected = !lib.Filter.HideRejected });
         left.Children.Add(hideRejected);
 
+        // File type: a menu of the types in this folder with their counts (ARW 120, JPG 14…), plus "All RAW".
+        typeChip.Padding = new Thickness(9, 4, 8, 4);
+        typeChip.Margin = new Thickness(4, 0, 0, 0);
+        typeChip.ActiveFill = Theme.AccentSoft;
+        typeChip.ActiveForeground = Theme.Accent;
+        typeLabel = typeChip.Label("All Types", 12, FontWeights.SemiBold);
+        typeChip.Row.Children.Add(new TextBlock { Text = "", FontFamily = Chip.IconFont, FontSize = 9, Margin = new Thickness(6, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        typeChip.ToolTip = "Show only one file type";
+        typeChip.Click += ShowTypeMenu;
+        left.Children.Add(typeChip);
+
         showing = new TextBlock { FontSize = 11, Foreground = Theme.Secondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
         right.Children.Add(showing);
 
@@ -95,6 +107,23 @@ public sealed class FilterBar : Border
         refresh = new Coalescer(Dispatcher, Update);
         lib.PropertyChanged += OnLibraryChanged;
         Update();
+    }
+
+    private void ShowTypeMenu()
+    {
+        var menu = new ContextMenu { PlacementTarget = typeChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Add(string header, string? type)
+        {
+            var item = new MenuItem { Header = header, IsCheckable = true, IsChecked = lib.Filter.FileType == type };
+            item.Click += (_, _) => lib.SetFilter(lib.Filter with { FileType = type });
+            menu.Items.Add(item);
+        }
+        Add($"All Types   ({lib.TotalCount})", null);
+        int raws = lib.Photos.Count(p => p.IsRaw);
+        if (raws > 0 && raws < lib.TotalCount) Add($"All RAW   ({raws})", PhotoFilter.AnyRaw);
+        menu.Items.Add(new Separator());
+        foreach (var (type, count) in lib.TypeCounts) Add($"{type}   ({count})", type);
+        menu.IsOpen = true;
     }
 
     private static (Chip, TextBlock) Setup(Chip chip, string title)
@@ -135,6 +164,11 @@ public sealed class FilterBar : Border
 
         hideRejected.Active = filter.HideRejected;
         hideRejected.ActiveForeground = Theme.Accent;
+
+        typeChip.Active = filter.FileType is not null;
+        typeLabel.Text = filter.FileType switch { null => "All Types", PhotoFilter.AnyRaw => "All RAW", var t => t };
+        // Worth showing only when there is a choice to make (or one is already made).
+        typeChip.Visibility = lib.TypeCounts.Count > 1 || filter.FileType is not null ? Visibility.Visible : Visibility.Collapsed;
 
         showing.Text = filter.IsActive ? $"Showing {lib.VisibleCount} of {lib.TotalCount}" : "";
         showing.Visibility = filter.IsActive ? Visibility.Visible : Visibility.Collapsed;
