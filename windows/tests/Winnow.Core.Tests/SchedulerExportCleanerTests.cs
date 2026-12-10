@@ -290,6 +290,27 @@ public class CardCleanerTests : TempDirTests
 public class LibraryDeleteAndCopyTests : TempDirTests
 {
     [Fact]
+    public async Task DeletingAllRejectedRemovesOnlyTheRejectsEvenWhenHidden()
+    {
+        var photos = Enumerable.Range(0, 5).Select(i => RealPhoto(i, jpeg: i == 3)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        lib.Click(1, false, false); lib.ToggleReject();
+        lib.Click(3, false, false); lib.ToggleReject();
+        lib.SetFilter(lib.Filter with { HideRejected = true });          // rejects hidden from the grid
+
+        var rejects = lib.RejectedPhotos();
+        Assert.Equal(new[] { "IMG_0001.ARW", "IMG_0003.ARW" }, rejects.Select(p => p.Name));
+
+        await lib.DeleteAsync(rejects, DeleteMode.Permanent, new PermanentRemover());
+
+        Assert.Equal(new[] { "IMG_0000.ARW", "IMG_0002.ARW", "IMG_0004.ARW" }, lib.Photos.Select(p => p.Name));
+        Assert.Equal(0, lib.RejectedCount);
+        Assert.Empty(lib.RejectedPhotos());
+        Assert.False(File.Exists(Path.Combine(Dir, "IMG_0003.JPG")));    // the paired JPEG goes with its RAW
+        Assert.True(File.Exists(Path.Combine(Dir, "IMG_0002.ARW")));
+    }
+
+    [Fact]
     public async Task DeletingRepacksIdsAndKeepsKeepers()
     {
         var photos = Enumerable.Range(0, 6).Select(i => RealPhoto(i, label: i < 2 ? ColorLabel.Red : null)).ToList();

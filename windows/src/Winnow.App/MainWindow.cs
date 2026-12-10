@@ -231,6 +231,7 @@ public sealed class MainWindow : Window
         grid.OpenRequested += () => lib.ShowLoupe();
         filterBar.DeleteShownRequested += () =>
             DeleteFlow.ConfirmAndDelete(this, lib, lib.Visible.Select(i => lib.Photos[i]).ToList(), "These are the photos you didn’t label.");
+        filterBar.DeleteRejectedRequested += DeleteRejected;
 
         chrome = new Coalescer(Dispatcher, UpdateChrome);
         lib.PropertyChanged += (_, _) => chrome.Request();
@@ -518,6 +519,13 @@ public sealed class MainWindow : Window
         if (photos.Count > 0) DeleteFlow.ConfirmAndDelete(this, lib, photos);
     }
 
+    private void DeleteRejected()
+    {
+        var photos = lib.RejectedPhotos();
+        if (photos.Count > 0)
+            DeleteFlow.ConfirmAndDelete(this, lib, photos, "These are the photos you marked as rejected (X or Delete), including any the filter hides.");
+    }
+
     private void ToggleSidebar()
     {
         settings.SidebarVisible = !settings.SidebarVisible;
@@ -709,6 +717,7 @@ public sealed class MainWindow : Window
             case Key.A: if (lib.HasPhotos) { if (shift) lib.DeselectAll(); else lib.SelectAll(); } return true;
             case Key.Z: if (shift) lib.Redo(); else lib.Undo(); return true;
             case Key.Y: lib.Redo(); return true;
+            case Key.Delete when shift: DeleteRejected(); return true;
             case Key.Delete: DeleteSelection(); return true;
             default: return false;
         }

@@ -16,8 +16,11 @@ public sealed class FilterBar : Border
     private readonly Coalescer refresh;
 
     private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), advance = new(), delete = new();
-    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel;
-    private readonly Chip typeChip = new();
+    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, deleteRejectedLabel;
+    private readonly Chip typeChip = new(), deleteRejected = new();
+
+    /// <summary>Delete every rejected photo in the folder (offered whenever there are any).</summary>
+    public event Action? DeleteRejectedRequested;
     private readonly Dictionary<ColorLabel, (Chip Chip, TextBlock Count, System.Windows.Shapes.Ellipse Dot)> colors = new();
 
     /// <summary>Delete everything currently shown (offered only while the Unlabeled filter is on).</summary>
@@ -91,6 +94,18 @@ public sealed class FilterBar : Border
         delete.Click += () => DeleteShownRequested?.Invoke();
         delete.Margin = new Thickness(0, 0, 6, 0);
         right.Children.Add(delete);
+
+        // Reject as you go (X or Delete), then clear every reject off the card here — shown or hidden by the filter.
+        deleteRejected.ActiveFill = Theme.DangerSoft;
+        deleteRejected.RestForeground = Theme.Danger;
+        deleteRejected.ActiveForeground = Theme.Danger;
+        deleteRejected.Active = true;
+        deleteRejected.Glyph("", 12);
+        deleteRejectedLabel = deleteRejected.Label("Delete Rejected", 11, FontWeights.SemiBold, 6);
+        deleteRejected.ToolTip = "Delete every rejected photo in this folder from disk (asks first) · Ctrl+Shift+Delete";
+        deleteRejected.Click += () => DeleteRejectedRequested?.Invoke();
+        deleteRejected.Margin = new Thickness(0, 0, 6, 0);
+        right.Children.Add(deleteRejected);
 
         advance.Glyph("", 12);
         advance.Label("Auto-advance", 11, FontWeights.Medium, 6);
@@ -176,6 +191,9 @@ public sealed class FilterBar : Border
         delete.Visibility = filter.OnlyUnlabeled && lib.VisibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (delete.Row.Children.Count > 1 && delete.Row.Children[1] is TextBlock deleteLabel)
             deleteLabel.Text = $"Delete {lib.VisibleCount}…";
+
+        deleteRejected.Visibility = lib.RejectedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        deleteRejectedLabel.Text = $"Delete {lib.RejectedCount} Rejected…";
 
         bool on2 = lib.AdvanceAfterLabel;
         advance.Active = on2;

@@ -678,6 +678,10 @@ public sealed class Library : INotifyPropertyChanged
     /// <summary>Photos a delete command would act on: the selection (or the cursor photo).</summary>
     public List<Photo> PhotosForDeletion() => TargetIds.Select(i => Photos[i]).ToList();
 
+    /// <summary>Every rejected photo in the folder, shown or hidden by the filter: "mark as you go, then clear the
+    /// rejects off the card in one go".</summary>
+    public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
+
     /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
     public void RemovePhotos(ISet<int> deleted)
     {
