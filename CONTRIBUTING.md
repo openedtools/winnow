@@ -52,6 +52,20 @@ platforms is the behavior in the README: the keyboard shortcuts, the XMP sidecar
 All logic goes in `windows/src/Winnow.Core` (cross-platform, unit-tested); `Winnow.App` is UI only.
 For anything else (Linux, say), open an issue first so we can agree on the approach.
 
+## Making a release
+
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag. It runs both
+test suites, builds a universal macOS app and a self-contained Windows app, and attaches both (plus SHA-256 checksums)
+to a **draft** GitHub release, so nothing is public until you press *Publish release*.
+
+```bash
+# bump <CFBundleShortVersionString> in Resources/Info.plist and <Version> in windows/src/Winnow.App/Winnow.App.csproj
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+To try the macOS packaging locally: `./scripts/package-mac.sh 0.1.0` (writes `dist/Winnow-0.1.0-macOS.zip`).
+The builds are unsigned and not notarized; signing needs an Apple Developer ID and a Windows code-signing certificate.
+
 ## License
 
 By contributing you agree that your work is released under the [MIT License](LICENSE).

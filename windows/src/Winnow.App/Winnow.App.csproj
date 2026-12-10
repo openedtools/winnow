@@ -7,6 +7,13 @@
     <RootNamespace>Winnow.App</RootNamespace>
     <AssemblyName>Winnow</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Winnow.ico</ApplicationIcon>
+    <!-- The release workflow overrides Version from the git tag (-p:Version=x.y.z). -->
+    <Version>0.1.0</Version>
+    <Product>Winnow</Product>
+    <Description>A fast, free photo culler</Description>
+    <Authors>Winnow contributors</Authors>
+    <Copyright>MIT licensed</Copyright>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Winnow.Core\Winnow.Core.csproj" />
