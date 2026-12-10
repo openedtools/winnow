@@ -154,6 +154,34 @@ final class Library {
         setSelection([], cursor: nil, scroll: false)
     }
 
+    /// If the open folder was moved, renamed or deleted outside Winnow (or its card was pulled), close it and say why,
+    /// instead of leaving photos on screen that no longer exist. Returns true if it closed.
+    @discardableResult
+    func closeFolderIfGone() -> Bool {
+        guard let url = folderURL, !FileManager.default.fileExists(atPath: url.path) else { return false }
+        closeBecauseGone(url)
+        return true
+    }
+
+    /// The check the app runs each time it comes back to the front. The disk is asked off the main thread — a dropped
+    /// network share or a sleeping drive can take seconds to answer — and a folder opened in the meantime is left alone.
+    func checkOpenFolderStillExists() {
+        guard let url = folderURL else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard !FileManager.default.fileExists(atPath: url.path) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.folderURL == url else { return }
+                self.closeBecauseGone(url)
+            }
+        }
+    }
+
+    private func closeBecauseGone(_ url: URL) {
+        let name = url.lastPathComponent
+        closeFolder()
+        flash("“\(name)” was moved or deleted outside Winnow, so it was closed.", duration: 5)
+    }
+
     private func finishOpen(_ found: [Photo], selecting fileName: String?) {
         pipeline.resetForNewFolder()
         photos = found
