@@ -61,6 +61,7 @@ protocol GridEventSink: AnyObject {
     func libraryReloaded()
     func libraryItemsChanged(_ ids: [Int])
     func librarySelectionChanged(_ ids: Set<Int>, scrollToCursor: Bool)
+    func scrollToTop()
 }
 
 @Observable
@@ -87,6 +88,8 @@ final class Library {
     var labeledCount = 0
     var rejectedCount = 0
     /// Photos per file type ("ARW" → 120), sorted by type, for the Type menu.
+    /// True once the grid is scrolled more than a screen down — when the back-to-top button shows.
+    var gridScrolledDown = false
     var typeCounts: [TypeCount] = []
     var rawCount = 0
     var toast: String?
@@ -188,8 +191,12 @@ final class Library {
         flash(Pref.includeSubfolders ? "Showing photos in subfolders too" : "Showing only this folder’s photos")
     }
 
+    /// Scroll the grid back to the first row (the cursor stays where it is; Home moves it).
+    func scrollGridToTop() { grid?.scrollToTop() }
+
     func closeFolder() {
         scanGeneration += 1
+        gridScrolledDown = false
         pipeline.resetForNewFolder()
         photos = []
         folderURL = nil

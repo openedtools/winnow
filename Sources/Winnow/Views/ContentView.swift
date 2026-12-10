@@ -56,6 +56,13 @@ struct ContentView: View {
                 if dropTargeted && lib.dragIDs.isEmpty { DropOverlay() }
             }
             .overlay(alignment: .bottom) { ToastView(text: lib.toast).padding(.bottom, 14) }
+            .overlay(alignment: .bottomTrailing) {
+                if lib.hasFolder && lib.viewMode == .grid && lib.gridScrolledDown {
+                    BackToTopButton { lib.scrollGridToTop() }.padding(.trailing, 22).padding(.bottom, 16)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: lib.gridScrolledDown)
 
             if lib.hasFolder { StatusBar(lib: lib) }
         }
@@ -354,6 +361,24 @@ struct ToastView: View {
         }
         .animation(.easeOut(duration: 0.15), value: text)
         .allowsHitTesting(false)
+    }
+}
+
+/// A small up-arrow over the grid's bottom right corner: a rounded rectangle like the rest of the app, not a circle.
+struct BackToTopButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        .help("Back to the top")
     }
 }
 
