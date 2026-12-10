@@ -351,10 +351,12 @@ struct ToastView: View {
     var body: some View {
         Group {
             if let text {
+                // A small panel in the app's own shape (8 pt corners like the inspector and sheet panels), not a capsule.
                 Text(text)
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(.ultraThickMaterial, in: Capsule())
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
                     .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
