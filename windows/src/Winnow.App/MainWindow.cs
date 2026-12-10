@@ -34,9 +34,10 @@ public sealed class MainWindow : Window
     private readonly ScrollViewer gridScroll;
 
     // toolbar
-    private readonly Chip sidebarToggle = new(), openButton = new(), reloadButton = new(), gridButton = new(), loupeButton = new(),
+    private readonly Chip sidebarToggle = new(), openButton = new(), reloadButton = new(), subfoldersButton = new(), gridButton = new(), loupeButton = new(),
                           sortButton = new(), inspectorButton = new(), copyButton = new(), moreButton = new();
     private readonly TextBlock titleText = new(), subtitleText = new();
+    private readonly Chip emptySubfolders;       // "Include Subfolders" on the empty-folder screen
     private readonly Slider thumbSlider;
     private readonly StackPanel sliderPanel;
     private readonly Border toolbar;
@@ -98,11 +99,14 @@ public sealed class MainWindow : Window
         var chooseAnother = new Chip(7) { Padding = new Thickness(18, 8, 18, 8), ActiveFill = Theme.ChipActive, Active = true, RestForeground = Theme.Primary, Margin = new Thickness(0, 14, 0, 0) };
         chooseAnother.Label("Choose Another Folder…", 13);
         chooseAnother.Click += ChooseFolder;
+        emptySubfolders = new Chip(7) { Padding = new Thickness(18, 8, 18, 8), RestForeground = Theme.Primary, Margin = new Thickness(0, 8, 0, 0) };
+        emptySubfolders.Label("Include Subfolders", 13);
+        emptySubfolders.Click += ToggleSubfolders;
         emptyFolder = Overlay(CenteredStack(
             Glyph("", 40),
             Label("No photos in this folder", 18, Theme.Primary, top: 10, weight: FontWeights.SemiBold),
             Label("Winnow reads RAW (ARW, CR2/CR3, NEF, RAF, DNG, ORF, RW2 …), JPEG, HEIC and TIFF.", 13, Theme.Secondary, top: 6, wrap: 360),
-            chooseAnother), opaque: true);
+            chooseAnother, emptySubfolders), opaque: true);
         emptyFolder.Visibility = Visibility.Collapsed;
 
         var showAll = new Chip(7) { Padding = new Thickness(18, 8, 18, 8), ActiveFill = Theme.ChipActive, Active = true, RestForeground = Theme.Primary, Margin = new Thickness(0, 14, 0, 0) };
@@ -246,6 +250,12 @@ public sealed class MainWindow : Window
         reloadButton.Glyph("", 15); reloadButton.ToolTip = "Re-scan this folder (Ctrl+R)";
         reloadButton.Click += () => _ = lib.ReloadAsync();
 
+        // Out in the toolbar rather than buried in More: a parent like Pictures often holds only a few photos itself.
+        subfoldersButton.Glyph("", 13); subfoldersButton.Label("Subfolders", 12, FontWeights.SemiBold, 6);
+        subfoldersButton.ToolTip = "Also show photos in this folder's subfolders (Ctrl+Shift+S)";
+        subfoldersButton.Margin = new Thickness(4, 0, 0, 0);
+        subfoldersButton.Click += ToggleSubfolders;
+
         titleText.FontSize = 13; titleText.FontWeight = FontWeights.SemiBold; titleText.HorizontalAlignment = HorizontalAlignment.Center;
         titleText.TextTrimming = TextTrimming.CharacterEllipsis; titleText.MaxWidth = 380;
         subtitleText.FontSize = 11; subtitleText.Foreground = Theme.Secondary; subtitleText.HorizontalAlignment = HorizontalAlignment.Center;
@@ -274,7 +284,7 @@ public sealed class MainWindow : Window
         moreButton.Glyph("", 15); moreButton.ToolTip = "More";
         moreButton.Click += ShowMoreMenu;
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { sidebarToggle, openButton, reloadButton } };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { sidebarToggle, openButton, reloadButton, subfoldersButton } };
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
@@ -372,7 +382,9 @@ public sealed class MainWindow : Window
         Title = hasFolder ? $"{lib.FolderTitle} — Winnow" : "Winnow";
 
         // toolbar
-        sidebarToggle.Visibility = reloadButton.Visibility = hasFolder ? Visibility.Visible : Visibility.Collapsed;
+        sidebarToggle.Visibility = reloadButton.Visibility = subfoldersButton.Visibility = hasFolder ? Visibility.Visible : Visibility.Collapsed;
+        subfoldersButton.Active = settings.IncludeSubfolders;
+        emptySubfolders.Visibility = settings.IncludeSubfolders ? Visibility.Collapsed : Visibility.Visible;
         titleText.Text = lib.FolderTitle;
         titleText.Visibility = subtitleText.Visibility = hasFolder ? Visibility.Visible : Visibility.Collapsed;
         subtitleText.Text = $"{Format.Plural(lib.TotalCount, "photo")}" + (lib.LabeledCount > 0 ? $"  ·  {lib.LabeledCount} labeled" : "");
@@ -517,7 +529,7 @@ public sealed class MainWindow : Window
         var sidecars = new MenuItem { Header = "Write labels & ratings to XMP sidecars", IsCheckable = true, IsChecked = settings.WriteSidecars };
         sidecars.Click += (_, _) => settings.WriteSidecars = sidecars.IsChecked;
         var subfolders = new MenuItem { Header = "Include subfolders when opening a folder", IsCheckable = true, IsChecked = settings.IncludeSubfolders };
-        subfolders.Click += (_, _) => settings.IncludeSubfolders = subfolders.IsChecked;
+        subfolders.Click += (_, _) => ToggleSubfolders();
         var cache = new MenuItem { Header = $"Clear thumbnail cache ({Format.Bytes(services.Pipeline.DiskCacheBytes)})" };
         cache.Click += (_, _) =>
         {
@@ -533,6 +545,17 @@ public sealed class MainWindow : Window
         menu.Items.Add(cache);
         menu.Items.Add(shortcuts);
         menu.IsOpen = true;
+    }
+
+    /// <summary>Turns "include subfolders" on or off and re-reads the open folder at once, so the grid changes right
+    /// away instead of on the next open.</summary>
+    private void ToggleSubfolders()
+    {
+        settings.IncludeSubfolders = !settings.IncludeSubfolders;
+        UpdateChrome();
+        if (!lib.HasFolder) return;
+        _ = lib.ReloadAsync();
+        lib.Flash(settings.IncludeSubfolders ? "Showing photos in subfolders too" : "Showing only this folder’s photos");
     }
 
     private void ShowShortcuts() => new ShortcutsDialog(this).ShowDialog();
@@ -657,6 +680,7 @@ public sealed class MainWindow : Window
             case Key.O: ChooseFolder(); return true;
             case Key.B: if (lib.HasFolder) ToggleSidebar(); return true;
             case Key.R: if (lib.HasFolder) _ = lib.ReloadAsync(); return true;
+            case Key.S when shift: if (lib.HasFolder) ToggleSubfolders(); return true;
             case Key.E: if (lib.VisibleCount > 0) ShowExport(); return true;
             case Key.A: if (lib.HasPhotos) { if (shift) lib.DeselectAll(); else lib.SelectAll(); } return true;
             case Key.Z: if (shift) lib.Redo(); else lib.Undo(); return true;
