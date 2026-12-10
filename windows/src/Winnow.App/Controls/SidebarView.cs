@@ -65,6 +65,9 @@ public sealed class SidebarView : Border
         VirtualizingPanel.SetVirtualizationMode(tree, VirtualizationMode.Standard);
         VirtualizingPanel.SetScrollUnit(tree, ScrollUnit.Pixel);
         tree.ItemsPanel = VirtualPanel;
+        tree.AllowDrop = true;
+        tree.PreviewDragOver += (_, e) => AutoScroll(e);
+        springTimer.Tick += (_, _) => SpringOpen();
         Child = BuildLayout(widthChanged);
 
         favoritesRoot = Section("FAVORITES");
@@ -296,12 +299,20 @@ public sealed class SidebarView : Border
         };
 
         // A drag that started in Winnow's own grid (and nothing else) means "copy these photos here".
-        row.DragEnter += (_, e) => DragState(row, icon, e);
+        row.DragEnter += (_, e) => { DragState(row, icon, e); ArmSpring(item); };
         row.DragOver += (_, e) => DragState(row, icon, e);
-        row.DragLeave += (_, _) => Highlight(row, icon, false);
+        row.DragLeave += (_, e) =>
+        {
+            // Leave also bubbles up when the pointer only crosses from the icon to the name inside this row.
+            var p = e.GetPosition(row);
+            if (p.X >= 0 && p.Y >= 0 && p.X < row.ActualWidth && p.Y < row.ActualHeight) return;
+            Highlight(row, icon, false);
+            DisarmSpring(item);
+        };
         row.Drop += (_, e) =>
         {
             Highlight(row, icon, false);
+            DisarmSpring(item);
             if (lib.DragIds.Count == 0) return;
             var ids = lib.DragIds.ToList();
             e.Handled = true;
@@ -317,6 +328,59 @@ public sealed class SidebarView : Border
         e.Effects = ours ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
         Highlight(row, icon, ours);
+    }
+
+    // MARK: Spring-loaded folders while dragging
+
+    /// <summary>How long a drag has to rest on a closed folder before it opens, like Finder's spring-loaded folders.</summary>
+    private static readonly TimeSpan SpringDelay = TimeSpan.FromMilliseconds(700);
+    private readonly System.Windows.Threading.DispatcherTimer springTimer = new() { Interval = SpringDelay };
+    private TreeViewItem? springItem;
+
+    private void ArmSpring(TreeViewItem item)
+    {
+        if (ReferenceEquals(springItem, item)) return;          // still resting on the same folder: keep counting
+        springTimer.Stop();
+        springItem = null;
+        if (lib.DragIds.Count == 0 || item.IsExpanded || item.Items.Count == 0) return;
+        springItem = item;
+        springTimer.Start();
+    }
+
+    private void DisarmSpring(TreeViewItem item)
+    {
+        if (!ReferenceEquals(springItem, item)) return;
+        springTimer.Stop();
+        springItem = null;
+    }
+
+    private void SpringOpen()
+    {
+        springTimer.Stop();
+        if (springItem is { } item && lib.DragIds.Count > 0) item.IsExpanded = true;
+        springItem = null;
+    }
+
+    /// <summary>While dragging, resting near the tree's top or bottom edge scrolls it, so a folder that is off screen
+    /// (or just opened below the fold) can still be reached. OLE repeats DragOver while the pointer rests.</summary>
+    private void AutoScroll(DragEventArgs e)
+    {
+        if (lib.DragIds.Count == 0 || FindScrollViewer(tree) is not { } scroller) return;
+        const double edge = 28, step = 14;
+        double y = e.GetPosition(tree).Y;
+        if (y < edge) scroller.ScrollToVerticalOffset(scroller.VerticalOffset - step);
+        else if (y > tree.ActualHeight - edge) scroller.ScrollToVerticalOffset(scroller.VerticalOffset + step);
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            if (FindScrollViewer(child) is { } found) return found;
+        }
+        return null;
     }
 
     private void Highlight(Border row, TextBlock icon, bool on)
