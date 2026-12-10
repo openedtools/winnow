@@ -127,11 +127,14 @@ public sealed class MainWindow : Window
             Visibility = Visibility.Collapsed,
         };
 
-        toastText.FontSize = 13;
+        // A small panel in the app's own shape (8 DIP corners like the tiles and fields), not a capsule.
+        toastText.FontSize = 12.5;
         toastText.FontWeight = FontWeights.SemiBold;
         toast = new Border
         {
-            Background = Theme.Toast, CornerRadius = new CornerRadius(100), Padding = new Thickness(16, 8, 16, 8),
+            Background = Theme.Toast, CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 9, 14, 9),
+            BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 2, Direction = 270, Opacity = 0.35 },
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, 16), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
             Child = toastText,
