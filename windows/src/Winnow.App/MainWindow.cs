@@ -38,6 +38,7 @@ public sealed class MainWindow : Window
                           sortButton = new(), inspectorButton = new(), copyButton = new(), moreButton = new();
     private readonly TextBlock titleText = new(), subtitleText = new();
     private readonly Chip emptySubfolders;       // "Include Subfolders" on the empty-folder screen
+    private readonly Chip toTop;                 // floating "back to the top" over the grid
     private readonly Slider thumbSlider;
     private readonly StackPanel sliderPanel;
     private readonly Border toolbar;
@@ -140,6 +141,19 @@ public sealed class MainWindow : Window
             Child = toastText,
         };
 
+        // Back to top: appears once the grid is scrolled more than a screen down (a new sort keeps the current photo
+        // in view, which can leave the grid far down the list).
+        toTop = new Chip(8)
+        {
+            Padding = new Thickness(10, 8, 10, 8), ActiveFill = Theme.Toast, ActiveForeground = Theme.White, Active = true,
+            BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 22, 16), ToolTip = "Back to the top", Visibility = Visibility.Collapsed,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Direction = 270, Opacity = 0.35 },
+        };
+        toTop.Glyph("", 14);
+        toTop.Click += () => gridScroll.ScrollToTop();
+        gridScroll.ScrollChanged += (_, _) => UpdateToTop();
+
         // ── toolbar ──────────────────────────────────────────────────────
         thumbSlider = new Slider
         {
@@ -179,6 +193,7 @@ public sealed class MainWindow : Window
         stage.Children.Add(noMatches);
         stage.Children.Add(scanning);
         stage.Children.Add(dropOverlay);
+        stage.Children.Add(toTop);
         stage.Children.Add(toast);
 
         mainColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -376,6 +391,11 @@ public sealed class MainWindow : Window
 
     // MARK: State → UI
 
+    private void UpdateToTop() =>
+        toTop.Visibility = lib.HasPhotos && lib.ViewMode == ViewMode.Grid && gridScroll.ViewportHeight > 0
+                           && gridScroll.VerticalOffset > gridScroll.ViewportHeight
+            ? Visibility.Visible : Visibility.Collapsed;
+
     private void UpdateChrome()
     {
         bool hasFolder = lib.HasFolder;
@@ -411,6 +431,7 @@ public sealed class MainWindow : Window
         scanning.Visibility = hasFolder && lib.IsScanning ? Visibility.Visible : Visibility.Collapsed;
         emptyFolder.Visibility = hasFolder && !lib.IsScanning && !hasPhotos ? Visibility.Visible : Visibility.Collapsed;
         noMatches.Visibility = hasFolder && !lib.IsScanning && hasPhotos && lib.VisibleCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateToTop();
         toast.Visibility = lib.Toast is null ? Visibility.Collapsed : Visibility.Visible;
         toastText.Text = lib.Toast ?? "";
         toastText.Foreground = Theme.White;
