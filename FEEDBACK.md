@@ -11,6 +11,7 @@ when its change is merged. Newest round first.
   - [5. Sort by file size](#5-sort-by-file-size)
   - [6. Filter by file type](#6-filter-by-file-type)
   - [7. File size in the status bar](#7-file-size-in-the-status-bar)
+  - [8. Back-to-top button in the grid](#8-back-to-top-button-in-the-grid)
 
 ## v0.1.0 release test (December 2026)
 
@@ -24,6 +25,7 @@ when its change is merged. Newest round first.
   <tr><td>5. Sort by file size</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>6. Filter by file type</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>7. File size in the status bar</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>8. Back-to-top button in the grid</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
 </table>
 
 ### 1. Include subfolders, in plain sight
@@ -121,3 +123,15 @@ whether to cull it.
 **For macOS.** In `Sources/Winnow/Views/ContentView.swift`, the status bar shows the file name or
 `"\(lib.selectionCount) selected"`. Add the size with `ByteCountFormatter` (as `InspectorView.swift` already does),
 and the selection's total for several photos. Put the text in `Library` so a test can cover it.
+### 8. Back-to-top button in the grid
+
+**What was seen.** Changing the sort order keeps the current photo in view, which can leave the grid far down the
+list, and you had to scroll back up by hand.
+
+**What Windows did.** A small up-arrow button (8-point corners, dark fill, hairline border, soft shadow) appears at
+the bottom right of the grid once it is scrolled more than a screen down. Clicking it scrolls to the top. The
+`Home` key still moves the cursor to the first photo.
+
+**For macOS.** In `Sources/Winnow/Views/GridView.swift`, overlay the same button at the bottom trailing corner,
+shown when the scroll offset is more than one viewport height, and scroll to the first item on click. Keep it a
+rounded rectangle, not a circle or capsule (see items 3 and 4).
