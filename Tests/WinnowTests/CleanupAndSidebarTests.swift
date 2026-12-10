@@ -112,6 +112,32 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
         return lib
     }
 
+    func testTogglingSubfoldersRereadsTheOpenFolderAtOnce() throws {
+        Pref.register()
+        UserDefaults.standard.set(false, forKey: "includeSubfolders")
+        defer { UserDefaults.standard.set(false, forKey: "includeSubfolders") }
+        try touch("IMG_0000.ARW")
+        try touch("IMG_0001.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
+        try touch("IMG_0002.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
+
+        let lib = Library()
+        lib.open(dir, deepFallback: false)
+        waitUntil { !lib.isScanning && lib.hasPhotos }
+        XCTAssertEqual(lib.photos.count, 1, "only the photo sitting directly in the folder")
+
+        lib.toggleSubfolders()
+        XCTAssertTrue(Pref.includeSubfolders)
+        waitUntil { !lib.isScanning && lib.photos.count == 3 }
+        XCTAssertEqual(lib.photos.count, 3, "the grid changes right away, without reopening the folder")
+        XCTAssertEqual(lib.toast, "Showing photos in subfolders too")
+
+        lib.toggleSubfolders()
+        XCTAssertFalse(Pref.includeSubfolders)
+        waitUntil { !lib.isScanning && lib.photos.count == 1 }
+        XCTAssertEqual(lib.photos.count, 1)
+        XCTAssertEqual(lib.toast, "Showing only this folder’s photos")
+    }
+
     func testDeletingAllRejectedRemovesOnlyTheRejectsEvenWhenHidden() throws {
         let photos = try (0..<5).map { try realPhoto($0, jpeg: $0 == 3) }
         let lib = library(photos)

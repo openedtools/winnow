@@ -6,6 +6,7 @@ struct WinnowToolbar: ToolbarContent {
     @Binding var thumbSize: Double
     @Binding var inspectorVisible: Bool
     @Binding var sidebarVisible: Bool
+    @AppStorage("includeSubfolders") private var includeSubfolders = false
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -18,6 +19,12 @@ struct WinnowToolbar: ToolbarContent {
             if lib.hasFolder {
                 Button { lib.reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
                     .help("Re-scan this folder (⌘R)")
+                // Out in the toolbar rather than buried in Settings: a parent like Pictures often holds only a few photos itself.
+                Toggle(isOn: Binding(get: { includeSubfolders }, set: { _ in lib.toggleSubfolders() })) {
+                    Label("Subfolders", systemImage: "list.bullet.indent")
+                }
+                .toggleStyle(.button)
+                .help("Also show photos in this folder’s subfolders (⇧⌘S)")
             }
         }
 

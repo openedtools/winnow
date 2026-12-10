@@ -370,6 +370,7 @@ struct DropOverlay: View {
 
 struct EmptyFolderView: View {
     @Bindable var lib: Library
+    @AppStorage("includeSubfolders") private var includeSubfolders = false
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 40)).foregroundStyle(.secondary)
@@ -377,6 +378,10 @@ struct EmptyFolderView: View {
             Text("Winnow reads RAW (ARW, CR2/CR3, NEF, RAF, DNG, ORF, RW2 …), JPEG, HEIC and TIFF.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             Button("Choose Another Folder…") { AppActions.openFolderPanel() }.controlSize(.large)
+            if !includeSubfolders {
+                Button("Include Subfolders") { lib.toggleSubfolders() }.controlSize(.large)
+                    .help("Also look in this folder’s subfolders (⇧⌘S)")
+            }
         }
         .padding(30)
         .background(Color(nsColor: Theme.window))

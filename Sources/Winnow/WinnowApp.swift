@@ -74,6 +74,7 @@ struct WinnowCommands: Commands {
                 .disabled(lib.currentPhoto == nil)
             Button("Reload Folder") { lib.reload() }.keyboardShortcut("r")
                 .disabled(!lib.hasFolder)
+            SubfoldersToggle(lib: lib)
         }
 
         CommandGroup(replacing: .undoRedo) {
@@ -145,6 +146,16 @@ struct WinnowCommands: Commands {
             Divider()
             Button("Keyboard Shortcuts    ?") { lib.showShortcuts = true }
         }
+    }
+}
+
+private struct SubfoldersToggle: View {
+    let lib: Library
+    @AppStorage("includeSubfolders") private var on = false
+    var body: some View {
+        Toggle("Include Subfolders", isOn: Binding(get: { on }, set: { _ in lib.toggleSubfolders() }))
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!lib.hasFolder)
     }
 }
 

@@ -179,6 +179,15 @@ final class Library {
 
     func reload() { if let url = folderURL { open(url, deepFallback: deepFallback) } }
 
+    /// Turns "include subfolders" on or off and re-reads the open folder at once, so the grid changes right away
+    /// instead of on the next open.
+    func toggleSubfolders() {
+        Pref.includeSubfolders.toggle()
+        guard hasFolder else { return }
+        reload()
+        flash(Pref.includeSubfolders ? "Showing photos in subfolders too" : "Showing only this folder’s photos")
+    }
+
     func closeFolder() {
         scanGeneration += 1
         pipeline.resetForNewFolder()

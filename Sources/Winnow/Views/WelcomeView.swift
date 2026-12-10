@@ -132,6 +132,7 @@ struct ShortcutsSheet: View {
             ("⌘⌫", "Delete the selected photos from disk (asks first)"),
             ("⇧⌘⌫", "Delete every rejected photo in the folder from disk (asks first)"),
             ("⌃⌘S", "Show / hide the folder sidebar"),
+            ("⇧⌘S", "Include photos in subfolders on / off"),
         ]),
         ("Moving around", [
             ("← → ↑ ↓", "Move  (⇧ extends the selection)"),
@@ -182,7 +183,8 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Folders") {
-                Toggle("Include subfolders when opening a folder", isOn: $subfolders)
+                // Through the Library so the open folder is re-read at once, as the toolbar button does.
+                Toggle("Include subfolders when opening a folder", isOn: Binding(get: { subfolders }, set: { _ in Library.shared.toggleSubfolders() }))
             }
             Section("Appearance") {
                 Toggle("Dark interface (recommended for judging photos)", isOn: $dark)
