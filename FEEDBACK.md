@@ -10,6 +10,7 @@ when its change is merged. Newest round first.
   - [4. Button highlights are rounded rectangles, not ovals](#4-button-highlights-are-rounded-rectangles-not-ovals)
   - [5. Sort by file size](#5-sort-by-file-size)
   - [6. Filter by file type](#6-filter-by-file-type)
+  - [7. File size in the status bar](#7-file-size-in-the-status-bar)
 
 ## v0.1.0 release test (December 2026)
 
@@ -22,6 +23,7 @@ when its change is merged. Newest round first.
   <tr><td>4. Button highlights are rounded rectangles, not ovals</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>5. Sort by file size</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>6. Filter by file type</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>7. File size in the status bar</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
 </table>
 
 ### 1. Include subfolders, in plain sight
@@ -108,3 +110,14 @@ picker lists `SortKey.allCases`) and sort by `fileSize` descending where the vis
 **For macOS.** Add `fileType: String?` to `PhotoFilter` (count it in `isActive`, check it in `matches`), a
 per-type count next to the label counts, and a `Menu` in the filter bar with the same entries. Add a test like
 `FilterByFileTypeAndCountsPerType` in `windows/tests/Winnow.Core.Tests/LibraryTests.cs`.
+### 7. File size in the status bar
+
+**What was asked.** Show the file size in the bottom bar when a thumbnail is clicked, to help decide quickly
+whether to cull it.
+
+**What Windows did.** The status bar's left text reads `DSC05886.ARW  ·  24.6 MB` for one photo, and
+`3 selected  ·  71.2 MB` (the total) for several. It comes from `Library.SelectionSummary` in Core, with a test.
+
+**For macOS.** In `Sources/Winnow/Views/ContentView.swift`, the status bar shows the file name or
+`"\(lib.selectionCount) selected"`. Add the size with `ByteCountFormatter` (as `InspectorView.swift` already does),
+and the selection's total for several photos. Put the text in `Library` so a test can cover it.
