@@ -16,7 +16,10 @@ public sealed class FilterBar : Border
     private readonly Coalescer refresh;
 
     private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), advance = new(), delete = new();
-    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, deleteRejectedLabel;
+    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, deleteRejectedLabel, advanceLabel;
+    private readonly WrapPanel left;
+    private readonly StackPanel right;
+    private bool wantShowing;
     private readonly Chip typeChip = new(), deleteRejected = new();
 
     /// <summary>Delete every rejected photo in the folder (offered whenever there are any).</summary>
@@ -32,10 +35,11 @@ public sealed class FilterBar : Border
         Background = Theme.Bar;
         BorderBrush = Theme.Hairline;
         BorderThickness = new Thickness(0, 0, 0, 1);
-        Height = 38;
-        Padding = new Thickness(14, 0, 14, 0);
+        MinHeight = 38;
+        Padding = new Thickness(14, 3, 14, 3);
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // Wraps to a second row in a narrow window instead of running under the right-hand group.
+        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
 
         (all, allCount) = Setup(all, "All");
@@ -108,20 +112,80 @@ public sealed class FilterBar : Border
         right.Children.Add(deleteRejected);
 
         advance.Glyph("", 12);
-        advance.Label("Auto-advance", 11, FontWeights.Medium, 6);
+        advanceLabel = advance.Label("Auto-advance", 11, FontWeights.Medium, 6);
         advance.ActiveFill = Theme.AccentSoft;
         advance.ActiveForeground = Theme.Accent;
         advance.Click += lib.ToggleAdvance;
         right.Children.Add(advance);
 
+        // Two columns, so the right-hand group can never draw over the chips on the left (it used to share one cell
+        // with them and overlapped the colors and the Type menu at the default window width). Compact() first
+        // sheds text on the right; past that the left chips wrap to a second row.
         var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.Margin = new Thickness(RightGap, 0, 0, 0);
+        Grid.SetColumn(right, 1);
         grid.Children.Add(left);
         grid.Children.Add(right);
         Child = grid;
+        this.left = left;
+        this.right = right;
+        // Width only: wrapping changes the bar's height, and reacting to that would loop.
+        SizeChanged += (_, e) => { if (e.WidthChanged) Compact(); };
 
         refresh = new Coalescer(Dispatcher, Update);
         lib.PropertyChanged += OnLibraryChanged;
         Update();
+    }
+
+    private const double RightGap = 12;
+    private const double MinLeft = 200;   // below this the left chips would stack one per row
+
+    /// <summary>Fit both groups in the bar's width: drop the Auto-advance caption (icon stays, with its tooltip),
+    /// then "Showing X of Y" (the status bar also counts what is shown). Past that, the left chips wrap; and if the
+    /// right group would leave them almost no room, it moves to its own row underneath.</summary>
+    private void Compact()
+    {
+        if (ActualWidth <= 0) return;
+        advanceLabel.Visibility = Visibility.Visible;
+        showing.Visibility = wantShowing ? Visibility.Visible : Visibility.Collapsed;
+
+        double room = ActualWidth - Padding.Left - Padding.Right - RightGap;
+        try { Shed(); }
+        finally
+        {
+            right.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bool stack = room - right.DesiredSize.Width < MinLeft;
+            Grid.SetRow(right, stack ? 1 : 0);
+            Grid.SetColumn(right, stack ? 0 : 1);
+            Grid.SetColumnSpan(right, stack ? 2 : 1);
+            right.Margin = stack ? new Thickness(0, 2, 0, 2) : new Thickness(RightGap, 0, 0, 0);
+            // The unconstrained measures here must not stand in for the real layout pass.
+            left.InvalidateMeasure();
+            right.InvalidateMeasure();
+        }
+    }
+
+    private void Shed()
+    {
+        double room = ActualWidth - Padding.Left - Padding.Right - RightGap;
+        bool Fits()
+        {
+            // One-row widths, measured unconstrained.
+            var infinite = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            left.Measure(infinite);
+            right.Measure(infinite);
+            return left.DesiredSize.Width + right.DesiredSize.Width <= room;
+        }
+
+        if (!Fits())
+        {
+            advanceLabel.Visibility = Visibility.Collapsed;
+            if (!Fits()) showing.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void ShowTypeMenu()
@@ -186,7 +250,7 @@ public sealed class FilterBar : Border
         typeChip.Visibility = lib.TypeCounts.Count > 1 || filter.FileType is not null ? Visibility.Visible : Visibility.Collapsed;
 
         showing.Text = filter.IsActive ? $"Showing {lib.VisibleCount} of {lib.TotalCount}" : "";
-        showing.Visibility = filter.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        wantShowing = filter.IsActive;
 
         delete.Visibility = filter.OnlyUnlabeled && lib.VisibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (delete.Row.Children.Count > 1 && delete.Row.Children[1] is TextBlock deleteLabel)
@@ -200,5 +264,7 @@ public sealed class FilterBar : Border
         advance.ToolTip = on2
             ? "Moves to the next photo after each label — click to turn off (A)"
             : "Stays on the photo after labeling — click to turn on (A)";
+
+        Compact();
     }
 }
