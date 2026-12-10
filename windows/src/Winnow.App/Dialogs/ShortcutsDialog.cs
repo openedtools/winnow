@@ -27,7 +27,9 @@ public sealed class ShortcutsDialog : DialogBase
             ("Ctrl+E", "Copy shown / selected photos to a folder"),
             ("Drag", "Drag a selection to Explorer or onto a sidebar folder — always a copy"),
             ("Ctrl+Delete", "Delete the selected photos from disk (asks first)"),
+            ("Ctrl+Shift+Delete", "Delete every rejected photo from disk (asks first)"),
             ("Ctrl+B", "Show / hide the folder sidebar"),
+            ("Ctrl+Shift+S", "Include photos in subfolders on / off"),
         }),
         ("MOVING AROUND", new[]
         {

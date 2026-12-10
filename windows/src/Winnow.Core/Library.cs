@@ -48,6 +48,9 @@ public sealed class Library : INotifyPropertyChanged
     private int revision; public int Revision { get => revision; private set => Set(ref revision, value); }
     private IReadOnlyDictionary<ColorLabel, int> labelCounts = new Dictionary<ColorLabel, int>();
     public IReadOnlyDictionary<ColorLabel, int> LabelCounts { get => labelCounts; private set { labelCounts = value; Raise(); } }
+    /// <summary>Photos per file type ("ARW" → 120), sorted by type, for the type filter.</summary>
+    private IReadOnlyDictionary<string, int> typeCounts = new SortedDictionary<string, int>();
+    public IReadOnlyDictionary<string, int> TypeCounts { get => typeCounts; private set { typeCounts = value; Raise(); } }
     private int labeledCount; public int LabeledCount { get => labeledCount; private set => Set(ref labeledCount, value); }
     private int unlabeledCount; public int UnlabeledCount { get => unlabeledCount; private set => Set(ref unlabeledCount, value); }
     private int rejectedCount; public int RejectedCount { get => rejectedCount; private set => Set(ref rejectedCount, value); }
@@ -106,7 +109,19 @@ public sealed class Library : INotifyPropertyChanged
     public bool HasPhotos => Photos.Count > 0;
     public bool AdvanceAfterLabel => settings.AdvanceAfterLabel;
 
-    public Photo? CurrentPhoto => CursorId is { } id && id >= 0 && id < Photos.Count ? Photos[id] : null;
+    /// <summary>Status-bar text for the selection: "DSC0001.ARW  ·  24.6 MB", or "3 selected  ·  71.2 MB" in total,
+    /// so the size is in view while deciding what to cull.</summary>
+    public string SelectionSummary
+    {
+        get
+        {
+            if (SelectionCount > 1)
+                return $"{SelectionCount} selected  ·  {Format.Bytes(selection.Where(i => i >= 0 && i < Photos.Count).Sum(i => Photos[i].FileSize))}";
+            return CurrentPhoto is { } p ? $"{p.Name}  ·  {Format.Bytes(p.FileSize)}" : "";
+        }
+    }
+
+    public Photo? CurrentPhoto =>CursorId is { } id && id >= 0 && id < Photos.Count ? Photos[id] : null;
 
     public string FolderTitle
     {
@@ -274,6 +289,7 @@ public sealed class Library : INotifyPropertyChanged
         {
             SortKey.CaptureTime => ids.OrderBy(i => Photos[i].SortDate).ThenBy(i => Photos[i].Name, NaturalComparer.Instance),
             SortKey.Modified => ids.OrderBy(i => Photos[i].Modified),
+            SortKey.FileSize => ids.OrderByDescending(i => Photos[i].FileSize),    // biggest first; stable, so ties keep name order
             _ => ids,
         };
         visible = ids.ToList();
@@ -307,13 +323,17 @@ public sealed class Library : INotifyPropertyChanged
     public void Recount()
     {
         var counts = new Dictionary<ColorLabel, int>();
+        var types = new SortedDictionary<string, int>(StringComparer.Ordinal);
         int labeled = 0, rejected = 0;
         foreach (var p in Photos)
         {
             if (p.Label is { } l) { counts[l] = counts.GetValueOrDefault(l) + 1; labeled++; }
             if (p.Rejected) rejected++;
+            var t = PhotoFilter.TypeOf(p);
+            types[t] = types.GetValueOrDefault(t) + 1;
         }
         LabelCounts = counts;
+        TypeCounts = types;
         LabeledCount = labeled;
         UnlabeledCount = Photos.Count - labeled;
         RejectedCount = rejected;
@@ -657,6 +677,10 @@ public sealed class Library : INotifyPropertyChanged
 
     /// <summary>Photos a delete command would act on: the selection (or the cursor photo).</summary>
     public List<Photo> PhotosForDeletion() => TargetIds.Select(i => Photos[i]).ToList();
+
+    /// <summary>Every rejected photo in the folder, shown or hidden by the filter: "mark as you go, then clear the
+    /// rejects off the card in one go".</summary>
+    public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
 
     /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
     public void RemovePhotos(ISet<int> deleted)

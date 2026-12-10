@@ -125,7 +125,7 @@ public static class FileKinds
 
 public enum ViewMode { Grid, Loupe }
 
-public enum SortKey { Name, CaptureTime, Modified }
+public enum SortKey { Name, CaptureTime, Modified, FileSize }
 
 public static class SortKeys
 {
@@ -133,6 +133,7 @@ public static class SortKeys
     {
         SortKey.Name => "File Name",
         SortKey.CaptureTime => "Capture Time",
+        SortKey.FileSize => "File Size",
         _ => "Date Modified",
     };
 }
@@ -143,9 +144,23 @@ public readonly record struct PhotoFilter(
     bool OnlyLabeled = false,
     bool OnlyUnlabeled = false,
     int MinRating = 0,
-    bool HideRejected = false)
+    bool HideRejected = false,
+    string? FileType = null)
 {
-    public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected;
+    /// <summary><see cref="FileType"/> value meaning "any RAW format".</summary>
+    public const string AnyRaw = "RAW";
+
+    public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected || FileType is not null;
+
+    /// <summary>A photo's type as the filter sees it: its extension in capitals ("ARW", "JPG").</summary>
+    public static string TypeOf(Photo p) => FileKinds.Ext(p.Path).ToUpperInvariant();
+
+    private bool TypeMatches(Photo p) => FileType switch
+    {
+        null => true,
+        AnyRaw => p.IsRaw,
+        var t => TypeOf(p) == t,
+    };
 
     public bool HasColor(ColorLabel label) => (ColorMask & (1 << (int)label)) != 0;
 
@@ -153,6 +168,7 @@ public readonly record struct PhotoFilter(
 
     public bool Matches(Photo p)
     {
+        if (!TypeMatches(p)) return false;
         if (HideRejected && p.Rejected) return false;
         if (p.Rating < MinRating) return false;
         if (ColorMask != 0) return p.Label is { } l && HasColor(l);

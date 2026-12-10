@@ -1,4 +1,4 @@
-using Winnow.Core;
+﻿using Winnow.Core;
 
 namespace Winnow.Core.Tests;
 
@@ -186,6 +186,62 @@ public class LibraryTests : TempDirTests
         lib.Photos[3].Captured = baseTime;
         lib.SetSort(SortKey.CaptureTime);
         Assert.Equal(new[] { 3, 1, 2, 0 }, lib.Visible);
+    }
+
+    private Photo Sized(int id, string name, long bytes, bool raw) => new()
+    {
+        Id = id, Path = Path.Combine(Dir, name), FileSize = bytes, IsRaw = raw,
+        Modified = DateTimeOffset.FromUnixTimeSeconds(1_000_000 + id).UtcDateTime,
+    };
+
+    [Fact]
+    public void SortByFileSizePutsTheLargestFirst()
+    {
+        var lib = NewLibrary(new[]
+        {
+            Sized(0, "a.ARW", 300, true), Sized(1, "b.ARW", 900, true),
+            Sized(2, "c.JPG", 100, false), Sized(3, "d.ARW", 900, true),
+        }).Lib;
+        lib.SetSort(SortKey.FileSize);
+        Assert.Equal(new[] { 1, 3, 0, 2 }, lib.Visible);          // ties keep name order
+        Assert.Equal("File Size", SortKey.FileSize.DisplayName());
+    }
+
+    [Fact]
+    public void FilterByFileTypeAndCountsPerType()
+    {
+        var lib = NewLibrary(new[]
+        {
+            Sized(0, "a.ARW", 1, true), Sized(1, "b.arw", 1, true), Sized(2, "c.JPG", 1, false),
+            Sized(3, "d.DNG", 1, true), Sized(4, "e.jpeg", 1, false), Sized(5, "f.png", 1, false),
+        }).Lib;
+
+        Assert.Equal(new[] { ("ARW", 2), ("DNG", 1), ("JPEG", 1), ("JPG", 1), ("PNG", 1) },
+                     lib.TypeCounts.Select(kv => (kv.Key, kv.Value)).ToArray());
+
+        lib.SetFilter(lib.Filter with { FileType = "ARW" });
+        Assert.Equal(new[] { 0, 1 }, lib.Visible);
+        Assert.True(lib.Filter.IsActive);
+
+        lib.SetFilter(lib.Filter with { FileType = PhotoFilter.AnyRaw });
+        Assert.Equal(new[] { 0, 1, 3 }, lib.Visible);
+
+        lib.ClearFilters();
+        Assert.Equal(6, lib.VisibleCount);
+    }
+
+    [Fact]
+    public void SelectionSummaryShowsTheFileSizeOrTheTotal()
+    {
+        var lib = NewLibrary(new[]
+        {
+            Sized(0, "a.ARW", 25 * 1024 * 1024, true), Sized(1, "b.ARW", 5 * 1024 * 1024 / 2, true), Sized(2, "c.JPG", 512 * 1024, false),
+        }).Lib;
+        lib.Click(0, false, false);
+        Assert.Equal("a.ARW  ·  25 MB", lib.SelectionSummary);
+
+        lib.Click(1, shift: false, command: true);
+        Assert.Equal("2 selected  ·  27.5 MB", lib.SelectionSummary);
     }
 
     // MARK: select all / unlabeled filter / auto-advance

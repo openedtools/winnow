@@ -58,7 +58,9 @@ Windows uses `Ctrl` where the Mac app uses `⌘`, and `Alt` where it uses `⌥`.
 | `Ctrl+Z`, `Ctrl+Y` | Undo / redo |
 | `Ctrl+E` | Copy to folder |
 | `Ctrl+Delete` | Delete selected photos from disk (asks first) |
+| `Ctrl+Shift+Delete` | Delete every rejected photo from disk (asks first; also the red *Delete N Rejected…* button) |
 | `Ctrl+O`, `Ctrl+R`, `Ctrl+B` | Open folder, reload, show/hide sidebar |
+| `Ctrl+Shift+S` | Include photos in subfolders on/off (also the *Subfolders* button in the toolbar) |
 | `I`, `R`, `[` `]`, `?` | Info panel, show in Explorer, thumbnail size, all shortcuts |
 
 ## Differences from the macOS app
