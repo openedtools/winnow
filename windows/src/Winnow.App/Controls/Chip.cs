@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -7,7 +7,7 @@ using Ellipse = System.Windows.Shapes.Ellipse;
 
 namespace Winnow.App.Controls;
 
-/// <summary>A small clickable pill (toolbar buttons, filter chips). Hand-built instead of a styled Button so it
+/// <summary>A small clickable button (toolbar buttons, filter chips). Hand-built instead of a styled Button so it
 /// looks the same with or without the Fluent theme and never steals keyboard focus from the photo keys.</summary>
 public sealed class Chip : Border
 {
@@ -22,7 +22,9 @@ public sealed class Chip : Border
     public Brush RestForeground { get; set; } = Theme.Secondary;
     public Brush ActiveForeground { get; set; } = Theme.White;
 
-    public Chip(double radius = 100)
+    /// <param name="radius">Corner radius. A rounded rectangle by default: a radius past half the height makes WPF
+    /// draw an oval, which looked out of place next to the app's rounded-rectangle panels.</param>
+    public Chip(double radius = 6)
     {
         CornerRadius = new CornerRadius(radius);
         Padding = new Thickness(10, 4, 10, 4);

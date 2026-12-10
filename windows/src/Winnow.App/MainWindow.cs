@@ -270,7 +270,7 @@ public sealed class MainWindow : Window
         loupeButton.Click += lib.ShowLoupe;
         segmented = new Border
         {
-            CornerRadius = new CornerRadius(100), Background = Theme.Tile, Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(8), Background = Theme.Tile, Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { gridButton, loupeButton } },
         };
 
