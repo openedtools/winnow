@@ -258,10 +258,12 @@ public sealed class ImagePipeline : IPhotoPipeline
     private BitmapSource? MakeThumbnail(Photo photo)
     {
         var cachePath = DiskPath(photo);
-        if (File.Exists(cachePath) && ImageDecoder.FromFile(cachePath, 0, 1) is { } cached) return cached;
+        // Detached: the LRU holds thousands of these, so each must cost only its own pixels (see ImageDecoder.Detached).
+        if (File.Exists(cachePath) && ImageDecoder.FromFile(cachePath, 0, 1) is { } cached) return ImageDecoder.Detached(cached);
 
         var image = Decode(photo, ThumbPixels);
         if (image is null) return null;
+        image = ImageDecoder.Detached(image);
         try { ImageDecoder.SaveJpeg(image, cachePath); } catch { /* disk cache is an optimization only */ }
         return image;
     }
