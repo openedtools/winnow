@@ -203,6 +203,32 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.toast?.contains("shoot"), true)
     }
 
+    // MARK: sort by size, type filter, status text
+
+    /// A photo with a chosen name, size and RAW-ness (the shared `photo(_:)` helper is always a 100-byte ARW).
+    private func sized(_ id: Int, _ name: String, _ bytes: Int64, raw: Bool) -> Photo {
+        Photo(id: id, url: dir.appendingPathComponent(name), name: name, stem: (name as NSString).deletingPathExtension,
+              fileSize: bytes, modified: Date(timeIntervalSince1970: 1_000_000 + Double(id)), isRAW: raw)
+    }
+
+    private func library(_ photos: [Photo]) -> Library {
+        let lib = makeLibrary(count: 0)
+        lib.photos = photos
+        lib.recount()
+        lib.rebuildVisible(preserveCursor: false)
+        lib.setSelection([0], cursor: 0)
+        return lib
+    }
+
+    func testSortByFileSizePutsTheLargestFirst() {
+        let lib = library([sized(0, "a.ARW", 300, raw: true), sized(1, "b.ARW", 900, raw: true),
+                           sized(2, "c.JPG", 100, raw: false), sized(3, "d.ARW", 900, raw: true)])
+        lib.setSort(.fileSize)
+        XCTAssertEqual(lib.visible, [1, 3, 0, 2], "biggest first; photos of equal size keep name order")
+        XCTAssertEqual(SortKey.fileSize.rawValue, "File Size")
+        XCTAssertTrue(SortKey.allCases.contains(.fileSize), "the toolbar's sort menu lists every case")
+    }
+
     // MARK: persistence
 
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {

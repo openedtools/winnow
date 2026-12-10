@@ -8,6 +8,7 @@ enum SortKey: String, CaseIterable, Identifiable {
     case name = "File Name"
     case captureTime = "Capture Time"
     case modified = "Date Modified"
+    case fileSize = "File Size"
     var id: String { rawValue }
 }
 
@@ -253,6 +254,12 @@ final class Library {
             }
         case .modified:
             ids.sort { photos[$0].modified < photos[$1].modified }
+        case .fileSize:
+            // Biggest first; equal sizes keep their name order (ids are in name order), so the result is stable.
+            ids.sort {
+                let a = photos[$0].fileSize, b = photos[$1].fileSize
+                return a == b ? $0 < $1 : a > b
+            }
         }
         visible = ids
         posByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })

@@ -23,7 +23,7 @@ when its change is merged. Newest round first.
   <tr><td>2. Sidebar folders spring open during a drag</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>3. The toast should not be a capsule</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>4. Button highlights are rounded rectangles, not ovals</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
-  <tr><td>5. Sort by file size</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
+  <tr><td>5. Sort by file size</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>Done (branch <code>macos-v0.1-feedback</code>)</td></tr>
   <tr><td>6. Filter by file type</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>7. File size in the status bar</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
   <tr><td>8. Back-to-top button in the grid</td><td>Done (branch <code>windows-v0.1-feedback</code>)</td><td>To do</td></tr>
