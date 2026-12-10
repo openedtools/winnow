@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Back from Finder or another app: the open folder may have been deleted or its card pulled meanwhile.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Library.shared.checkOpenFolderStillExists()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func application(_ application: NSApplication, open urls: [URL]) {

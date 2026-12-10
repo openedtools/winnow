@@ -167,6 +167,42 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.visible, [3, 1, 2, 0])
     }
 
+    // MARK: folder removed behind our back
+
+    func testAFolderDeletedOutsideWinnowIsClosedWithANotice() throws {
+        let lib = makeLibrary(count: 3)
+        let shoot = dir.appendingPathComponent("shoot", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        lib.folderURL = shoot
+        XCTAssertFalse(lib.closeFolderIfGone(), "still there: nothing happens")
+        XCTAssertEqual(lib.photos.count, 3)
+
+        try FileManager.default.removeItem(at: shoot)
+        XCTAssertTrue(lib.closeFolderIfGone())
+        XCTAssertFalse(lib.hasFolder)
+        XCTAssertTrue(lib.photos.isEmpty)
+        XCTAssertEqual(lib.toast?.contains("shoot"), true)
+        XCTAssertFalse(lib.closeFolderIfGone(), "nothing open any more")
+    }
+
+    func testTheBackgroundCheckClosesAGoneFolderButNotOneThatIsStillThere() throws {
+        let lib = makeLibrary(count: 2)
+        let shoot = dir.appendingPathComponent("shoot", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        lib.folderURL = shoot
+
+        lib.checkOpenFolderStillExists()
+        let stays = expectation(description: "give the background check time to (not) act")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { stays.fulfill() }
+        wait(for: [stays], timeout: 3)
+        XCTAssertTrue(lib.hasFolder, "an existing folder must stay open")
+
+        try FileManager.default.removeItem(at: shoot)
+        lib.checkOpenFolderStillExists()
+        wait(for: [expectation(for: NSPredicate { _, _ in !lib.hasFolder }, evaluatedWith: nil)], timeout: 3)
+        XCTAssertEqual(lib.toast?.contains("shoot"), true)
+    }
+
     // MARK: persistence
 
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {
