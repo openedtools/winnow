@@ -11,7 +11,18 @@ minutes instead of hours. It never modifies your RAW files and never moves your 
 - Native Swift / SwiftUI + AppKit. No Electron, no catalog, no import step.
 - Opens a folder instantly; thumbnails come from the JPEG preview already inside every RAW file.
 - MIT licensed. Free forever.
-- **Windows:** a native WPF version lives in [`windows/`](windows/README.md) (first build — see its status note).
+- **Windows:** a native WPF version lives in [`windows/`](windows/README.md) (early, but run on a real Windows 11 PC — see its status note).
+
+## Download
+
+Each [release](../../releases) has a **macOS** download (macOS 14 or later, Apple Silicon and Intel) and a **Windows**
+download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET). Neither is signed or notarized yet,
+so the first launch asks you to confirm:
+
+- **macOS:** unzip, drag **Winnow** to Applications, open it, then go to **System Settings → Privacy & Security** and
+  click **Open Anyway**. (On macOS 14 right-click → Open also works.)
+- **Windows:** unzip and run `Winnow\Winnow.exe`. If SmartScreen says "Windows protected your PC", click
+  **More info → Run anyway**.
 
 ## Features
 
@@ -85,8 +96,9 @@ it is a Swift package.
 open build/Winnow.app
 ```
 
-Because the app is ad-hoc signed rather than notarized, the first launch may need
-**right-click → Open**.
+Because the app is ad-hoc signed rather than notarized, macOS blocks the first launch of a downloaded copy:
+use **System Settings → Privacy & Security → Open Anyway** (on macOS 14, right-click → Open also works).
+A copy you build yourself on the same Mac opens normally.
 
 Run the tests:
 
