@@ -3,11 +3,10 @@
 The Windows version of Winnow: the same fast first-pass culling, in a native WPF app on .NET 11.
 Same keys, same XMP sidecars, same *copy, never move* rules as the [macOS app](../README.md).
 
-> **Status: early, and run on a real Windows 11 PC.** The first run found and fixed the worst bugs
-> (thumbnails failing to decode, a freeze on folders with thousands of subfolders). Labels, ratings,
-> filters, the loupe, copy-to-folder and the Recycle Bin delete were checked there. Not yet checked:
-> dragging photos out to Explorer, SD-card and USB flows, 150% display scaling and folders of several
-> thousand photos. See [HANDOFF.md](HANDOFF.md) for what is verified and what is left.
+> **Status: early, but in real use on Windows 11.** Labels, ratings, filters, the loupe, copy-to-folder,
+> the Recycle Bin delete, dragging photos out to Explorer and in from it, SD-card and USB flows, 150% display
+> scaling and a folder of 3,000+ photos have all been checked on a real PC. It is unsigned and has no
+> installer yet. See [HANDOFF.md](HANDOFF.md) for the detailed checklist.
 
 ## Build and run
 

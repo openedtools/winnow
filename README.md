@@ -8,10 +8,13 @@ embedded previews, tap `1` for red, filter down to what you kept, and drag the k
 Winnow is built for the first pass of a shoot: thousands of frames in, a few hundred keepers out, in
 minutes instead of hours. It never modifies your RAW files and never moves your originals.
 
+**New to culling?** Start with the [Getting started guide](docs/GETTING-STARTED.md): install, open a card, pick
+your keepers and copy them out, step by step.
+
 - Native Swift / SwiftUI + AppKit. No Electron, no catalog, no import step.
 - Opens a folder instantly; thumbnails come from the JPEG preview already inside every RAW file.
 - MIT licensed. Free forever.
-- **Windows:** a native WPF version lives in [`windows/`](windows/README.md) (early, but run on a real Windows 11 PC — see its status note).
+- **Windows:** a native WPF version lives in [`windows/`](windows/README.md), with the same keys and the same sidecars.
 
 ## Download
 
@@ -59,6 +62,8 @@ so the first launch asks you to confirm:
 | `A` | Auto-advance after labeling on / off |
 | `⌘A` | Select all shown photos |
 | `⌘⌫` | Delete selected photos from disk (asks first) |
+| `⇧⌘⌫` | Delete every rejected photo from disk (asks first) |
+| `⇧⌘S` | Include photos in subfolders on / off |
 | `⌃⌘S` | Show / hide the folder sidebar |
 | `←` `→` `↑` `↓` | Move (hold `⇧` to extend the selection) |
 | `Home` / `End`, `PgUp` / `PgDn` | Jump |
@@ -67,7 +72,8 @@ so the first launch asks you to confirm:
 | `Z` | Fit ⇄ 100% in the loupe |
 | `I` | Toggle inspector |
 | `[` `]` or `=` | Thumbnail size |
-| `R` | Reveal in Finder |
+| `R` / `⇧⌘R` | Reveal in Finder |
+| `⌘E` | Copy shown / selected photos to a folder |
 | `⌘Z` / `⇧⌘Z` | Undo / redo |
 | `?` | Show shortcuts |
 
