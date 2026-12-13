@@ -1,6 +1,23 @@
 # Winnow
 
-Notes for coding agents working in this repo. Read `README.md` for what the app is and how to build it, and `CONTRIBUTING.md` for how changes land.
+A RAW photo culler. The native macOS app is a Swift package in `Sources/Winnow`, and it is the reference for behavior. The Windows app is C# and .NET 11 WPF in `windows/`: logic in `windows/src/Winnow.Core` (unit-tested), UI only in `windows/src/Winnow.App`.
+
+The ground rules, build and test commands live in `CONTRIBUTING.md`; read it before your first change. Verifying or fixing the Windows app on a Windows PC: read `windows/HANDOFF.md` first.
+
+## Shipping
+- One focused branch per change, and a PR against `main`. History only grows: new commits and ordinary pushes.
+- A change done means `swift test` passes, and for anything under `windows/`, `dotnet test windows/Winnow.slnx` passes too. CI runs both on every PR.
+- A behavior change on one platform names the matching change on the other in the PR, or says why there is none.
+- Merging, tagging, publishing a release, and changing the repo's visibility or license happen only on the maintainer's explicit word.
+
+## Testing safely
+- Work on copies of RAW files in a scratch folder. A test that needs a memory card uses a throwaway copy, never a real card.
+- Unit tests keep marks out of the user's real data: Swift tests set `MarkStore.directoryOverride`, and .NET tests pass a directory to `MarkStore`.
+- After a manual run, delete the `marks.json` it wrote: `~/Library/Application Support/Winnow/` on a Mac, `%APPDATA%\Winnow\` on Windows.
+
+## .NET on a Mac
+Homebrew's .NET needs this before any `dotnet` command:
+`export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1`
 
 ## Agent skills
 
