@@ -10,8 +10,7 @@ first real run, find what's wrong, and fix it.
 
 - **Never modify, move or delete originals.** Use a *copy* of a card's photos for everything, in a scratch folder.
   Never test the delete flows on anything but throwaway copies.
-- The GitHub repo `openedtools/winnow` is **private**. Do not make it public, change the license, or change
-  the commit author email. Never force-push.
+- Do not change the license or the commit author email, and never force-push.
 - Unless the owner says otherwise in chat, commit your fixes to a branch named `windows-port` and push that
   branch (not `main`). Keep commits small, one problem each, message prefixed `windows:`.
 - Don't take over the screen for long stretches. Prefer reading logs, `dotnet` output and the app's own
@@ -22,7 +21,7 @@ first real run, find what's wrong, and fix it.
 
 ```powershell
 winget install Microsoft.DotNet.SDK.11            # or whatever `winget search Microsoft.DotNet.SDK` shows for 11.x
-git clone https://github.com/openedtools/winnow.git      # private: needs `gh auth login` first
+git clone https://github.com/openedtools/winnow.git
 cd winnow\windows
 dotnet build Winnow.slnx
 dotnet test  Winnow.slnx
