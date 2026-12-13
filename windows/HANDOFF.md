@@ -1,21 +1,8 @@
-# Handoff: verifying Winnow for Windows
+# Handoff: working on the Windows app on a Windows PC
 
-**Read this first if you are a Claude session running on the Windows PC.**
+For a coding agent (or a person) on a Windows PC, verifying or fixing the Windows app in `windows/`. The ground rules for the whole repo are in [`CONTRIBUTING.md`](../CONTRIBUTING.md): originals are never modified or moved, existing sidecars are edited in place, and the macOS app is the behavioral reference.
 
-The Windows app was written and compile-checked on a Mac. Nothing in `src/Winnow.App` has ever been *run*.
-The shared logic in `src/Winnow.Core` is tested (89 tests); the WPF layer is not. Your job is to be the
-first real run, find what's wrong, and fix it.
-
-## Ground rules
-
-- **Never modify, move or delete originals.** Use a *copy* of a card's photos for everything, in a scratch folder.
-  Never test the delete flows on anything but throwaway copies.
-- Do not change the license or the commit author email, and never force-push.
-- Unless the owner says otherwise in chat, commit your fixes to a branch named `windows-port` and push that
-  branch (not `main`). Keep commits small, one problem each, message prefixed `windows:`.
-- Don't take over the screen for long stretches. Prefer reading logs, `dotnet` output and the app's own
-  behavior over clicking around blindly; screenshots are fine.
-- When you are unsure whether something is a bug or intended, ask the owner.
+**Where things stand (December 2026):** the Windows app has been run and checked on Windows 11 at 125% and 150% scaling, through three verification passes and the v0.1.0 release test. That covers the grid, culling and XMP sidecars, the loupe, drag out to Explorer and into Winnow, Copy to Folder, Recycle Bin and SD/USB deletes, a 3,152-photo folder, and the nine v0.1 feedback changes. `src/Winnow.Core` is unit-tested; `src/Winnow.App` (WPF) is checked by hand.
 
 ## Setup
 
@@ -38,107 +25,27 @@ least some portrait-orientation shots, and run:
 dotnet run --project src\Winnow.App -- "C:\scratch\photos"
 ```
 
-## Checklist
+## Not yet verified on Windows
 
-Tick these off and note anything that is wrong. Items marked ⚠ are the ones I'm least sure about.
+Done when each box is ticked, with the PR or note that checked it, or has a line saying what is wrong.
 
-**Startup and look**
-- [ ] Window opens dark. Menus, scroll bars and the `⋯` menu are dark too (⚠ Fluent `ThemeMode.Dark` on .NET 11 — if the
-      controls come up light, fix it in `App.xaml.cs`; the hand-drawn parts are always dark).
-- [ ] Icons in the toolbar render (they use the *Segoe Fluent Icons* font, falling back to *Segoe MDL2 Assets*).
-      Boxes or `?` mean the glyph code is wrong for that font.
-- [ ] Welcome screen: *Open Folder…*, cards (a plugged-in SD card with a `DCIM` folder should appear), recents.
+- [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a clean PC: SmartScreen warns (the app is unsigned), the app starts and opens a folder, and `Winnow.exe` → Properties → Details shows version 0.1.1. So far only its checksum has been checked.
+- [ ] **A real touchpad swipe** in the grid and the loupe. Wheel scaling was checked with injected wheel input only.
+- [ ] **100% display scaling.** Runs so far were at 125% and 150%.
 
-**Grid**
-- [ ] Opening the folder shows thumbnails quickly and the status bar's "Caching n/N" counts up and finishes.
-- [ ] Portrait photos are upright (⚠ EXIF orientation is applied manually in `Imaging/ImageDecoder.cs`).
-- [ ] Scrolling is smooth with the mouse wheel and the scroll bar, including a few thousand photos if you have them
-      (⚠ if it stutters, first try removing `RenderOptions.SetBitmapScalingMode(..., HighQuality)` in `Controls/PhotoGrid.cs`).
-- [ ] Click, Ctrl-click, Shift-click, rubber-band selection (drag in an empty gap), Ctrl+A.
-- [ ] Thumbnail-size slider and `[` `]`.
-- [ ] Second open of the same folder is instant (disk cache in `%LOCALAPPDATA%\Winnow\thumbs`).
+Add new items here when a change can only be compile-checked; remove an item's line once it is verified.
 
-**Culling**
-- [ ] `1`–`8` label, press again clears, `0`/`-` clears; the caption fills with the color; the filter bar counts update.
-- [ ] `Alt+1`–`Alt+5` rating (⚠ `Alt` combos arrive as `Key.System`; check the star shows).
-- [ ] `X`/`Delete` reject; badge appears; `Ctrl+Z` / `Ctrl+Y` undo and redo.
-- [ ] Auto-advance chip: on moves to the next photo after labeling, off stays put. `A` toggles.
-- [ ] `F` (labeled), `U` (unlabeled), `Shift+1`–`8` (color filters), `Shift+0` clears. Holding a digit key must *not* repeat.
-- [ ] The `.xmp` sidecar appears next to the photo with the right label (open it in Notepad); clearing everything
-      on a photo whose sidecar Winnow made removes it.
+## Branch and PR
 
-**Loupe**
-- [ ] `Space`/`E`/double-click opens the loupe: photo shows instantly, sharpens a moment later.
-- [ ] Arrow keys move through photos with no visible wait; mouse wheel moves between photos.
-- [ ] `Z` toggles 100%; drag pans; the HUD says "100% of preview" for RAW. `Esc` backs out one level at a time.
-- [ ] HUD text (name, "n of N", EXIF summary, label/stars) is readable and not clipped.
+Name the branch for the work (`windows-<topic>`), keep commits small with one problem each and a `windows:` prefix, push the branch, and open a PR against `main`. History only grows: new commits and ordinary pushes. The maintainer merges.
 
-**Drag and drop (⚠ the part most likely to need work)**
-- [ ] Drag a selection from the grid onto an Explorer window: files are *copied* (originals stay), the `.xmp` and
-      paired JPEG come along.
-- [ ] Drag a selection onto a folder in Winnow's own sidebar: copied there, toast says so, progress shows in the status bar.
-- [ ] Drag a folder from Explorer onto the Winnow window: opens it. Dragging *photos out* of the grid must not
-      show the "Drop a folder to open it" overlay.
-- [ ] Sidebar: Favorites and Devices appear; clicking a folder opens it; the open folder is highlighted and the
-      tree expands to it; right-click → *New Folder…* works (⚠ a second, grey TreeView selection highlight may
-      show on top of the blue one; restyle if it looks wrong).
+When you are unsure whether something is a bug or intended, check the macOS app's behavior, then ask the maintainer.
 
-**Copy to Folder (`Ctrl+E`)**
-- [ ] Selected vs. All shown; destination via the folder picker; optional subfolder; progress; Stop; summary.
-- [ ] After a clean copy the "Free up space on the card" offer shows the photos that were not copied *and* have no
-      label or rating, and *Delete Them from the Card…* leads to the delete dialog.
+## Testing safely
 
-**Delete (use throwaway copies!)**
-- [ ] On a normal drive: dialog offers *Move to Recycle Bin* and *Delete Permanently*. Recycle Bin really lands the
-      files there (and the sidecar/JPEG with them) and the grid updates and selects a neighbor.
-- [ ] On an SD card or USB stick: dialog says there is no Recycle Bin and offers only *Delete Permanently*.
-- [ ] The *Delete N…* button appears only under the Unlabeled filter.
-
-**Misc**
-- [ ] `?` shows shortcuts; `I` toggles the inspector; `R` opens Explorer with the file selected; `Ctrl+B` hides the sidebar.
-- [ ] Closing and reopening restores thumbnail size, sidebar and inspector visibility.
-- [ ] DPI: check at 100% and 150% scaling if you can; text should be crisp, nothing misaligned.
-
-## Second pass: changes not yet run on Windows
-
-The first pass (PR #1) verified the main checklist above on Windows 11 at 125% scaling. These changes came
-afterwards and have only been compile-checked:
-
-- [ ] **Resizable sidebar.** Drag the thin strip on the sidebar's right edge: the width follows the pointer
-      (180–520 px), it is remembered after a restart, and double-clicking the strip resets it to 230.
-      The strip must not get in the way of the tree's scroll bar.
-- [ ] **Folders created outside Winnow.** Open a folder, make a new subfolder of an *expanded* parent in
-      Explorer, switch back to Winnow: the new folder appears within a moment (no restart), the open folder
-      stays highlighted, and the tree does not jump. Renaming or deleting a folder in Explorer updates it too.
-- [ ] **`R` with several photos selected** opens Explorer with *all* of them selected, not just the first.
-      Also try a selection spread over several folders (include-subfolders on): at most three Explorer
-      windows open.
-
-Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD card/USB flows (including the
-"no Recycle Bin" dialog), 150% scaling, folders of a few thousand photos, holding a digit key down.
-
-## Third pass: small fixes from the second pass, run on Windows 11 at 150% (PR "windows: third pass")
-
-- [x] **Mouse wheel scales with the wheel's delta.** Checked with injected wheel input (`mouse_event`, not a
-      finger on a pad). Grid: one notch, 12 x delta 10 and 120 x delta 1 each move exactly the same distance.
-      Loupe: one notch and 12 x 10 each move one photo; half a swipe (6 x 10) moves none; reversing drops the
-      leftover. A real touchpad swipe has not been tried by a person yet.
-- [x] **Refresh no longer drops a quick switch.** Real clicks (desktop, then Winnow 1.3 s after the previous
-      activation): the refresh was queued for 736 ms, ran, and the new folder appeared.
-- [x] **Sidebar grip.** 8 DIP; the blue line and tooltip show on hover. A grab at the grip's left edge resizes;
-      a click on the tree's overlay scroll bar right next to it still pages the tree and leaves the width alone.
-- [x] **Loupe on an unreadable file.** "Can't show this photo" on the garbage `.jpg`, also at 100% zoom. Arrowing
-      to either neighbor, slowly or quickly, shows the photo with no leftover message.
-- [x] **Memory on a big folder** (3,152 photos, thumbnail cache emptied first; private bytes, 40 s, about
-      ±150 MB run to run):
-      - as shipped: peak 1.68 GB, settles at 1.61 GB (warm cache: 0.55 GB);
-      - `DOTNET_GCConserveMemory=7`: peak 1.50, settles 1.36;
-      - 2 decode threads instead of 6: settles 1.31, and the pass takes about twice as long;
-      - managed heap capped at 400 MB (`DOTNET_GCHeapHardLimit`): settles 1.14 GB, so most of it is native;
-      - a forced full GC + finalizers at 35 s frees only about 20 MB (live managed heap about 360 MB);
-      - skipping the disk-cache JPEG save changes nothing.
-      None of the candidates is a clear win, so nothing was changed. What stays is native memory from the cold
-      path (RAW preview extract + large JPEG decode), not GC slack and not the thumbnail LRU.
+- Work on a *copy* of a card's photos in a scratch folder, such as `C:\scratch\photos`. Delete flows run only on throwaway copies.
+- Delete `%APPDATA%\Winnow\marks.json` after a manual run. UI errors are logged to `%LOCALAPPDATA%\Winnow\winnow.log`; read it before guessing.
+- Prefer `dotnet` output, the log and the app's own behavior over long stretches of clicking. Screenshots are fine.
 
 ## How the code is organized (so you can find things fast)
 
@@ -152,10 +59,10 @@ Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD c
 
 ## When you fix something
 
-1. If the bug is in `Winnow.Core`, write the failing test first.
-2. `dotnet build Winnow.slnx` and `dotnet test Winnow.slnx` must pass before you commit.
+1. If the bug is in `Winnow.Core`, write the failing test first in `tests/Winnow.Core.Tests`.
+2. `dotnet build Winnow.slnx` and `dotnet test Winnow.slnx` pass before you commit.
 3. Commit with a message that says what was wrong and how you saw it, e.g. `windows: portrait JPEGs were sideways in the grid`.
-4. Push the branch. At the end, send the owner a short list: what you verified, what you fixed, what still looks off.
+4. Push the branch and open the PR. Its description lists what you verified, what you fixed, and what still looks off, and updates the list above.
 
 ## Known gaps (not bugs)
 
@@ -164,3 +71,4 @@ Still not checked on Windows: drag-out to Explorer and drag-in of a folder, SD c
   placeholder unless Windows has a RAW codec installed (the Microsoft *Raw Image Extension*).
 - HEIC needs Windows' HEIF codec (Microsoft Store *HEIF Image Extensions*) to show a picture.
 - Dark theme only; no installer yet; the app is unsigned (SmartScreen will warn on a downloaded build).
+- Memory on a big folder: a cold first pass over 3,152 photos settles around 1.6 GB of private bytes, 0.55 GB with a warm thumbnail cache. Most of it is native memory from RAW preview extraction and large JPEG decodes, not GC slack; `GCConserveMemory`, fewer decode threads and a heap cap were measured and none was a clear win.
