@@ -270,6 +270,154 @@ public class ExporterTests : TempDirTests
     }
 
     [Fact]
+    public async Task RunningTwiceCountsAlreadyThereAsSafe()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a }, dest);
+        var second = await Run(new[] { a }, dest);
+        Assert.Equal(0, second.Copied);
+        Assert.Equal(1, second.Skipped);
+        Assert.True(second.AllSafe);
+    }
+
+    [Fact]   // two bodies, uncompressed RAW, synced clocks: same name, size and second, different photo
+    public async Task SameNameSizeAndTimeButDifferentPhotoIsCopied()
+    {
+        var a = Make("A.ARW", 200_000);
+        var dest = Path.Combine(Dir, "out");
+        Directory.CreateDirectory(dest);
+        var other = Path.Combine(dest, "A.ARW");
+        var bytes = File.ReadAllBytes(a.Path); bytes[^10] ^= 0xFF;          // differs only near the end
+        File.WriteAllBytes(other, bytes);
+        File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(a.Path));
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Equal(0, job.Skipped);
+        Assert.Equal(File.ReadAllBytes(a.Path), File.ReadAllBytes(Path.Combine(dest, "A-1.ARW")));
+    }
+
+    [Fact]   // a camera-"protected" photo is read-only: it must copy, stay protected, and leave no hidden file behind
+    public async Task AReadOnlyPhotoIsCopiedAndStaysProtected()
+    {
+        var a = Make("A.ARW", 1000);
+        File.SetAttributes(a.Path, File.GetAttributes(a.Path) | FileAttributes.ReadOnly);
+        var dest = Path.Combine(Dir, "out");
+        try
+        {
+            var job = await Run(new[] { a }, dest);
+            Assert.Empty(job.Failures);
+            Assert.Equal(1, job.Copied);
+            var copy = Path.Combine(dest, "A.ARW");
+            Assert.True(File.GetAttributes(copy).HasFlag(FileAttributes.ReadOnly));
+            Assert.Single(Directory.GetFiles(dest));
+            File.SetAttributes(copy, FileAttributes.Normal);
+        }
+        finally { File.SetAttributes(a.Path, FileAttributes.Normal); }
+    }
+
+    [Fact]   // uncompressed RAWs are all one size and camera counters restart
+    public async Task SameNameAndSizeFromAnotherShootIsNotSkipped()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        var other = Touch("A.ARW", 1000, dest);
+        File.SetLastWriteTimeUtc(other, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Equal(0, job.Skipped);
+        Assert.True(File.Exists(Path.Combine(dest, "A-1.ARW")));
+    }
+
+    [Fact]
+    public async Task FinishedCopyLeavesNoTemporaryFiles()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 10);
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a, b }, dest);
+        Assert.DoesNotContain(Directory.GetFiles(dest), f => f.EndsWith(ExportJob.PartialSuffix));
+    }
+
+    [Fact]
+    public async Task LeftoverPartialFromACrashIsCleared()
+    {
+        var dest = Path.Combine(Dir, "out");
+        var stale = Touch(".A.ARW" + ExportJob.PartialSuffix, 400, dest);
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-1));
+        var keep = Touch(".hidden-notes", 4, dest);
+        await Run(new[] { Make("A.ARW", 1000) }, dest);
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(keep));                              // other hidden files are left alone
+        Assert.Equal(1000, new FileInfo(Path.Combine(dest, "A.ARW")).Length);
+    }
+
+    [Fact]   // the Export dialog and a sidebar drop can copy into one folder at once
+    public void APartialStillBeingWrittenIsLeftAlone()
+    {
+        var dest = Path.Combine(Dir, "out");
+        var live = Touch(".B.ARW" + ExportJob.PartialSuffix, 400, dest);
+        var old = Touch(".C.ARW" + ExportJob.PartialSuffix, 400, dest);
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddMinutes(-11));
+        ExportJob.RemoveLeftoverPartials(dest);
+        Assert.True(File.Exists(live));
+        Assert.False(File.Exists(old));
+    }
+
+    [Fact]   // a missing sidecar means missing labels on the copy: reported, and no cleanup offer
+    public async Task ASidecarThatCannotBeWrittenIsReported()
+    {
+        var a = Make("A.ARW", 1000, ColorLabel.Green);
+        var dest = Path.Combine(Dir, "out");
+        Directory.CreateDirectory(Path.Combine(dest, "A.xmp"));          // blocks the write
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Single(job.Failures);
+        Assert.False(job.AllSafe);
+    }
+
+    [Fact]
+    public async Task PulledCardStopsTheJobWithOneReason()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 1000); var c = Make("C.ARW", 1000);
+        Directory.Delete(Path.Combine(Dir, "src"), true);            // the card is gone
+        var dest = Path.Combine(Dir, "out");
+        var job = await Run(new[] { a, b, c }, dest);
+        Assert.Equal(ExportJob.JobState.Finished, job.State);
+        Assert.NotNull(job.StopReason);
+        Assert.Empty(job.Failures);                                  // no per-photo error pile
+        Assert.False(job.AllSafe);
+        Assert.Empty(Directory.GetFiles(dest));
+    }
+
+    [Fact]
+    public async Task MissingSingleFileIsAFailureNotAStop()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 1000);
+        File.Delete(a.Path);
+        var job = await Run(new[] { a, b }, Path.Combine(Dir, "out"));
+        Assert.Null(job.StopReason);
+        Assert.Single(job.Failures);
+        Assert.Equal(1, job.Copied);
+    }
+
+    [Fact]   // choosing the card's own folder must not count the originals as "already copied"
+    public async Task CopyingIntoTheOriginalsFolderStopsAndIsNotSafe()
+    {
+        var a = Make("A.ARW", 1000, ColorLabel.Red);
+        var job = await Run(new[] { a }, Path.Combine(Dir, "src"));
+        Assert.NotNull(job.StopReason);
+        Assert.False(job.AllSafe);
+        Assert.Equal(0, job.Skipped);
+    }
+
+    [Fact]
+    public void DestinationRemovedStops()
+    {
+        var a = Make("A.ARW", 1000);
+        Assert.IsType<ExportJob.CopyResult.Stop>(ExportJob.CopyOne(a.Path, Path.Combine(Dir, "gone")));
+    }
+
+    [Fact]
     public async Task ReportsProgressAndFinishes()
     {
         var photos = Enumerable.Range(0, 5).Select(i => Make($"P{i}.ARW", 100 + i)).ToList();

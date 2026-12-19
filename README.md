@@ -39,7 +39,7 @@ so the first launch asks you to confirm:
 | **Folder sidebar** | A Finder-style tree (Home, Desktop, Pictures, mounted cards and drives). Click a folder to cull it; drop photos on a folder to copy them there; right-click for *New Folder…*. `⌃⌘S` hides it. |
 | **Clear the card** | `⌘⌫` (or the red *Delete* button under the Unlabeled filter) deletes the selected photos from disk — after a confirmation that says exactly what goes. Default is *Move to Trash*; *Delete Permanently* is a separate button. After a clean *Copy to Folder…*, Winnow offers to delete the photos you never labeled or rated. Labeled or rated photos are never offered, and a photo whose RAW can't be deleted keeps its sidecar and JPEG. |
 | **Auto-advance** | After you label a photo Winnow jumps to the next. Toggle it with the *Auto-advance* chip in the filter bar or `A`. |
-| **Export…** | Copy the shown or selected photos to a folder with progress, size verification, skip-if-already-there and safe renaming. |
+| **Export…** | Copy the shown or selected photos to a folder with progress, size verification, skip-if-already-there and safe renaming. Each file appears only once it is complete, so a pulled card or a full disk never leaves a half-written photo; the copy stops with one plain reason, and running it again finishes the rest. |
 | **Loupe** | `Space`/`E` for a full-window view, `Z` for true 100%, arrow keys to move, neighbors pre-loaded. |
 | **RAW + JPEG pairs** | Shot RAW+JPEG? They appear as one photo and travel together. |
 | **Multi-select** | Click, ⇧-click, ⌘-click, rubber-band, ⌘A. Labels apply to the whole selection. |
