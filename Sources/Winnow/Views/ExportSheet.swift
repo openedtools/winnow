@@ -114,11 +114,19 @@ struct ExportSheet: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(job.state == .cancelled ? "Stopped" : "Done",
-                  systemImage: job.state == .cancelled ? "pause.circle.fill" : "checkmark.circle.fill")
+            let stopped = job.state == .cancelled || job.stopReason != nil
+            Label(stopped ? "Stopped" : "Done",
+                  systemImage: stopped ? "pause.circle.fill" : "checkmark.circle.fill")
                 .font(.headline)
-                .foregroundStyle(job.state == .cancelled ? Color.orange : Color.green)
+                .foregroundStyle(stopped ? Color.orange : Color.green)
+            if let reason = job.stopReason {
+                Text(reason).fixedSize(horizontal: false, vertical: true)
+            }
             Text("\(job.copied) copied" + (job.skipped > 0 ? " · \(job.skipped) already there" : "") + (job.failures.isEmpty ? "" : " · \(job.failures.count) failed"))
+            if stopped, job.done < job.total {
+                Text("\(job.total - job.done) not copied yet. Every photo in the destination is complete; nothing was left half-written. Run the copy again to finish: photos already there are skipped.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if !job.failures.isEmpty {
                 ScrollView { Text(job.failures.joined(separator: "\n")).font(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 90)
@@ -137,7 +145,7 @@ struct ExportSheet: View {
     /// Offered only when every photo copied cleanly: the labeled keepers are safe, so the photos
     /// you never labeled can be cleared off the card.
     @ViewBuilder private var cleanup: some View {
-        let ok = job.state == .finished && job.failures.isEmpty && job.copied == job.total && !exported.isEmpty
+        let ok = job.allSafe && !exported.isEmpty
         let leftovers = ok ? CardCleaner.leftovers(in: lib.photos, excluding: exported) : []
         if !leftovers.isEmpty {
             let size = Self.sizeText(leftovers)

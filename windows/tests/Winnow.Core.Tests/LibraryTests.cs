@@ -375,6 +375,164 @@ public class LibraryTests : TempDirTests
     }
 
     [Fact]
+    public async Task PullingTheCardClosesItsFolderAndTheSameCardReopensIt()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var shoot = Path.Combine(card, "DCIM");
+        Touch("IMG_0001.ARW", folder: shoot); Touch("IMG_0002.ARW", folder: shoot); Touch("IMG_0003.ARW", folder: shoot);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(shoot);
+        lib.MoveCursor(2);
+
+        Assert.False(lib.VolumeRemoved(Path.Combine(Dir, "CARD2")));      // another card: nothing happens
+        Assert.True(lib.VolumeRemoved(card));
+        Assert.False(lib.HasFolder);
+        Assert.Equal(shoot, lib.PulledFolder);
+        Assert.Equal("IMG_0003.ARW", lib.PulledCursorName);
+        Assert.Contains("CARD", lib.Toast);
+        Assert.Contains("labels are saved", lib.Toast);
+
+        await lib.VolumeArrived(Path.Combine(Dir, "OTHER"));                // a different card: stays closed
+        Assert.False(lib.HasFolder);
+        await lib.VolumeArrived(card);
+        Assert.Equal(shoot, lib.FolderPath);
+        Assert.Equal(3, lib.TotalCount);
+        Assert.Equal("IMG_0003.ARW", lib.CurrentPhoto?.Name);              // back where you were
+        Assert.Null(lib.PulledFolder);
+    }
+
+    [Fact]
+    public async Task OpeningAnotherFolderMeanwhileCancelsTheReopen()
+    {
+        var card = Path.Combine(Dir, "CARD"); var other = Path.Combine(Dir, "Pictures");
+        Touch("IMG_0001.ARW", folder: card); Touch("IMG_0002.ARW", folder: other);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(card);
+        lib.VolumeRemoved(card);
+        await lib.OpenAsync(other);
+        await lib.VolumeArrived(card);
+        Assert.Equal(other, lib.FolderPath);
+    }
+
+    [Fact]
+    public void IsInsideDoesNotConfuseSimilarNames()
+    {
+        Assert.True(Library.IsInside(Path.Combine(Dir, "CARD", "DCIM"), Path.Combine(Dir, "CARD")));
+        Assert.False(Library.IsInside(Path.Combine(Dir, "CARD2", "DCIM"), Path.Combine(Dir, "CARD")));
+    }
+
+    private static PhotoStamp PlacePhoto(string path, long modifiedSecond)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[100]);
+        File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeSeconds(modifiedSecond).UtcDateTime);
+        return new PhotoStamp(path, 100, modifiedSecond);
+    }
+
+    [Fact]   // label changes made just before the pull are written when the card comes back
+    public void FailedSidecarWritesAreRetriedWhenTheCardReturns()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var writer = new SidecarWriter();
+        writer.Enqueue(sidecar, new PhotoStamp(photo, 100, 1_000_000), ColorLabel.Green, 2, false);
+        writer.Flush();                                                      // folder missing: the write fails
+        Assert.Equal(1, writer.FailedCount);
+
+        PlacePhoto(photo, 1_000_000);
+        Assert.Equal(0, writer.RetryFailed(card));
+        Assert.Equal(ColorLabel.Green, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal(0, writer.FailedCount);
+    }
+
+    [Fact]   // quitting before the card comes back must not lose the label changes that couldn't be written
+    public void UnwrittenSidecarsSurviveAQuit()
+    {
+        var store = Path.Combine(Dir, "unwritten.json");
+        var card = Path.Combine(Dir, "CARD");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var before = new SidecarWriter(store);
+        before.Enqueue(sidecar, new PhotoStamp(photo, 100, 1_000_000), ColorLabel.Blue, 4, false);
+        before.Flush();
+        Assert.True(File.Exists(store));
+
+        var afterRelaunch = new SidecarWriter(store);
+        Assert.Equal(1, afterRelaunch.FailedCount);
+        PlacePhoto(photo, 1_000_000);
+        Assert.Equal(0, afterRelaunch.RetryFailed(Path.Combine(card, "DCIM")));
+        Assert.Equal(ColorLabel.Blue, XmpSidecar.Read(sidecar)?.Label);
+        Assert.False(File.Exists(store), "nothing left to write");
+    }
+
+    [Fact]   // drive-letter paths only mean something on Windows; CI runs this suite there
+    public void APhotoIsLookedForUnderTheCardsNewDriveLetter()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var stamp = new PhotoStamp(@"E:\DCIM\100MSDCF\A.ARW", 5, 7);
+        Assert.Equal(@"F:\DCIM\100MSDCF\A.ARW", stamp.OnDrive(@"F:\").Path);
+        Assert.Equal(@"DCIM\100MSDCF\A.ARW", PhotoStamp.PathOnDrive(stamp.Path));
+        Assert.True(PhotoStamp.IsDriveRoot(@"F:\"));
+        Assert.False(PhotoStamp.IsDriveRoot(@"F:\DCIM"));
+    }
+
+    [Fact]   // another card at the same drive letter gets nothing, and the job waits for its own card (not thrown away)
+    public void FailedSidecarWritesWaitForTheirOwnCard()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var writer = new SidecarWriter();
+        writer.Enqueue(sidecar, new PhotoStamp(photo, 100, 1_000_000), ColorLabel.Red, 5, false);
+        writer.Flush();
+
+        PlacePhoto(photo, 3_000_000);                                        // card B: same name and size, another shot
+        writer.RetryFailed(card);
+        Assert.False(File.Exists(sidecar));
+        Assert.Equal(1, writer.FailedCount);
+
+        PlacePhoto(photo, 1_000_000);                                        // card A is back
+        writer.RetryFailed(card);
+        Assert.Equal(ColorLabel.Red, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal(0, writer.FailedCount);
+    }
+
+    [Fact]   // labels set in another app while the card was out are newer than Winnow's unwritten change
+    public void ASidecarEditedElsewhereMeanwhileIsNotOverwritten()
+    {
+        var card = Path.Combine(Dir, "CARD"); var away = Path.Combine(Dir, "away");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var stamp = PlacePhoto(photo, 1_000_000);
+        XmpSidecar.Write(sidecar, ColorLabel.Green, 1, false);
+        File.SetLastWriteTimeUtc(sidecar, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var writer = new SidecarWriter { DelayMilliseconds = 60_000 };
+        writer.Enqueue(sidecar, stamp, ColorLabel.Blue, 4, false);           // queued while the card is in
+        Directory.Move(card, away);                                          // pulled before the write
+        writer.Flush();
+        Directory.Move(away, card);
+        XmpSidecar.Write(sidecar, ColorLabel.Purple, 2, false);              // edited elsewhere meanwhile
+        File.SetLastWriteTimeUtc(sidecar, new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        writer.RetryFailed(card);
+        Assert.Equal(ColorLabel.Purple, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal(0, writer.FailedCount);
+    }
+
+    [Fact]
+    public async Task ADifferentCardWithTheSameNameIsNotReopened()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var shoot = Path.Combine(card, "DCIM");
+        PlacePhoto(Path.Combine(shoot, "IMG_0001.ARW"), 1_000_000);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(shoot);
+        lib.VolumeRemoved(card);
+
+        File.SetLastWriteTimeUtc(Path.Combine(shoot, "IMG_0001.ARW"), DateTimeOffset.FromUnixTimeSeconds(2_000_000).UtcDateTime);
+        await lib.VolumeArrived(card);
+        Assert.False(lib.HasFolder);
+        Assert.Equal(shoot, lib.PulledFolder);                               // still waiting for the real card
+    }
+
+    [Fact]
     public void ToastIsSetAndRaisesPropertyChanged()
     {
         var lib = NewLibrary(3).Lib;

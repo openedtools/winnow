@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         KeyRouter.install()
+        // A card pulled or ejected while Winnow is in front: react at once, not on the next switch back to the app.
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { note in
+            if let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Library.shared.volumeDidUnmount(volume) }
+        }
+        center.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { note in
+            if let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Library.shared.volumeDidMount(volume) }
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 

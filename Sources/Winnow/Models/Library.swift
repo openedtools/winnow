@@ -68,7 +68,11 @@ protocol GridEventSink: AnyObject {
 final class Library {
     static let shared: Library = {
         let library = Library()
-        SidecarWriter.shared.onError = { [weak library] message in library?.flash(message, duration: 6) }
+        SidecarWriter.shared.onError = { [weak library] message in
+            // Writes failing because the card was just pulled: the "card removed" notice says it better.
+            guard let library, library.pulledFolder == nil || library.hasFolder else { return }
+            library.flash(message, duration: 6)
+        }
         return library
     }()
 
@@ -159,6 +163,7 @@ final class Library {
     /// - Parameter deepFallback: if the folder holds no photos itself, look inside its subfolders
     ///   (right for a card root or DCIM; wrong for browsing Home, so the sidebar turns it off).
     func open(_ url: URL, selecting fileName: String? = nil, deepFallback: Bool = true) {
+        pulledFolder = nil; pulledStamp = nil
         self.deepFallback = deepFallback
         isScanning = true
         folderURL = url
@@ -170,6 +175,9 @@ final class Library {
         SidecarWriter.shared.resetErrorState()
 
         DispatchQueue.global(qos: .userInitiated).async {
+            // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the scan
+            // reads the sidecars, so the card's older ones don't win.
+            SidecarWriter.shared.retryFailed(under: url)
             var found = FolderScanner.scan(url, recursive: recursive)
             // A card root or DCIM folder has no photos of its own — look one level deeper.
             if found.isEmpty && !recursive && deepFallback { found = FolderScanner.scan(url, recursive: true) }
@@ -228,6 +236,64 @@ final class Library {
                 self.closeBecauseGone(url)
             }
         }
+    }
+
+    // MARK: - Cards pulled and put back
+
+    /// The folder closed because its card was removed, and the photo the cursor was on. Opened again when the same
+    /// card comes back, unless another folder was opened in the meantime.
+    private(set) var pulledFolder: URL?
+    private(set) var pulledCursorName: String?
+    /// One photo from the pulled folder, to recognise the card when something mounts at the same path: many cards
+    /// are all named "Untitled" and hold the same file names.
+    private(set) var pulledStamp: PhotoStamp?
+
+    /// A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead of
+    /// leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's own record.
+    func volumeDidUnmount(_ volume: URL) {
+        guard let url = folderURL, Self.isInside(url, volume) else { return }
+        let cursorName = cursorID.flatMap { photos.indices.contains($0) ? photos[$0].name : nil }
+        let reference = cursorID.flatMap { photos.indices.contains($0) ? photos[$0] : nil } ?? photos.first
+        MarkStore.shared.flush()
+        SidecarWriter.shared.flush()                // anything still queued fails now and is kept for the card's return
+        closeFolder()
+        pulledFolder = url
+        pulledCursorName = cursorName
+        pulledStamp = reference.map(PhotoStamp.init)
+        flash("“\(volume.lastPathComponent)” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", duration: 8)
+    }
+
+    /// A card or drive appeared. Finishes label writes that the pull interrupted, and if it is the card whose photos
+    /// were closed, opens them again where you were. The card is checked by one of its photos (same size and modified
+    /// time), not just its name. The disk work runs off the main thread, and the folder reopens only after the label
+    /// writes finished, so the scan reads the new sidecars. `done` runs on the main queue at the end.
+    func volumeDidMount(_ volume: URL, done: (() -> Void)? = nil) {
+        let target = pulledFolder, stamp = pulledStamp
+        DispatchQueue.global(qos: .userInitiated).async {
+            SidecarWriter.shared.retryFailed(under: volume)
+            // The same place on this volume: itself, or rebased when the card came back under a new name.
+            var reopen: URL?
+            if let target, let stamp {
+                if Self.isInside(target, volume), stamp.isPresent {
+                    reopen = target
+                } else if let moved = stamp.onVolume(volume), moved.isPresent,
+                          let relative = PhotoStamp.pathOnVolume(target.path + "/") {
+                    reopen = volume.appendingPathComponent(relative, isDirectory: true)
+                }
+            }
+            if let place = reopen, !FileManager.default.fileExists(atPath: place.path) { reopen = nil }
+            DispatchQueue.main.async { [weak self] in
+                defer { done?() }
+                guard let self, let url = reopen, self.pulledFolder == target, self.folderURL == nil else { return }
+                self.open(url, selecting: self.pulledCursorName)
+                self.flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
+            }
+        }
+    }
+
+    static func isInside(_ url: URL, _ volume: URL) -> Bool {
+        let path = url.standardizedFileURL.path, root = volume.standardizedFileURL.path
+        return path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
     private func closeBecauseGone(_ url: URL) {
@@ -585,7 +651,7 @@ final class Library {
         let p = photos[id]
         MarkStore.shared.set(p.markState, for: p.fingerprint)
         if Pref.writeSidecars {
-            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url),
+            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: PhotoStamp(p),
                                          label: p.label, rating: p.rating, rejected: p.rejected)
         }
     }
@@ -639,8 +705,14 @@ final class Library {
             guard let self, let job else { return }
             let failed = job.failures.count
             if job.state == .cancelled { self.flash("Copy stopped") }
-            else if failed > 0 { self.flash("Copied \(job.copied) to \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
-            else { self.flash("Copied \(job.copied) photo\(job.copied == 1 ? "" : "s") to \(name)", duration: 2.5) }
+            else if let reason = job.stopReason {
+                self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written.", duration: 8)
+            }
+            else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
+            else {
+                let n = job.copied + job.skipped
+                self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
+            }
             self.copyJob = nil
         }
         job.start(photos: chosen, to: folder, options: ExportJob.Options())
@@ -655,11 +727,12 @@ final class Library {
     /// off the card in one go".
     var rejectedPhotos: [Photo] { photos.filter(\.rejected) }
 
-    /// Remove photos from the list after their files are gone and re-pack ids.
-    func removePhotos(ids deleted: Set<Int>) {
-        guard !deleted.isEmpty else { return }
+    /// Remove photos from the list after their files are gone and re-pack ids. Matched by `Photo.identity`, not id:
+    /// a delete finishes later, after another delete renumbered the photos or another folder was opened.
+    func removePhotos(_ deleted: Set<String>) {
+        guard photos.contains(where: { deleted.contains($0.identity) }) else { return }
         let oldPos = cursorID.flatMap { posByID[$0] } ?? 0
-        let survivors = photos.filter { !deleted.contains($0.id) }
+        let survivors = photos.filter { !deleted.contains($0.identity) }
         photos = survivors.enumerated().map { index, photo in var p = photo; p.id = index; return p }
         undoStack = []; redoStack = []
         updateUndoFlags()
@@ -685,7 +758,8 @@ final class Library {
         SidecarWriter.shared.flush()                                   // no half-written sidecars racing the delete
         CardCleaner.run(photos, mode: mode, progress: { _, _ in }) { [weak self] outcome in
             guard let self else { return }
-            self.removePhotos(ids: outcome.deleted)
+            // outcome.deleted holds ids of the `photos` passed in, which are fixed; the library's may have moved on.
+            self.removePhotos(Set(photos.filter { outcome.deleted.contains($0.id) }.map(\.identity)))
             let size = ByteCountFormatter.string(fromByteCount: outcome.bytes, countStyle: .file)
             let verb = mode == .trash ? "Moved" : "Deleted"
             if outcome.failures.isEmpty {
