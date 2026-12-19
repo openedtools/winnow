@@ -17,7 +17,7 @@ public sealed class AppServices
     {
         Settings = new AppSettings();
         Marks = new MarkStore();
-        Sidecars = new SidecarWriter();
+        Sidecars = new SidecarWriter(System.IO.Path.Combine(MarkStore.DefaultDirectory, "unwritten-sidecars.json"));
         Pipeline = new ImagePipeline();
         Library = new Library(Settings, Marks, Sidecars, Pipeline, new DispatcherUi(dispatcher));
     }
