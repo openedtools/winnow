@@ -1,0 +1,9 @@
+[
+  { "file": "lightroom-attributes.xmp", "label": "green", "rating": 4 },
+  { "file": "elements.xmp", "label": "blue", "rating": 2 },
+  { "file": "rejected.xmp", "label": null, "rating": -1 },
+  { "file": "unknown-label.xmp", "label": null, "rating": 0 },
+  { "file": "develop-only.xmp", "label": null, "rating": null },
+  { "file": "latin1.xmp", "label": "yellow", "rating": 3 },
+  { "file": "label-on-own-lines.xmp", "label": "purple", "rating": null }
+]
