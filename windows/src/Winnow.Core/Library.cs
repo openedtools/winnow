@@ -685,11 +685,14 @@ public sealed class Library : INotifyPropertyChanged
     public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
 
     /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
-    public void RemovePhotos(ISet<int> deleted)
+    /// <summary>Remove photos from the list after their files are gone and re-pack ids. Matched by
+    /// <see cref="Photo.Identity"/>, not id: a delete finishes later, after another delete renumbered the photos or
+    /// another folder was opened.</summary>
+    public void RemovePhotos(ISet<string> deleted)
     {
-        if (deleted.Count == 0) return;
+        if (!Photos.Any(photo => deleted.Contains(photo.Identity))) return;
         int oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : 0;
-        var survivors = Photos.Where(photo => !deleted.Contains(photo.Id)).ToList();
+        var survivors = Photos.Where(photo => !deleted.Contains(photo.Identity)).ToList();
         for (int i = 0; i < survivors.Count; i++) survivors[i].Id = i;
         Photos = survivors;
         undoStack.Clear(); redoStack.Clear();
@@ -721,7 +724,7 @@ public sealed class Library : INotifyPropertyChanged
         {
             try
             {
-                RemovePhotos(outcome.Deleted);
+                RemovePhotos(outcome.DeletedIdentities);
                 var size = Format.Bytes(outcome.Bytes);
                 var verb = mode == DeleteMode.Trash ? "Moved to the Recycle Bin:" : "Deleted";
                 if (outcome.Failures.Count == 0)
