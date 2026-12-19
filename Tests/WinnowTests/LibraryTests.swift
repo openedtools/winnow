@@ -297,6 +297,38 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
     }
 
+    /// Quitting before the card comes back must not lose the label changes that couldn't be written.
+    func testUnwrittenSidecarsSurviveAQuitAndAreWrittenWhenTheFolderOpens() throws {
+        let store = dir.appendingPathComponent("unwritten.json")
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
+
+        let before = SidecarWriter(failedFile: store)
+        before.enqueue(sidecar: sidecar, photo: stamp, label: .blue, rating: 4, rejected: false)
+        before.flush()                                                       // card gone: fails, saved to disk
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.path))
+
+        let afterRelaunch = SidecarWriter(failedFile: store)
+        XCTAssertEqual(afterRelaunch.failedCount, 1)
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        XCTAssertEqual(afterRelaunch.retryFailed(under: card.appendingPathComponent("DCIM")), 0)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .blue)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.path), "nothing left to write")
+    }
+
+    /// A card that comes back while another holds its name mounts as "Untitled 1".
+    func testAPhotoIsLookedForUnderTheCardsNewName() {
+        let stamp = PhotoStamp(path: "/Volumes/Untitled/DCIM/100MSDCF/A.ARW", size: 5, modifiedSecond: 7)
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Untitled 1"))?.path, "/Volumes/Untitled 1/DCIM/100MSDCF/A.ARW")
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Untitled 1"))?.size, 5)
+        XCTAssertNil(PhotoStamp(path: "/Users/me/A.ARW", size: 5, modifiedSecond: 7).onVolume(URL(fileURLWithPath: "/Volumes/X")))
+        XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled"), "")
+        XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled/DCIM"), "DCIM")
+    }
+
     func testTheBackgroundCheckClosesAGoneFolderButNotOneThatIsStillThere() throws {
         let lib = makeLibrary(count: 2)
         let shoot = dir.appendingPathComponent("shoot", isDirectory: true)

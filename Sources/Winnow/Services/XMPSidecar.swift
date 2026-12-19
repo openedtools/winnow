@@ -140,7 +140,7 @@ enum XMPSidecar {
 /// Serial, coalescing sidecar writer so rapid keypresses never block the UI.
 /// Which exact file a photo is: path, size and modified second. A path alone is not enough, since every camera card
 /// has a /DCIM/100MSDCF/DSC00001.ARW and many cards are all named "Untitled".
-struct PhotoStamp: Equatable {
+struct PhotoStamp: Equatable, Codable {
     let path: String
     let size: Int64
     let modifiedSecond: Int
@@ -162,12 +162,27 @@ struct PhotoStamp: Equatable {
 
     /// True when this exact photo is there again, unchanged.
     var isPresent: Bool { Self.current(path) == self }
+
+    /// The same photo looked for on `volume`: a card that comes back while another one holds its name mounts as
+    /// "/Volumes/Untitled 1". Nil if this path isn't on a /Volumes drive.
+    func onVolume(_ volume: URL) -> PhotoStamp? {
+        guard let relative = Self.pathOnVolume(path) else { return nil }
+        let root = volume.standardizedFileURL.path
+        return PhotoStamp(path: (root.hasSuffix("/") ? root : root + "/") + relative, size: size, modifiedSecond: modifiedSecond)
+    }
+
+    /// "/Volumes/Untitled/DCIM/A.ARW" → "DCIM/A.ARW"; the volume itself → "".
+    static func pathOnVolume(_ path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "Volumes" else { return nil }
+        return parts.dropFirst(2).joined(separator: "/")
+    }
 }
 
 final class SidecarWriter {
     static let shared = SidecarWriter()
 
-    struct Job { var photo: PhotoStamp; var label: ColorLabel?; var rating: Int; var rejected: Bool }
+    struct Job: Codable { var photo: PhotoStamp; var label: ColorLabel?; var rating: Int; var rejected: Bool }
 
     private let queue = DispatchQueue(label: "winnow.sidecar", qos: .utility)
     private var pending: [URL: Job] = [:]
@@ -175,14 +190,36 @@ final class SidecarWriter {
     private var reportedError = false
     /// Writes that failed, kept so they can be tried again: a pulled card loses the last few label changes
     /// otherwise, and on its return the card's older sidecar would win over Winnow's own record.
+    /// Saved to disk (next to marks.json), so quitting before the card comes back doesn't lose them.
     private var failed: [URL: Job] = [:]
+    private let failedFile: URL
+
+    /// Tests use their own file; the app's lives in Application Support beside marks.json.
+    init(failedFile: URL? = nil) {
+        self.failedFile = failedFile ?? (MarkStore.directoryOverride ?? FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Winnow", isDirectory: true))
+            .appendingPathComponent("unwritten-sidecars.json")
+        if let data = try? Data(contentsOf: self.failedFile),
+           let saved = try? JSONDecoder().decode([String: Job].self, from: data) {
+            failed = Dictionary(uniqueKeysWithValues: saved.map { (URL(fileURLWithPath: $0.key), $0.value) })
+        }
+    }
+
+    private func saveFailed() {
+        if failed.isEmpty { try? FileManager.default.removeItem(at: failedFile); return }
+        let byPath = Dictionary(uniqueKeysWithValues: failed.map { ($0.key.path, $0.value) })
+        guard let data = try? JSONEncoder().encode(byPath) else { return }
+        try? FileManager.default.createDirectory(at: failedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: failedFile, options: .atomic)
+    }
 
     /// Called on the main queue the first time a write fails (e.g. read-only card).
     var onError: ((String) -> Void)?
 
     func enqueue(sidecar: URL, photo: PhotoStamp, label: ColorLabel?, rating: Int, rejected: Bool) {
         queue.async {
-            self.failed.removeValue(forKey: sidecar)
+            if self.failed.removeValue(forKey: sidecar) != nil { self.saveFailed() }
             self.pending[sidecar] = Job(photo: photo, label: label, rating: rating, rejected: rejected)
             guard !self.scheduled else { return }
             self.scheduled = true
@@ -199,13 +236,26 @@ final class SidecarWriter {
     /// photo is there again with the same size and modified time; a different card that mounted at the same path
     /// gets nothing written to it, and that job is dropped (Winnow's own record still has the labels).
     /// Blocking: call off the main thread. Returns how many writes still failed.
+    /// A job from another volume is also tried at the same place under `folder` when `folder` is a volume: the
+    /// card may come back under a new name ("Untitled 1"). It is written only if its photo is found there unchanged.
     @discardableResult
     func retryFailed(under folder: URL) -> Int {
         queue.sync {
-            for (url, job) in failed where Library.isInside(url, folder) {
-                failed.removeValue(forKey: url)
-                if job.photo.isPresent { pending[url] = job }
+            var remaining = failed
+            for (url, job) in failed {
+                if Library.isInside(url, folder) {
+                    remaining.removeValue(forKey: url)
+                    if job.photo.isPresent { pending[url] = job }
+                } else if let moved = job.photo.onVolume(folder), moved.isPresent,
+                          let relative = PhotoStamp.pathOnVolume(url.path) {
+                    remaining.removeValue(forKey: url)
+                    var relocated = job
+                    relocated.photo = moved
+                    let root = folder.standardizedFileURL.path
+                    pending[URL(fileURLWithPath: (root.hasSuffix("/") ? root : root + "/") + relative)] = relocated
+                }
             }
+            if remaining.count != failed.count { failed = remaining; saveFailed() }
             let before = failed.count
             flushLocked(report: false)
             return failed.count - before
@@ -218,6 +268,8 @@ final class SidecarWriter {
         scheduled = false
         let jobs = pending
         pending.removeAll()
+        let failedBefore = failed.count
+        defer { if failed.count != failedBefore { saveFailed() } }
         for (url, job) in jobs {
             do {
                 try XMPSidecar.write(to: url, label: job.label, rating: job.rating, rejected: job.rejected)

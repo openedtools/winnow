@@ -159,6 +159,9 @@ public sealed class Library : INotifyPropertyChanged
             List<Photo> found;
             try
             {
+                // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the
+                // scan reads the sidecars, so the card's older ones don't win.
+                sidecars.RetryFailed(path);
                 found = FolderScanner.Scan(path, recursive, marks);
                 // A card root or DCIM folder has no photos of its own — look one level deeper.
                 if (found.Count == 0 && !recursive && deepFallback) found = FolderScanner.Scan(path, true, marks);
@@ -246,14 +249,19 @@ public sealed class Library : INotifyPropertyChanged
     public async Task VolumeArrived(string root)
     {
         var target = PulledFolder; var stamp = PulledStamp;
-        var sameCard = await Task.Run(() =>
+        var reopen = await Task.Run(() =>
         {
             sidecars.RetryFailed(root);
-            return target is not null && stamp is not null && IsInside(target, root)
-                && Directory.Exists(target) && stamp.IsPresent;
+            if (target is null || stamp is null) return null;
+            // The same place on this drive: itself, or the same folder under a new drive letter.
+            string? place = null;
+            if (IsInside(target, root) && stamp.IsPresent) place = target;
+            else if (PhotoStamp.IsDriveRoot(root) && stamp.OnDrive(root).IsPresent)
+                place = System.IO.Path.Combine(root, PhotoStamp.PathOnDrive(target));
+            return place is not null && Directory.Exists(place) ? place : null;
         });
-        if (!sameCard || PulledFolder != target || HasFolder) return;
-        var task = OpenAsync(target!, PulledCursorName);
+        if (reopen is null || PulledFolder != target || HasFolder) return;
+        var task = OpenAsync(reopen, PulledCursorName);
         Flash($"“{VolumeName(root)}” is back, so its photos are open again.", 4);
         await task;
     }

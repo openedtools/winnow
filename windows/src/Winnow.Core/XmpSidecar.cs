@@ -143,7 +143,30 @@ public sealed record PhotoStamp(string Path, long Size, long ModifiedSecond)
 
     /// <summary>True when this exact photo is there again, unchanged.</summary>
     public bool IsPresent => Current(Path) == this;
+
+    /// <summary>The same photo looked for on drive <paramref name="root"/> ("F:\"): a card that comes back can get a
+    /// different drive letter.</summary>
+    public PhotoStamp OnDrive(string root) =>
+        this with { Path = System.IO.Path.Combine(root, PathOnDrive(Path)) };
+
+    /// <summary>"E:\DCIM\A.ARW" → "DCIM\A.ARW"; the drive itself → "".</summary>
+    public static string PathOnDrive(string path)
+    {
+        var root = System.IO.Path.GetPathRoot(path) ?? "";
+        return path.Length > root.Length ? path[root.Length..].TrimStart('\\', '/') : "";
+    }
+
+    /// <summary>True for a drive's root ("F:\"), the only place a card can come back under a new letter.</summary>
+    public static bool IsDriveRoot(string folder)
+    {
+        var root = System.IO.Path.GetPathRoot(folder);
+        return !string.IsNullOrEmpty(root)
+            && System.IO.Path.TrimEndingDirectorySeparator(root) == System.IO.Path.TrimEndingDirectorySeparator(folder);
+    }
 }
+
+/// <summary>A label write waiting for its card, as saved to disk.</summary>
+public sealed record UnwrittenSidecar(PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected);
 
 /// <summary>Serial, coalescing sidecar writer so rapid keypresses never block the UI.</summary>
 public sealed class SidecarWriter : IDisposable
@@ -155,6 +178,36 @@ public sealed class SidecarWriter : IDisposable
     /// <summary>Writes that failed, kept to try again: a pulled card loses the last few label changes otherwise, and on
     /// its return the card's older sidecar would win over Winnow's own record.</summary>
     private readonly Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> failed = new();
+    /// <summary>Where <see cref="failed"/> is saved, so quitting before the card comes back doesn't lose them.
+    /// Null (tests) keeps them in memory only.</summary>
+    private readonly string? failedFile;
+
+    public SidecarWriter(string? failedFile = null)
+    {
+        this.failedFile = failedFile;
+        if (failedFile is null || !File.Exists(failedFile)) return;
+        try
+        {
+            var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, UnwrittenSidecar>>(File.ReadAllText(failedFile));
+            foreach (var (path, job) in saved ?? new()) failed[path] = (job.Photo, job.Label, job.Rating, job.Rejected);
+        }
+        catch { /* a damaged file only loses what it held; Winnow's own record still has the labels */ }
+    }
+
+    /// <summary>Call with <see cref="gate"/> held.</summary>
+    private void SaveFailed()
+    {
+        if (failedFile is null) return;
+        try
+        {
+            if (failed.Count == 0) { File.Delete(failedFile); return; }
+            var data = failed.ToDictionary(e => e.Key, e => new UnwrittenSidecar(e.Value.Photo, e.Value.Label, e.Value.Rating, e.Value.Rejected));
+            var tmp = failedFile + ".tmp";
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(data));
+            File.Move(tmp, failedFile, overwrite: true);
+        }
+        catch { }
+    }
 
     /// <summary>Called (on a thread-pool thread) the first time a write fails, e.g. on a read-only card.</summary>
     public Action<string>? OnError { get; set; }
@@ -165,7 +218,7 @@ public sealed class SidecarWriter : IDisposable
     {
         lock (gate)
         {
-            failed.Remove(sidecar);
+            if (failed.Remove(sidecar)) SaveFailed();
             pending[sidecar] = (photo, label, rating, rejected);
             timer ??= new Timer(_ => Flush(), null, DelayMilliseconds, Timeout.Infinite);
         }
@@ -179,16 +232,27 @@ public sealed class SidecarWriter : IDisposable
     /// Blocking: call off the UI thread. Returns how many still failed.</summary>
     public int RetryFailed(string folder)
     {
-        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder)) + System.IO.Path.DirectorySeparatorChar;
+        bool driveRoot = PhotoStamp.IsDriveRoot(folder);
         int before;
         lock (gate)
         {
+            int count = failed.Count;
             foreach (var path in failed.Keys.ToList())
-                if (System.IO.Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                var job = failed[path];
+                if (Library.IsInside(path, folder))
                 {
-                    if (failed[path].Photo.IsPresent) pending[path] = failed[path];
+                    if (job.Photo.IsPresent) pending[path] = job;
                     failed.Remove(path);
                 }
+                else if (driveRoot && job.Photo.OnDrive(folder) is { IsPresent: true } moved)
+                {
+                    // The card came back under another drive letter: write there, now that its photo is found.
+                    pending[System.IO.Path.Combine(folder, PhotoStamp.PathOnDrive(path))] = job with { Photo = moved };
+                    failed.Remove(path);
+                }
+            }
+            if (failed.Count != count) SaveFailed();
             before = failed.Count;
         }
         Flush(report: false);
@@ -216,7 +280,7 @@ public sealed class SidecarWriter : IDisposable
             catch
             {
                 bool tell;
-                lock (gate) { failed[path] = job; tell = report && !reportedError; if (report) reportedError = true; }
+                lock (gate) { failed[path] = job; SaveFailed(); tell = report && !reportedError; if (report) reportedError = true; }
                 if (tell)
                     OnError?.Invoke("Couldn't write XMP sidecar next to the originals (read-only?). Labels are still saved inside Winnow.");
             }

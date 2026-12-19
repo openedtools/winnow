@@ -445,6 +445,36 @@ public class LibraryTests : TempDirTests
         Assert.Equal(0, writer.FailedCount);
     }
 
+    [Fact]   // quitting before the card comes back must not lose the label changes that couldn't be written
+    public void UnwrittenSidecarsSurviveAQuit()
+    {
+        var store = Path.Combine(Dir, "unwritten.json");
+        var card = Path.Combine(Dir, "CARD");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var before = new SidecarWriter(store);
+        before.Enqueue(sidecar, new PhotoStamp(photo, 100, 1_000_000), ColorLabel.Blue, 4, false);
+        before.Flush();
+        Assert.True(File.Exists(store));
+
+        var afterRelaunch = new SidecarWriter(store);
+        Assert.Equal(1, afterRelaunch.FailedCount);
+        PlacePhoto(photo, 1_000_000);
+        Assert.Equal(0, afterRelaunch.RetryFailed(Path.Combine(card, "DCIM")));
+        Assert.Equal(ColorLabel.Blue, XmpSidecar.Read(sidecar)?.Label);
+        Assert.False(File.Exists(store), "nothing left to write");
+    }
+
+    [Fact]   // drive-letter paths only mean something on Windows; CI runs this suite there
+    public void APhotoIsLookedForUnderTheCardsNewDriveLetter()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var stamp = new PhotoStamp(@"E:\DCIM\100MSDCF\A.ARW", 5, 7);
+        Assert.Equal(@"F:\DCIM\100MSDCF\A.ARW", stamp.OnDrive(@"F:\").Path);
+        Assert.Equal(@"DCIM\100MSDCF\A.ARW", PhotoStamp.PathOnDrive(stamp.Path));
+        Assert.True(PhotoStamp.IsDriveRoot(@"F:\"));
+        Assert.False(PhotoStamp.IsDriveRoot(@"F:\DCIM"));
+    }
+
     [Fact]   // a different card at the same drive letter, same file name, another shot: nothing is written to it
     public void FailedSidecarWritesDoNotLandOnADifferentCard()
     {

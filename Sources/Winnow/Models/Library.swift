@@ -175,6 +175,9 @@ final class Library {
         SidecarWriter.shared.resetErrorState()
 
         DispatchQueue.global(qos: .userInitiated).async {
+            // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the scan
+            // reads the sidecars, so the card's older ones don't win.
+            SidecarWriter.shared.retryFailed(under: url)
             var found = FolderScanner.scan(url, recursive: recursive)
             // A card root or DCIM folder has no photos of its own — look one level deeper.
             if found.isEmpty && !recursive && deepFallback { found = FolderScanner.scan(url, recursive: true) }
@@ -268,13 +271,20 @@ final class Library {
         let target = pulledFolder, stamp = pulledStamp
         DispatchQueue.global(qos: .userInitiated).async {
             SidecarWriter.shared.retryFailed(under: volume)
-            var sameCard = false
-            if let target, let stamp, Self.isInside(target, volume) {
-                sameCard = FileManager.default.fileExists(atPath: target.path) && stamp.isPresent
+            // The same place on this volume: itself, or rebased when the card came back under a new name.
+            var reopen: URL?
+            if let target, let stamp {
+                if Self.isInside(target, volume), stamp.isPresent {
+                    reopen = target
+                } else if let moved = stamp.onVolume(volume), moved.isPresent,
+                          let relative = PhotoStamp.pathOnVolume(target.path + "/") {
+                    reopen = volume.appendingPathComponent(relative, isDirectory: true)
+                }
             }
+            if let place = reopen, !FileManager.default.fileExists(atPath: place.path) { reopen = nil }
             DispatchQueue.main.async { [weak self] in
                 defer { done?() }
-                guard let self, sameCard, let url = target, self.pulledFolder == url, self.folderURL == nil else { return }
+                guard let self, let url = reopen, self.pulledFolder == target, self.folderURL == nil else { return }
                 self.open(url, selecting: self.pulledCursorName)
                 self.flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
             }
