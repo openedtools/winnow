@@ -287,7 +287,7 @@ public class ExporterTests : TempDirTests
 
 public class CardCleanerTests : TempDirTests
 {
-    private sealed class FuncRemover(Action<string, DeleteMode> action) : IFileRemover
+    internal sealed class FuncRemover(Action<string, DeleteMode> action) : IFileRemover
     {
         public void Remove(string path, DeleteMode mode) => action(path, mode);
     }
@@ -424,6 +424,35 @@ public class LibraryDeleteAndCopyTests : TempDirTests
         Assert.True(File.Exists(photos[0].Path) && File.Exists(photos[1].Path));
         Assert.False(File.Exists(photos[5].Path));
         Assert.NotNull(lib.CursorId);
+    }
+
+    [Fact]   // a delete on a slow card finishes after another folder was opened: that folder is left alone
+    public async Task ADeleteFinishingAfterAnotherFolderOpenedLeavesThatFolderAlone()
+    {
+        var photos = Enumerable.Range(0, 4).Select(i => RealPhoto(i)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        var other = Enumerable.Range(0, 4).Select(i => RealPhoto(10 + i)).ToList();
+        for (int i = 0; i < other.Count; i++) other[i].Id = i;                // a scanned folder numbers from 0
+        var remover = new CardCleanerTests.FuncRemover((path, _) => { File.Delete(path); lib.Load(other); });   // opened meanwhile
+        await lib.DeleteAsync(new[] { photos[1] }, DeleteMode.Permanent, remover);
+        Assert.Equal(other.Select(p => p.Name), lib.Photos.Select(p => p.Name));
+        Assert.False(File.Exists(photos[1].Path));
+    }
+
+    [Fact]   // another delete finishing in the middle renumbers the photos; each removes exactly its own
+    public async Task TwoDeletesAtOnceRemoveExactlyTheirOwnPhotos()
+    {
+        var photos = Enumerable.Range(0, 5).Select(i => RealPhoto(i)).ToList();
+        var lib = NewLibrary(photos).Lib;
+        var remover = new CardCleanerTests.FuncRemover((path, _) =>
+        {
+            if (path == photos[3].Path)
+                lib.DeleteAsync(new[] { photos[0] }, DeleteMode.Permanent, new PermanentRemover()).GetAwaiter().GetResult();
+            File.Delete(path);
+        });
+        await lib.DeleteAsync(new[] { photos[1], photos[3] }, DeleteMode.Permanent, remover);
+        Assert.Equal(new[] { "IMG_0002.ARW", "IMG_0004.ARW" }, lib.Photos.Select(p => p.Name));
+        Assert.Equal(new[] { 0, 1 }, lib.Photos.Select(p => p.Id));
     }
 
     [Fact]
