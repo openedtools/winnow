@@ -28,7 +28,7 @@ final class ImagePipeline {
 
     static let thumbPixels = 480
 
-    /// Thumbnail and preview decodes in parallel: one per core, 4 to 12. Decoding is CPU-bound on an SSD; the main
+    /// Thumbnail and loupe preview decodes in parallel (they share one scheduler): one per core, 4 to 12. Decoding is CPU-bound on an SSD; the main
     /// thread runs at a higher priority than these jobs, and what is on screen still jumps the queue.
     static func decodeWorkers(cores: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
         min(12, max(4, cores))
@@ -68,16 +68,16 @@ final class ImagePipeline {
     // MARK: - Thumbnails (grid)
 
     func cachedThumbnail(_ photo: Photo) -> CGImage? {
-        thumbCache.object(forKey: photo.url.path as NSString)?.image
+        thumbCache.object(forKey: Self.memoryKey(photo))?.image
     }
 
     func loadThumbnail(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
         let key = "t|" + photo.url.path
-        if let hit = thumbCache.object(forKey: photo.url.path as NSString) { completion(hit.image); return }
+        if let hit = thumbCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = makeThumbnail(photo)
             if let image {
-                thumbCache.setObject(ImageBox(image), forKey: photo.url.path as NSString, cost: ImageBox(image).cost)
+                thumbCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
             }
             return image
         }
@@ -86,11 +86,11 @@ final class ImagePipeline {
     /// The capture time and size the thumbnail job found, if it has run for this photo.
     func cachedMeta(_ photo: Photo) -> PhotoMeta? {
         metaLock.lock(); defer { metaLock.unlock() }
-        return metaByPath[photo.url.path]
+        return metaByPath[Self.memoryKey(photo) as String]
     }
 
     private func remember(_ meta: PhotoMeta, for photo: Photo) {
-        metaLock.lock(); metaByPath[photo.url.path] = meta; metaLock.unlock()
+        metaLock.lock(); metaByPath[Self.memoryKey(photo) as String] = meta; metaLock.unlock()
     }
 
     // MARK: - Previews (loupe)
@@ -158,7 +158,14 @@ final class ImagePipeline {
 
     // MARK: - Housekeeping
 
+    /// Path alone is not a photo's identity: every camera card has a /DCIM/100MSDCF/DSC00001.ARW. Size and modified
+    /// time tell two cards' files apart, as the disk cache key already does.
+    static func memoryKey(_ photo: Photo) -> NSString {
+        "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))" as NSString
+    }
+
     func resetForNewFolder() {
+        metaLock.lock(); metaByPath.removeAll(); metaLock.unlock()
         scheduler.cancelAll()
         fullScheduler.cancelAll()
         metaScheduler.cancelAll()
@@ -231,9 +238,15 @@ final class ImagePipeline {
             remember(meta, for: photo)
             stored[kCGImagePropertyExifDictionary] = Self.metaProperties(meta, captured: ExifReader.capturedString(props))
         }
-        if let dest = CGImageDestinationCreateWithURL(cacheURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+        // Written under a temporary name and renamed when complete, so a crash mid-write can't leave a truncated
+        // file that is trusted from then on.
+        let partial = cacheURL.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).partial")
+        if let dest = CGImageDestinationCreateWithURL(partial as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
             CGImageDestinationAddImage(dest, img, stored as CFDictionary)
-            CGImageDestinationFinalize(dest)
+            if CGImageDestinationFinalize(dest) {
+                _ = rename(partial.path, cacheURL.path)
+            }
+            try? FileManager.default.removeItem(at: partial)
         }
         return img
     }
@@ -259,7 +272,7 @@ final class ImagePipeline {
         guard parts.count == 2, parts[0] == metaMarker else { return nil }
         let dims = parts[1].split(separator: "x").compactMap { Double($0) }
         guard dims.count == 2 else { return nil }
-        return PhotoMeta(captured: ExifReader.parseCaptured(exif[kCGImagePropertyExifDateTimeOriginal as String] as? String),
+        return PhotoMeta(captured: ExifReader.parseDate(exif[kCGImagePropertyExifDateTimeOriginal as String] as? String),
                          size: CGSize(width: dims[0], height: dims[1]))
     }
 

@@ -44,8 +44,20 @@ final class SchedulerTests: XCTestCase {
 
         let back = try XCTUnwrap(ImagePipeline.storedMeta(CGImageSourceCreateWithURL(url as CFURL, nil)!))
         XCTAssertEqual(back.size, CGSize(width: 6000, height: 4000))
-        XCTAssertEqual(back.captured, ExifReader.parseCaptured("2023:04:01 10:22:13"))
+        XCTAssertEqual(back.captured, ExifReader.parseDate("2023:04:01 10:22:13"))
         XCTAssertNotNil(back.captured)
+    }
+
+    /// Two cards both hold /DCIM/100MSDCF/DSC00001.ARW. Memory caches must not hand the second card the first card's
+    /// thumbnail or capture time.
+    func testSamePathOnAnotherCardIsADifferentPhoto() {
+        let url = URL(fileURLWithPath: "/Volumes/Untitled/DCIM/100MSDCF/DSC00001.ARW")
+        let cardA = Photo(id: 0, url: url, name: "DSC00001.ARW", stem: "DSC00001", fileSize: 25_000_000,
+                          modified: Date(timeIntervalSince1970: 1_700_000_000), isRAW: true, companions: [], sidecar: nil)
+        let cardB = Photo(id: 0, url: url, name: "DSC00001.ARW", stem: "DSC00001", fileSize: 25_000_000,
+                          modified: Date(timeIntervalSince1970: 1_700_090_000), isRAW: true, companions: [], sidecar: nil)
+        XCTAssertNotEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardB))
+        XCTAssertEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardA))
     }
 
     func testOldCacheFileWithoutMarkerIsNotTrusted() throws {

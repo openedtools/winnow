@@ -57,7 +57,7 @@ enum ExifReader {
     }()
     private static let lock = NSLock()
 
-    private static func parseDate(_ s: String?) -> Date? {
+    static func parseDate(_ s: String?) -> Date? {
         guard let s else { return nil }
         lock.lock(); defer { lock.unlock() }
         return dateFormatter.date(from: s)
@@ -86,8 +86,6 @@ enum ExifReader {
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         return exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String ?? tiff?[kCGImagePropertyTIFFDateTime as String] as? String
     }
-
-    static func parseCaptured(_ s: String?) -> Date? { parseDate(s) }
 
     static func meta(from props: [String: Any]) -> PhotoMeta {
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
