@@ -173,6 +173,84 @@ public class ExporterTests : TempDirTests
     }
 
     [Fact]
+    public async Task RunningTwiceCountsAlreadyThereAsSafe()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a }, dest);
+        var second = await Run(new[] { a }, dest);
+        Assert.Equal(0, second.Copied);
+        Assert.Equal(1, second.Skipped);
+        Assert.True(second.AllSafe);
+    }
+
+    [Fact]   // uncompressed RAWs are all one size and camera counters restart
+    public async Task SameNameAndSizeFromAnotherShootIsNotSkipped()
+    {
+        var a = Make("A.ARW", 1000);
+        var dest = Path.Combine(Dir, "out");
+        var other = Touch("A.ARW", 1000, dest);
+        File.SetLastWriteTimeUtc(other, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Equal(0, job.Skipped);
+        Assert.True(File.Exists(Path.Combine(dest, "A-1.ARW")));
+    }
+
+    [Fact]
+    public async Task FinishedCopyLeavesNoTemporaryFiles()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 10);
+        var dest = Path.Combine(Dir, "out");
+        await Run(new[] { a, b }, dest);
+        Assert.DoesNotContain(Directory.GetFiles(dest), f => f.EndsWith(ExportJob.PartialSuffix));
+    }
+
+    [Fact]
+    public async Task LeftoverPartialFromACrashIsCleared()
+    {
+        var dest = Path.Combine(Dir, "out");
+        var stale = Touch(".A.ARW" + ExportJob.PartialSuffix, 400, dest);
+        var keep = Touch(".hidden-notes", 4, dest);
+        await Run(new[] { Make("A.ARW", 1000) }, dest);
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(keep));                              // other hidden files are left alone
+        Assert.Equal(1000, new FileInfo(Path.Combine(dest, "A.ARW")).Length);
+    }
+
+    [Fact]
+    public async Task PulledCardStopsTheJobWithOneReason()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 1000); var c = Make("C.ARW", 1000);
+        Directory.Delete(Path.Combine(Dir, "src"), true);            // the card is gone
+        var dest = Path.Combine(Dir, "out");
+        var job = await Run(new[] { a, b, c }, dest);
+        Assert.Equal(ExportJob.JobState.Finished, job.State);
+        Assert.NotNull(job.StopReason);
+        Assert.Empty(job.Failures);                                  // no per-photo error pile
+        Assert.False(job.AllSafe);
+        Assert.Empty(Directory.GetFiles(dest));
+    }
+
+    [Fact]
+    public async Task MissingSingleFileIsAFailureNotAStop()
+    {
+        var a = Make("A.ARW", 1000); var b = Make("B.ARW", 1000);
+        File.Delete(a.Path);
+        var job = await Run(new[] { a, b }, Path.Combine(Dir, "out"));
+        Assert.Null(job.StopReason);
+        Assert.Single(job.Failures);
+        Assert.Equal(1, job.Copied);
+    }
+
+    [Fact]
+    public void DestinationRemovedStops()
+    {
+        var a = Make("A.ARW", 1000);
+        Assert.NotNull(ExportJob.CopyOne(a.Path, Path.Combine(Dir, "gone")).Stop);
+    }
+
+    [Fact]
     public async Task ReportsProgressAndFinishes()
     {
         var photos = Enumerable.Range(0, 5).Select(i => Make($"P{i}.ARW", 100 + i)).ToList();

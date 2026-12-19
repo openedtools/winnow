@@ -144,4 +144,76 @@ final class ExporterTests: TempDirTestCase {
         XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("A.ARW")).count, 7, "existing file untouched")
         XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("A-1.ARW")).count, 1000)
     }
+
+    func testRunningTwiceCountsAlreadyThereAsSafe() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000)
+        let dest = dir.appendingPathComponent("out")
+        _ = run([a], to: dest)
+        let second = run([a], to: dest)
+        XCTAssertEqual(second.copied, 0)
+        XCTAssertEqual(second.skipped, 1)
+        XCTAssertTrue(second.allSafe)
+    }
+
+    /// Uncompressed RAWs are all the same size, and camera counters restart: another shoot's DSC00001.ARW
+    /// with the same size must not be mistaken for this one and skipped.
+    func testSameNameAndSizeFromAnotherShootIsNotSkipped() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000)
+        let dest = dir.appendingPathComponent("out")
+        let other = try touch("out/A.ARW", bytes: 1000)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: other.path)
+        let job = run([a], to: dest)
+        XCTAssertEqual(job.copied, 1)
+        XCTAssertEqual(job.skipped, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.appendingPathComponent("A-1.ARW").path))
+    }
+
+    func testFinishedCopyLeavesNoTemporaryFiles() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000), b = try makePhoto("B.ARW", bytes: 10)
+        let dest = dir.appendingPathComponent("out")
+        _ = run([a, b], to: dest)
+        let all = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+        XCTAssertFalse(all.contains { $0.hasSuffix(ExportJob.partialSuffix) }, "\(all)")
+    }
+
+    func testLeftoverPartialFromACrashIsCleared() throws {
+        let dest = dir.appendingPathComponent("out")
+        let stale = try touch(".A.ARW\(ExportJob.partialSuffix)", bytes: 400, in: dest)
+        let keep = try touch(".hidden-notes", bytes: 4, in: dest)
+        let a = try makePhoto("A.ARW", bytes: 1000)
+        _ = run([a], to: dest)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path), "other hidden files are left alone")
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("A.ARW")).count, 1000)
+    }
+
+    /// The card is pulled partway: the job stops with one reason instead of a failure per remaining photo.
+    func testPulledCardStopsTheJobWithOneReason() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000), b = try makePhoto("B.ARW", bytes: 1000), c = try makePhoto("C.ARW", bytes: 1000)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("src"))   // the card is gone
+        let dest = dir.appendingPathComponent("out")
+        let job = run([a, b, c], to: dest)
+        XCTAssertEqual(job.state, .finished)
+        XCTAssertNotNil(job.stopReason)
+        XCTAssertTrue(job.failures.isEmpty, "no per-photo error pile")
+        XCTAssertFalse(job.allSafe)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dest.path), [])
+    }
+
+    func testMissingSingleFileIsAFailureNotAStop() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000), b = try makePhoto("B.ARW", bytes: 1000)
+        try FileManager.default.removeItem(at: a.url)
+        let job = run([a, b], to: dir.appendingPathComponent("out"))
+        XCTAssertNil(job.stopReason)
+        XCTAssertEqual(job.failures.count, 1)
+        XCTAssertEqual(job.copied, 1)
+    }
+
+    func testDestinationRemovedStops() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000)
+        let dest = dir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let result = ExportJob.copy(a.url, into: dir.appendingPathComponent("gone"))
+        if case .stop = result {} else { XCTFail("expected stop, got \(result)") }
+    }
 }

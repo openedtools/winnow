@@ -666,8 +666,10 @@ public sealed class Library : INotifyPropertyChanged
         {
             int failed = job.Failures.Count;
             if (job.State == ExportJob.JobState.Cancelled) Flash("Copy stopped");
+            else if (job.StopReason is { } reason)
+                Flash($"Copy stopped: {reason} {job.Copied + job.Skipped} of {job.Total} safely in {name}, nothing half-written.", 8);
             else if (failed > 0) Flash($"Copied {job.Copied} to {name} · {Format.Plural(failed, "problem")}", 5);
-            else Flash($"Copied {Format.Plural(job.Copied, "photo")} to {name}", 2.5);
+            else Flash($"Copied {Format.Plural(job.Copied + job.Skipped, "photo")} to {name}" + (job.Skipped > 0 ? $" ({job.Skipped} already there)" : ""), 2.5);
             CopyJob = null;
         });
         return job.StartAsync(chosen, folder, new ExportJob.Options());

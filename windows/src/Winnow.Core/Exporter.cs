@@ -1,6 +1,12 @@
 namespace Winnow.Core;
 
-/// <summary>Copies the keepers somewhere else. Always a copy — originals are never moved or deleted.</summary>
+/// <summary>
+/// Copies the keepers somewhere else. Always a copy — originals are never moved or deleted.
+/// Each file is written under a hidden temporary name and renamed into place only after its size checks out, so a
+/// copy cut short (card pulled, disk full, PC asleep) never leaves a broken file under a real photo's name. When the
+/// card or the destination goes away, or the destination fills up, the job stops with one plain reason
+/// (<see cref="StopReason"/>) instead of failing every remaining photo. Mirrors the macOS ExportJob.
+/// </summary>
 public sealed class ExportJob
 {
     public enum JobState { Idle, Running, Finished, Cancelled }
@@ -22,10 +28,17 @@ public sealed class ExportJob
     public int Copied { get; private set; }
     public int Skipped { get; private set; }
     public List<string> Failures { get; } = new();
+    /// <summary>Set when the whole job had to stop early, e.g. "The card was removed." Later photos were not tried.</summary>
+    public string? StopReason { get; private set; }
     public string CurrentName { get; private set; } = "";
     public string? Destination { get; private set; }
 
     public double Progress => Total == 0 ? 0 : (double)Done / Total;
+
+    /// <summary>Every photo is safely in the destination: copied now or already there. Nothing failed, nothing stopped.</summary>
+    public bool AllSafe => State == JobState.Finished && StopReason is null && Failures.Count == 0 && Copied + Skipped == Total;
+
+    public const string PartialSuffix = ".winnow-partial";
 
     /// <summary>Raised from the worker thread after every photo and when the job ends. UI code must marshal.</summary>
     public event Action? Changed;
@@ -44,6 +57,7 @@ public sealed class ExportJob
             State = JobState.Running;
             Done = Copied = Skipped = 0;
             Failures.Clear();
+            StopReason = null;
             Total = photos.Count;
             cancelFlag = false;
         }
@@ -60,7 +74,9 @@ public sealed class ExportJob
             Changed?.Invoke(); Finished?.Invoke();
             return;
         }
+        RemoveLeftoverPartials(destination);
 
+        string? stop = null;
         foreach (var photo in photos)
         {
             if (cancelFlag) break;
@@ -70,21 +86,26 @@ public sealed class ExportJob
             var sources = new List<string> { photo.Path };
             if (options.IncludeCompanions) sources.AddRange(photo.Companions);
             string? newPrimary = null;
+            bool primarySkipped = false;
             bool ok = true;
-            for (int i = 0; i < sources.Count; i++)
+            for (int i = 0; i < sources.Count && stop is null; i++)
             {
                 var result = CopyOne(sources[i], destination);
                 switch (result)
                 {
+                    case { Stop: { } reason }:
+                        ok = false; stop = reason;
+                        break;
                     case { Failure: { } message }:
                         ok = false;
                         lock (gate) Failures.Add($"{System.IO.Path.GetFileName(sources[i])}: {message}");
                         break;
                     case { Target: { } target } when i == 0:
-                        newPrimary = target;
+                        newPrimary = target; primarySkipped = result.Skipped;
                         break;
                 }
             }
+            if (stop is not null) break;
 
             if (options.IncludeSidecars && ok && newPrimary is not null)
             {
@@ -99,45 +120,108 @@ public sealed class ExportJob
                 catch { /* the photo itself copied; a sidecar hiccup isn't worth failing it */ }
             }
 
-            lock (gate) { Done++; if (ok) Copied++; }
+            lock (gate) { Done++; if (ok) { if (primarySkipped) Skipped++; else Copied++; } }
             Changed?.Invoke();
         }
 
-        lock (gate) { State = cancelFlag ? JobState.Cancelled : JobState.Finished; CurrentName = ""; }
+        lock (gate) { StopReason = stop; State = cancelFlag ? JobState.Cancelled : JobState.Finished; CurrentName = ""; }
         Changed?.Invoke();
         Finished?.Invoke();
     }
 
-    private readonly record struct CopyResult(string? Target, string? Failure);
+    public readonly record struct CopyResult(string? Target, string? Failure, string? Stop = null, bool Skipped = false);
 
-    private CopyResult CopyOne(string source, string folder)
+    /// <summary>The hidden name a file is written under until it is complete.</summary>
+    public static string PartialPath(string target) =>
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, "." + System.IO.Path.GetFileName(target) + PartialSuffix);
+
+    public static CopyResult CopyOne(string source, string folder)
     {
-        var target = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(source));
-        long size;
-        try { size = new FileInfo(source).Length; }
-        catch (Exception e) { return new(null, e.Message); }
+        long size; DateTime modified;
+        try { var info = new FileInfo(source); size = info.Length; modified = info.LastWriteTimeUtc; }
+        catch (Exception e) { return Gone(source, folder) ?? new(null, e.Message); }
 
-        // Same name already there: identical size means we already copied it — skip; otherwise keep both.
+        var target = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(source));
         int counter = 1;
-        while (File.Exists(target))
-        {
-            if (new FileInfo(target).Length == size) { lock (gate) Skipped++; return new(target, null); }
-            var stem = System.IO.Path.GetFileNameWithoutExtension(source);
-            var ext = System.IO.Path.GetExtension(source);
-            target = System.IO.Path.Combine(folder, $"{stem}-{counter}{ext}");
-            counter++;
-        }
         try
         {
-            File.Copy(source, target);
-            long written = new FileInfo(target).Length;
-            if (written != size)
+            while (true)
             {
-                try { File.Delete(target); } catch { }
-                return new(null, $"copy was incomplete ({written} of {size} bytes)");
+                // Same name already there. Identical size and date means an earlier copy of this very file: skip it.
+                // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
+                if (File.Exists(target))
+                {
+                    var existing = new FileInfo(target);
+                    if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2)
+                        return new(target, null, Skipped: true);
+                    target = System.IO.Path.Combine(folder,
+                        $"{System.IO.Path.GetFileNameWithoutExtension(source)}-{counter}{System.IO.Path.GetExtension(source)}");
+                    counter++;
+                    continue;
+                }
+
+                var partial = PartialPath(target);
+                TryDelete(partial);
+                try
+                {
+                    File.Copy(source, partial);
+                    try { File.SetAttributes(partial, File.GetAttributes(partial) | FileAttributes.Hidden); } catch { }
+                }
+                catch { TryDelete(partial); throw; }
+
+                long written = new FileInfo(partial).Length;
+                if (written != size)
+                {
+                    TryDelete(partial);
+                    return Gone(source, folder) ?? new(null, $"copy was incomplete ({written} of {size} bytes)");
+                }
+                try { File.SetAttributes(partial, File.GetAttributes(partial) & ~FileAttributes.Hidden); } catch { }
+                if (File.Exists(target)) { TryDelete(partial); continue; }    // someone wrote that name meanwhile
+                try
+                {
+                    // A rename within one folder: the photo appears whole, or not at all. Never replaces a file.
+                    File.Move(partial, target, overwrite: false);
+                    return new(target, null);
+                }
+                catch (IOException) when (File.Exists(target)) { TryDelete(partial); continue; }
+                catch { TryDelete(partial); throw; }
             }
-            return new(target, null);
         }
-        catch (Exception e) { return new(null, e.Message); }
+        catch (Exception e)
+        {
+            if (Gone(source, folder) is { } gone) return gone;
+            if (IsDiskFull(e)) return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is full.");
+            return new(null, e.Message);
+        }
+    }
+
+    /// <summary>Tells "this one file is bad" apart from "the card or the destination is gone", which ends the job.</summary>
+    private static CopyResult? Gone(string source, string folder)
+    {
+        if (!Directory.Exists(folder))
+            return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is no longer there. Was the drive unplugged?");
+        var parent = System.IO.Path.GetDirectoryName(source);
+        if (parent is not null && !Directory.Exists(parent))
+            return new(null, null, Stop: "The card or folder with the originals was removed.");
+        return null;
+    }
+
+    private static bool IsDiskFull(Exception e)
+    {
+        const int ErrorHandleDiskFull = unchecked((int)0x80070027), ErrorDiskFull = unchecked((int)0x80070070);
+        return e is IOException && (e.HResult == ErrorHandleDiskFull || e.HResult == ErrorDiskFull || e.HResult == 28 /* ENOSPC */);
+    }
+
+    private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+
+    /// <summary>Clears half-written files a crash or a power cut left in <paramref name="folder"/>. Only Winnow's own names.</summary>
+    public static void RemoveLeftoverPartials(string folder)
+    {
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(folder, "*" + PartialSuffix))
+                if (System.IO.Path.GetFileName(path).StartsWith('.')) TryDelete(path);
+        }
+        catch { }
     }
 }

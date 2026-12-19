@@ -629,8 +629,14 @@ final class Library {
             guard let self, let job else { return }
             let failed = job.failures.count
             if job.state == .cancelled { self.flash("Copy stopped") }
+            else if let reason = job.stopReason {
+                self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written.", duration: 8)
+            }
             else if failed > 0 { self.flash("Copied \(job.copied) to \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
-            else { self.flash("Copied \(job.copied) photo\(job.copied == 1 ? "" : "s") to \(name)", duration: 2.5) }
+            else {
+                let n = job.copied + job.skipped
+                self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
+            }
             self.copyJob = nil
         }
         job.start(photos: chosen, to: folder, options: ExportJob.Options())
