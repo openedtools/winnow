@@ -102,7 +102,11 @@ public sealed class Library : INotifyPropertyChanged
         this.sidecars = sidecars;
         this.pipeline = pipeline ?? new NullPipeline();
         this.ui = ui ?? new ImmediateUi();
-        sidecars.OnError = message => this.ui.Post(() => Flash(message, 6));
+        sidecars.OnError = message => this.ui.Post(() =>
+        {
+            // Writes failing because the card was just pulled: the "card removed" notice says it better.
+            if (PulledFolder is null || HasFolder) Flash(message, 6);
+        });
     }
 
     public bool HasFolder => FolderPath is not null;
@@ -141,6 +145,7 @@ public sealed class Library : INotifyPropertyChanged
     /// <returns>Completes once the folder is loaded (or superseded by a newer open).</returns>
     public Task OpenAsync(string path, string? selecting = null, bool deepFallback = true)
     {
+        PulledFolder = null;
         DeepFallback = deepFallback;
         IsScanning = true;
         FolderPath = path;
@@ -206,6 +211,55 @@ public sealed class Library : INotifyPropertyChanged
         CloseFolder();
         Flash($"“{name}” was moved or deleted outside Winnow, so it was closed.", 5);
         return true;
+    }
+
+    // MARK: Cards pulled and put back
+
+    /// <summary>The folder closed because its card was removed, and the photo the cursor was on. Opened again when the
+    /// same card comes back, unless another folder was opened in the meantime.</summary>
+    public string? PulledFolder { get; private set; }
+    public string? PulledCursorName { get; private set; }
+
+    /// <summary>A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead
+    /// of leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's record.</summary>
+    public bool VolumeRemoved(string root)
+    {
+        if (FolderPath is not { } path || !IsInside(path, root)) return false;
+        var cursorName = CurrentPhoto?.Name;
+        marks.Flush();
+        sidecars.Flush();                   // anything still queued fails now and is kept for the card's return
+        CloseFolder();
+        PulledFolder = path;
+        PulledCursorName = cursorName;
+        Flash($"“{VolumeName(root)}” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", 8);
+        return true;
+    }
+
+    /// <summary>A card or drive appeared. Finishes label writes the pull interrupted and, if it is the card whose
+    /// photos were closed, opens them again where you were.</summary>
+    public Task VolumeArrived(string root)
+    {
+        sidecars.RetryFailed(root);
+        if (PulledFolder is not { } path || HasFolder || !IsInside(path, root) || !Directory.Exists(path)) return Task.CompletedTask;
+        var task = OpenAsync(path, PulledCursorName);
+        Flash($"“{VolumeName(root)}” is back, so its photos are open again.", 4);
+        return task;
+    }
+
+    public static bool IsInside(string path, string root)
+    {
+        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        var r = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(root));
+        return full.Equals(r, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(r + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || (r.EndsWith(System.IO.Path.DirectorySeparatorChar) && full.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string VolumeName(string root)
+    {
+        var trimmed = System.IO.Path.TrimEndingDirectorySeparator(root);
+        var name = System.IO.Path.GetFileName(trimmed);
+        return string.IsNullOrEmpty(name) ? trimmed : name;        // "E:" for a drive root
     }
 
     /// <summary>Installs a freshly scanned photo list and starts the background thumbnail/metadata work.

@@ -185,6 +185,77 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertFalse(lib.closeFolderIfGone(), "nothing open any more")
     }
 
+    // MARK: card pulled and put back
+
+    func testPullingTheCardClosesItsFolderAndRemembersWhereYouWere() throws {
+        let lib = makeLibrary(count: 3)
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM/100MSDCF", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        lib.folderURL = shoot
+        lib.setSelection([2], cursor: 2)
+
+        lib.volumeDidUnmount(dir.appendingPathComponent("CARD2"))          // another card: nothing happens
+        XCTAssertTrue(lib.hasFolder)
+
+        lib.volumeDidUnmount(card)
+        XCTAssertFalse(lib.hasFolder)
+        XCTAssertTrue(lib.photos.isEmpty)
+        XCTAssertEqual(lib.pulledFolder, shoot)
+        XCTAssertEqual(lib.pulledCursorName, "IMG_0002.ARW")
+        XCTAssertEqual(lib.toast?.contains("CARD"), true)
+        XCTAssertEqual(lib.toast?.contains("labels are saved"), true)
+    }
+
+    func testTheSameCardComingBackReopensItsFolder() throws {
+        let lib = makeLibrary(count: 1)
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        lib.folderURL = shoot
+        lib.volumeDidUnmount(card)
+
+        lib.volumeDidMount(dir.appendingPathComponent("OTHER"))             // a different card: stays closed
+        XCTAssertFalse(lib.hasFolder)
+        lib.volumeDidMount(card)
+        XCTAssertEqual(lib.folderURL, shoot)
+        XCTAssertNil(lib.pulledFolder)
+    }
+
+    func testOpeningAnotherFolderMeanwhileCancelsTheReopen() throws {
+        let lib = makeLibrary(count: 1)
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let other = dir.appendingPathComponent("Pictures", isDirectory: true)
+        try FileManager.default.createDirectory(at: card, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        lib.folderURL = card
+        lib.volumeDidUnmount(card)
+        lib.open(other)
+        lib.volumeDidMount(card)
+        XCTAssertEqual(lib.folderURL, other)
+    }
+
+    func testIsInsideDoesNotConfuseSimilarNames() {
+        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD"), URL(fileURLWithPath: "/Volumes/CARD/")))
+        XCTAssertFalse(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD2/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+    }
+
+    /// Label changes made just before the pull couldn't reach the card. They are written when it comes back,
+    /// so the card's older sidecar doesn't win over them on reopening.
+    func testFailedSidecarWritesAreRetriedWhenTheCardReturns() throws {
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        SidecarWriter.shared.enqueue(sidecar: sidecar, label: .green, rating: 2, rejected: false)
+        SidecarWriter.shared.flush()                                         // folder missing: the write fails
+        XCTAssertNil(XMPSidecar.read(sidecar))
+
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertEqual(SidecarWriter.shared.retryFailed(under: card), 0)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .green)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.rating, 2)
+    }
+
     func testTheBackgroundCheckClosesAGoneFolderButNotOneThatIsStillThere() throws {
         let lib = makeLibrary(count: 2)
         let shoot = dir.appendingPathComponent("shoot", isDirectory: true)

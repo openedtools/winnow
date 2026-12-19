@@ -375,6 +375,69 @@ public class LibraryTests : TempDirTests
     }
 
     [Fact]
+    public async Task PullingTheCardClosesItsFolderAndTheSameCardReopensIt()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var shoot = Path.Combine(card, "DCIM");
+        Touch("IMG_0001.ARW", folder: shoot); Touch("IMG_0002.ARW", folder: shoot); Touch("IMG_0003.ARW", folder: shoot);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(shoot);
+        lib.MoveCursor(2);
+
+        Assert.False(lib.VolumeRemoved(Path.Combine(Dir, "CARD2")));      // another card: nothing happens
+        Assert.True(lib.VolumeRemoved(card));
+        Assert.False(lib.HasFolder);
+        Assert.Equal(shoot, lib.PulledFolder);
+        Assert.Equal("IMG_0003.ARW", lib.PulledCursorName);
+        Assert.Contains("CARD", lib.Toast);
+        Assert.Contains("labels are saved", lib.Toast);
+
+        await lib.VolumeArrived(Path.Combine(Dir, "OTHER"));                // a different card: stays closed
+        Assert.False(lib.HasFolder);
+        await lib.VolumeArrived(card);
+        Assert.Equal(shoot, lib.FolderPath);
+        Assert.Equal(3, lib.TotalCount);
+        Assert.Equal("IMG_0003.ARW", lib.CurrentPhoto?.Name);              // back where you were
+        Assert.Null(lib.PulledFolder);
+    }
+
+    [Fact]
+    public async Task OpeningAnotherFolderMeanwhileCancelsTheReopen()
+    {
+        var card = Path.Combine(Dir, "CARD"); var other = Path.Combine(Dir, "Pictures");
+        Touch("IMG_0001.ARW", folder: card); Touch("IMG_0002.ARW", folder: other);
+        var lib = NewLibrary(0).Lib;
+        await lib.OpenAsync(card);
+        lib.VolumeRemoved(card);
+        await lib.OpenAsync(other);
+        await lib.VolumeArrived(card);
+        Assert.Equal(other, lib.FolderPath);
+    }
+
+    [Fact]
+    public void IsInsideDoesNotConfuseSimilarNames()
+    {
+        Assert.True(Library.IsInside(Path.Combine(Dir, "CARD", "DCIM"), Path.Combine(Dir, "CARD")));
+        Assert.False(Library.IsInside(Path.Combine(Dir, "CARD2", "DCIM"), Path.Combine(Dir, "CARD")));
+    }
+
+    [Fact]   // label changes made just before the pull are written when the card comes back
+    public void FailedSidecarWritesAreRetriedWhenTheCardReturns()
+    {
+        var card = Path.Combine(Dir, "CARD");
+        var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var writer = new SidecarWriter();
+        writer.Enqueue(sidecar, ColorLabel.Green, 2, false);
+        writer.Flush();                                                      // folder missing: the write fails
+        Assert.Equal(1, writer.FailedCount);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(sidecar)!);
+        Assert.Equal(0, writer.RetryFailed(card));
+        Assert.Equal(ColorLabel.Green, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal(0, writer.FailedCount);
+    }
+
+    [Fact]
     public void ToastIsSetAndRaisesPropertyChanged()
     {
         var lib = NewLibrary(3).Lib;

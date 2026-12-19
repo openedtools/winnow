@@ -147,25 +147,47 @@ final class SidecarWriter {
     private var pending: [URL: Job] = [:]
     private var scheduled = false
     private var reportedError = false
+    /// Writes that failed, kept so they can be tried again: a pulled card loses the last few label changes
+    /// otherwise, and on its return the card's older sidecar would win over Winnow's own record.
+    private var failed: [URL: Job] = [:]
 
     /// Called on the main queue the first time a write fails (e.g. read-only card).
     var onError: ((String) -> Void)?
 
     func enqueue(sidecar: URL, label: ColorLabel?, rating: Int, rejected: Bool) {
         queue.async {
+            self.failed.removeValue(forKey: sidecar)
             self.pending[sidecar] = Job(label: label, rating: rating, rejected: rejected)
             guard !self.scheduled else { return }
             self.scheduled = true
-            self.queue.asyncAfter(deadline: .now() + 0.35) { self.flushLocked() }
+            self.queue.asyncAfter(deadline: .now() + 0.35) { self.flushLocked(report: true) }
         }
     }
 
     func resetErrorState() { queue.async { self.reportedError = false } }
 
     /// Synchronous flush (used at quit).
-    func flush() { queue.sync { self.flushLocked() } }
+    func flush() { queue.sync { self.flushLocked(report: true) } }
 
-    private func flushLocked() {
+    /// Writes again every failed sidecar under `folder` (a card that came back), then waits for them.
+    /// Returns how many still failed.
+    @discardableResult
+    func retryFailed(under folder: URL) -> Int {
+        queue.sync {
+            let prefix = folder.standardizedFileURL.path.hasSuffix("/") ? folder.standardizedFileURL.path : folder.standardizedFileURL.path + "/"
+            for (url, job) in failed where url.standardizedFileURL.path.hasPrefix(prefix) {
+                failed.removeValue(forKey: url)
+                pending[url] = job
+            }
+            let before = failed.count
+            flushLocked(report: false)
+            return failed.count - before
+        }
+    }
+
+    var failedCount: Int { queue.sync { failed.count } }
+
+    private func flushLocked(report: Bool = true) {
         scheduled = false
         let jobs = pending
         pending.removeAll()
@@ -173,7 +195,8 @@ final class SidecarWriter {
             do {
                 try XMPSidecar.write(to: url, label: job.label, rating: job.rating, rejected: job.rejected)
             } catch {
-                if !reportedError {
+                failed[url] = job
+                if report, !reportedError {
                     reportedError = true
                     let msg = "Couldn't write XMP sidecar next to the originals (read-only?). Labels are still saved inside Winnow."
                     DispatchQueue.main.async { self.onError?(msg) }

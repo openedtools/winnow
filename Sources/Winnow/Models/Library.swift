@@ -68,7 +68,11 @@ protocol GridEventSink: AnyObject {
 final class Library {
     static let shared: Library = {
         let library = Library()
-        SidecarWriter.shared.onError = { [weak library] message in library?.flash(message, duration: 6) }
+        SidecarWriter.shared.onError = { [weak library] message in
+            // Writes failing because the card was just pulled: the "card removed" notice says it better.
+            guard let library, library.pulledFolder == nil || library.hasFolder else { return }
+            library.flash(message, duration: 6)
+        }
         return library
     }()
 
@@ -159,6 +163,7 @@ final class Library {
     /// - Parameter deepFallback: if the folder holds no photos itself, look inside its subfolders
     ///   (right for a card root or DCIM; wrong for browsing Home, so the sidebar turns it off).
     func open(_ url: URL, selecting fileName: String? = nil, deepFallback: Bool = true) {
+        pulledFolder = nil
         self.deepFallback = deepFallback
         isScanning = true
         folderURL = url
@@ -228,6 +233,42 @@ final class Library {
                 self.closeBecauseGone(url)
             }
         }
+    }
+
+    // MARK: - Cards pulled and put back
+
+    /// The folder closed because its card was removed, and the photo the cursor was on. Opened again when the same
+    /// card comes back, unless another folder was opened in the meantime.
+    private(set) var pulledFolder: URL?
+    private(set) var pulledCursorName: String?
+
+    /// A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead of
+    /// leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's own record.
+    func volumeDidUnmount(_ volume: URL) {
+        guard let url = folderURL, Self.isInside(url, volume) else { return }
+        let cursorName = cursorID.flatMap { photos.indices.contains($0) ? photos[$0].name : nil }
+        MarkStore.shared.flush()
+        SidecarWriter.shared.flush()                // anything still queued fails now and is kept for the card's return
+        closeFolder()
+        pulledFolder = url
+        pulledCursorName = cursorName
+        flash("“\(volume.lastPathComponent)” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", duration: 8)
+    }
+
+    /// A card or drive appeared. Finishes label writes that the pull interrupted, and if it is the card whose photos
+    /// were closed, opens them again where you were.
+    func volumeDidMount(_ volume: URL) {
+        SidecarWriter.shared.retryFailed(under: volume)
+        guard let url = pulledFolder, folderURL == nil, Self.isInside(url, volume),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        let name = pulledCursorName
+        open(url, selecting: name)
+        flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
+    }
+
+    static func isInside(_ url: URL, _ volume: URL) -> Bool {
+        let path = url.standardizedFileURL.path, root = volume.standardizedFileURL.path
+        return path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
     private func closeBecauseGone(_ url: URL) {

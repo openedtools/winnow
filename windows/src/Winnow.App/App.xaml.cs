@@ -34,7 +34,7 @@ public partial class App : Application
 
     /// <summary>Unhandled UI exceptions are swallowed so a bug can't close the window mid-cull, which also makes them
     /// invisible. Keep a small log (%LOCALAPPDATA%\Winnow\winnow.log) so they can be found and reported.</summary>
-    private static void Log(Exception exception)
+    internal static void Log(Exception exception)
     {
         try
         {

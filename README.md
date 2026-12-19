@@ -44,7 +44,7 @@ so the first launch asks you to confirm:
 | **RAW + JPEG pairs** | Shot RAW+JPEG? They appear as one photo and travel together. |
 | **Multi-select** | Click, ⇧-click, ⌘-click, rubber-band, ⌘A. Labels apply to the whole selection. |
 | **Undo / redo** | `⌘Z` / `⇧⌘Z` for every label, rating and reject. |
-| **Card-aware** | The welcome screen lists mounted cards and drives and finds the `DCIM` folder for you. |
+| **Card-aware** | The welcome screen lists mounted cards and drives and finds the `DCIM` folder for you. Pull the card mid-cull and Winnow closes its photos at once and says so; put it back and they reopen where you were, labels intact. |
 | **Inspector** | EXIF at a glance: camera, lens, shutter, aperture, ISO, focal length. |
 
 ## Keyboard shortcuts

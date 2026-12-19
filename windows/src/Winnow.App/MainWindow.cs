@@ -252,8 +252,37 @@ public sealed class MainWindow : Window
         };
         Closing += (_, _) => services.Flush();
         Loaded += (_, _) => Keyboard.Focus(grid);
+        // A card pulled or ejected while Winnow is in front: react at once, not on the next switch back to the app.
+        SourceInitialized += (_, _) =>
+            System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(OnDeviceChange);
 
         UpdateChrome();
+    }
+
+    private const int WmDeviceChange = 0x0219, DbtDeviceArrival = 0x8000, DbtDeviceRemoveComplete = 0x8004, DbtDevtypVolume = 2;
+
+    /// <summary>WM_DEVICECHANGE for a volume: its DEV_BROADCAST_VOLUME carries a bit per drive letter.</summary>
+    private IntPtr OnDeviceChange(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != WmDeviceChange || lParam == IntPtr.Zero) return IntPtr.Zero;
+        int kind = wParam.ToInt32();
+        if (kind != DbtDeviceArrival && kind != DbtDeviceRemoveComplete) return IntPtr.Zero;
+        try
+        {
+            if (System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 4) != DbtDevtypVolume) return IntPtr.Zero;
+            int mask = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 12);
+            for (int i = 0; i < 26; i++)
+            {
+                if ((mask & (1 << i)) == 0) continue;
+                var root = $"{(char)('A' + i)}:\\";
+                if (kind == DbtDeviceRemoveComplete) lib.VolumeRemoved(root);
+                else _ = lib.VolumeArrived(root);
+            }
+            sidebar.RefreshDevices();
+            if (!lib.HasFolder) welcome.Reload();
+        }
+        catch (Exception e) { App.Log(e); }
+        return IntPtr.Zero;
     }
 
     // MARK: Building blocks
