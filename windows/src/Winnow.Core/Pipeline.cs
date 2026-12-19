@@ -19,6 +19,9 @@ public interface IPhotoPipeline
     void Reset();
     /// <summary>Make sure a grid thumbnail exists (decode + cache). <paramref name="done"/>(true) when it's ready.</summary>
     void LoadThumbnail(Photo photo, int priority, Action<bool> done);
+    /// <summary>Capture time and size the thumbnail job found for this photo, if it has run; null otherwise (then
+    /// <see cref="LoadMeta"/> reads them).</summary>
+    PhotoMeta? CachedMeta(Photo photo) => null;
     /// <summary>Light metadata (capture time + pixel size) for sorting and the inspector.</summary>
     void LoadMeta(Photo photo, int priority, Action<PhotoMeta?> done);
     /// <summary>Full EXIF for the inspector / loupe HUD.</summary>

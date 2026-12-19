@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 @testable import Winnow
 
 final class SchedulerTests: XCTestCase {
@@ -22,6 +23,82 @@ final class SchedulerTests: XCTestCase {
         wait(for: [done], timeout: 5)
         Thread.sleep(forTimeInterval: 0.2)
         XCTAssertEqual(order, ["high", "newLow", "oldLow"])
+    }
+
+    func testDecodeWorkersFollowTheCoresWithinLimits() {
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 2), 4)
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 10), 10)
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 24), 12)
+    }
+
+    /// A cached thumbnail carries its RAW's capture time and size, so reopening a folder doesn't parse every RAW again.
+    func testCachedThumbnailCarriesCaptureTimeAndSize() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("meta-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ctx = CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        let meta = PhotoMeta(captured: nil, size: CGSize(width: 6000, height: 4000))
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, [kCGImagePropertyExifDictionary: ImagePipeline.metaProperties(meta, captured: "2023:04:01 10:22:13")] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let back = try XCTUnwrap(ImagePipeline.storedMeta(CGImageSourceCreateWithURL(url as CFURL, nil)!))
+        XCTAssertEqual(back.size, CGSize(width: 6000, height: 4000))
+        XCTAssertEqual(back.captured, ExifReader.parseDate("2023:04:01 10:22:13"))
+        XCTAssertNotNil(back.captured)
+    }
+
+    /// Two cards both hold /DCIM/100MSDCF/DSC00001.ARW. Memory caches must not hand the second card the first card's
+    /// thumbnail or capture time.
+    func testSamePathOnAnotherCardIsADifferentPhoto() {
+        let url = URL(fileURLWithPath: "/Volumes/Untitled/DCIM/100MSDCF/DSC00001.ARW")
+        let cardA = Photo(id: 0, url: url, name: "DSC00001.ARW", stem: "DSC00001", fileSize: 25_000_000,
+                          modified: Date(timeIntervalSince1970: 1_700_000_000), isRAW: true, companions: [], sidecar: nil)
+        let cardB = Photo(id: 0, url: url, name: "DSC00001.ARW", stem: "DSC00001", fileSize: 25_000_000,
+                          modified: Date(timeIntervalSince1970: 1_700_090_000), isRAW: true, companions: [], sidecar: nil)
+        XCTAssertNotEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardB))
+        XCTAssertEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardA))
+    }
+
+    /// exiftool -P fixing a camera clock keeps size and modified time; the change time still moves, so the cached
+    /// thumbnail (and the capture time stored in it) is not reused.
+    func testAMetadataEditThatKeepsTheModifiedTimeGetsANewCacheFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("edit-\(UUID().uuidString).ARW")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(count: 64).write(to: url)
+        let photo = Photo(id: 0, url: url, name: url.lastPathComponent, stem: "edit", fileSize: 64,
+                          modified: Date(timeIntervalSince1970: 1_700_000_000), isRAW: true, companions: [], sidecar: nil)
+        let before = ImagePipeline.diskName(for: photo)
+        XCTAssertEqual(ImagePipeline.diskName(for: photo), before)
+        Thread.sleep(forTimeInterval: 1.1)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)   // changes ctime only
+        XCTAssertNotEqual(ImagePipeline.diskName(for: photo), before)
+    }
+
+    func testJobKeysGiveBackThePathEvenWithBarsInIt() {
+        XCTAssertEqual(ImagePipeline.path(fromJobKey: "p|/Volumes/A|B/x.ARW|1234|1700000000"), "/Volumes/A|B/x.ARW")
+    }
+
+    /// A reset clock writes "0000:00:00 00:00:00" to DateTimeOriginal; the date that sorted the photo (the TIFF
+    /// DateTime) is the one stored, so it sorts the same once cached.
+    func testTheStoredCaptureTimeIsTheOneThatParsed() {
+        let props: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "0000:00:00 00:00:00"],
+            kCGImagePropertyTIFFDictionary as String: [kCGImagePropertyTIFFDateTime as String: "2023:04:01 10:22:13"],
+        ]
+        XCTAssertEqual(ExifReader.capturedString(props), "2023:04:01 10:22:13")
+        XCTAssertEqual(ExifReader.parseDate(ExifReader.capturedString(props)), ExifReader.meta(from: props).captured)
+    }
+
+    func testOldCacheFileWithoutMarkerIsNotTrusted() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("old-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ctx = CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertNil(ImagePipeline.storedMeta(CGImageSourceCreateWithURL(url as CFURL, nil)!))
     }
 
     func testBumpRaisesAWaitingJob() {
