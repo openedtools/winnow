@@ -125,46 +125,6 @@ public static class XmpSidecar
     }
 }
 
-/// <summary>Which exact file a photo is: path, size and modified second. A path alone is not enough: every camera card
-/// has a DCIM\100MSDCF\DSC00001.ARW, and a different card can get the same drive letter.</summary>
-public sealed record PhotoStamp(string Path, long Size, long ModifiedSecond)
-{
-    public static PhotoStamp Of(Photo p) =>
-        new(p.Path, p.FileSize, new DateTimeOffset(p.Modified.ToUniversalTime()).ToUnixTimeSeconds());
-
-    /// <summary>What is at <paramref name="path"/> now, or null if nothing is.</summary>
-    public static PhotoStamp? Current(string path)
-    {
-        var info = new FileInfo(path);
-        return info.Exists
-            ? new PhotoStamp(path, info.Length, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeSeconds())
-            : null;
-    }
-
-    /// <summary>True when this exact photo is there again, unchanged.</summary>
-    public bool IsPresent => Current(Path) == this;
-
-    /// <summary>The same photo looked for on drive <paramref name="root"/> ("F:\"): a card that comes back can get a
-    /// different drive letter.</summary>
-    public PhotoStamp OnDrive(string root) =>
-        this with { Path = System.IO.Path.Combine(root, PathOnDrive(Path)) };
-
-    /// <summary>"E:\DCIM\A.ARW" → "DCIM\A.ARW"; the drive itself → "".</summary>
-    public static string PathOnDrive(string path)
-    {
-        var root = System.IO.Path.GetPathRoot(path) ?? "";
-        return path.Length > root.Length ? path[root.Length..].TrimStart('\\', '/') : "";
-    }
-
-    /// <summary>True for a drive's root ("F:\"), the only place a card can come back under a new letter.</summary>
-    public static bool IsDriveRoot(string folder)
-    {
-        var root = System.IO.Path.GetPathRoot(folder);
-        return !string.IsNullOrEmpty(root)
-            && System.IO.Path.TrimEndingDirectorySeparator(root) == System.IO.Path.TrimEndingDirectorySeparator(folder);
-    }
-}
-
 /// <summary>A label write waiting for its card, as saved to disk. <paramref name="SidecarModified"/>: the sidecar's
 /// modified time (UTC ticks, -1 = none) when the change was made, null if the card was already gone; a retry is
 /// skipped if it changed since, so another app's newer edit wins. <paramref name="VolumeLabel"/>: the card's name,

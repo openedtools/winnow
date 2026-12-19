@@ -83,11 +83,9 @@ public sealed class Photo
     public string Fingerprint =>
         $"{Name}|{FileSize}|{new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
 
-    /// <summary>Which exact file this is: path, size and modified second. Unlike <see cref="Id"/> (a position that
-    /// shifts when photos are removed) it stays true across a wait, and unlike the path alone it tells two cards'
-    /// DSC00001.ARW apart.</summary>
-    public string Identity =>
-        $"{Path}|{FileSize}|{new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
+    /// <summary>Which exact file this is: path, size and modified second. See <see cref="PhotoStamp"/>.</summary>
+    public PhotoStamp Stamp =>
+        new(Path, FileSize, new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds());
 
     public DateTime SortDate => Captured ?? Modified;
 
