@@ -239,28 +239,38 @@ public sealed class Library : INotifyPropertyChanged
         foreach (var id in visible.ToArray())
         {
             var photo = Photos[id];
-            pipeline.LoadThumbnail(photo, Priority.Background, _ => ui.Post(() =>
+            pipeline.LoadThumbnail(photo, Priority.Background, _ =>
             {
-                if (generation != scanGeneration) return;
-                thumbsFinished++;
-                if (thumbsFinished % 8 == 0 || thumbsFinished == TotalCount) ThumbsDone = thumbsFinished;
-                if (IsCurrent(photo)) ItemsChanged?.Invoke(new[] { photo.Id });
-            }));
-            pipeline.LoadMeta(photo, Priority.Background, meta => ui.Post(() =>
-            {
-                if (generation != scanGeneration || !IsCurrent(photo)) return;
-                if (meta is { } m)
+                // The thumbnail job read the capture time and size in the same pass over the RAW. Only a photo it
+                // couldn't read (or an old cache file) needs a separate metadata read.
+                var meta = pipeline.CachedMeta(photo);
+                ui.Post(() =>
                 {
-                    photo.Captured = m.Captured;
-                    photo.PixelSize = m.Size;
-                }
-                metaFinished++;
-                if (metaFinished % 16 == 0 || metaFinished == TotalCount) MetaDone = metaFinished;
-                if (photo.Id == CursorId) Revision++;
-                if (metaFinished == TotalCount && Sort == SortKey.CaptureTime)
-                    RebuildVisible(preserveCursor: true, scroll: false);
-            }));
+                    if (generation != scanGeneration) return;
+                    thumbsFinished++;
+                    if (thumbsFinished % 8 == 0 || thumbsFinished == TotalCount) ThumbsDone = thumbsFinished;
+                    if (IsCurrent(photo)) ItemsChanged?.Invoke(new[] { photo.Id });
+                    if (meta is not null) ApplyMeta(photo, meta, generation);
+                });
+                if (meta is null)
+                    pipeline.LoadMeta(photo, Priority.Background, read => ui.Post(() => ApplyMeta(photo, read, generation)));
+            });
         }
+    }
+
+    private void ApplyMeta(Photo photo, PhotoMeta? meta, int generation)
+    {
+        if (generation != scanGeneration || !IsCurrent(photo)) return;
+        if (meta is { } m)
+        {
+            photo.Captured = m.Captured;
+            photo.PixelSize = m.Size;
+        }
+        metaFinished++;
+        if (metaFinished % 16 == 0 || metaFinished == TotalCount) MetaDone = metaFinished;
+        if (photo.Id == CursorId) Revision++;
+        if (metaFinished == TotalCount && Sort == SortKey.CaptureTime)
+            RebuildVisible(preserveCursor: true, scroll: false);
     }
 
     private bool IsCurrent(Photo photo) => photo.Id >= 0 && photo.Id < Photos.Count && ReferenceEquals(Photos[photo.Id], photo);

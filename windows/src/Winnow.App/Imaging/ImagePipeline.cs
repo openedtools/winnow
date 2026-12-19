@@ -80,6 +80,10 @@ public sealed class ImagePipeline : IPhotoPipeline
     private readonly Scheduler fullScheduler = new(1);
     private readonly Scheduler metaScheduler = new(3);
 
+    /// <summary>Capture time and size found while making each thumbnail, keyed like the disk cache (path, size,
+    /// modified time), so the background pass doesn't queue a second read of every RAW for them.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, PhotoMeta> metas = new();
+
     private readonly Dictionary<string, List<Action<BitmapSource?>>> waiters = new();
     private readonly object waitLock = new();
     private readonly string diskDir;
@@ -157,7 +161,13 @@ public sealed class ImagePipeline : IPhotoPipeline
         previews.Clear();
         fulls.Clear();
         thumbs.Clear();
+        metas.Clear();
     }
+
+    public PhotoMeta? CachedMeta(Photo photo) => metas.TryGetValue(MetaKey(photo), out var m) ? m : null;
+
+    private static string MetaKey(Photo photo) =>
+        $"{photo.Path}|{photo.FileSize}|{new DateTimeOffset(photo.Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
 
     public void LoadThumbnail(Photo photo, int priority, Action<bool> done) =>
         LoadThumbnailImage(photo, priority, image => done(image is not null));
@@ -259,12 +269,23 @@ public sealed class ImagePipeline : IPhotoPipeline
     {
         var cachePath = DiskPath(photo);
         // Detached: the LRU holds thousands of these, so each must cost only its own pixels (see ImageDecoder.Detached).
-        if (File.Exists(cachePath) && ImageDecoder.FromFile(cachePath, 0, 1) is { } cached) return ImageDecoder.Detached(cached);
+        var metaPath = Path.ChangeExtension(cachePath, ".meta");
+        if (File.Exists(cachePath) && ImageDecoder.FromFile(cachePath, 0, 1) is { } cached)
+        {
+            if (ThumbMeta.Load(metaPath) is { } stored) metas[MetaKey(photo)] = stored;    // older cache: no .meta, read the RAW
+            return ImageDecoder.Detached(cached);
+        }
 
         var image = Decode(photo, ThumbPixels);
         if (image is null) return null;
         image = ImageDecoder.Detached(image);
         try { ImageDecoder.SaveJpeg(image, cachePath); } catch { /* disk cache is an optimization only */ }
+        // Read now, while the file's first bytes are fresh in memory, instead of in a separate pass later.
+        if (SafeMeta(photo.Path) is { } meta)
+        {
+            metas[MetaKey(photo)] = meta;
+            try { ThumbMeta.Save(meta, metaPath); } catch { }
+        }
         return image;
     }
 
