@@ -84,13 +84,24 @@ final class ExportJob {
                 if stop != nil { break }
 
                 if options.includeSidecars, ok, let primary = newPrimary {
+                    // Written whole (temporary name, then rename) like the photos, and a failure is reported: a
+                    // missing sidecar means missing labels on the copy, so the cleanup offer is held back too.
                     let sidecarDest = XMPSidecar.url(for: primary)
                     let existing = photo.sidecar ?? XMPSidecar.url(for: photo.url)
-                    if fm.fileExists(atPath: existing.path), !fm.fileExists(atPath: sidecarDest.path) {
-                        try? fm.copyItem(at: existing, to: sidecarDest)
-                    }
-                    if options.embedMarks, photo.label != nil || photo.rating > 0 || photo.rejected {
-                        try? XMPSidecar.write(to: sidecarDest, label: photo.label, rating: photo.rating, rejected: photo.rejected)
+                    do {
+                        if fm.fileExists(atPath: existing.path), !fm.fileExists(atPath: sidecarDest.path) {
+                            try Data(contentsOf: existing).write(to: sidecarDest, options: .atomic)
+                        }
+                        if options.embedMarks, photo.label != nil || photo.rating > 0 || photo.rejected {
+                            try XMPSidecar.write(to: sidecarDest, label: photo.label, rating: photo.rating, rejected: photo.rejected)
+                        }
+                    } catch {
+                        if Self.isDiskFull(error) {
+                            stop = "“\(Self.folderName(destination))” is full."
+                        } else {
+                            let message = "\(sidecarDest.lastPathComponent): the labels file couldn't be written (\(error.localizedDescription))"
+                            DispatchQueue.main.async { self.failures.append(message) }
+                        }
                     }
                 }
 
@@ -98,6 +109,7 @@ final class ExportJob {
                     self.done += 1
                     if ok { if primarySkipped { self.skipped += 1 } else { self.copied += 1 } }
                 }
+                if stop != nil { break }
             }
             DispatchQueue.main.async {
                 self.stopReason = stop
@@ -136,7 +148,7 @@ final class ExportJob {
                     // The destination is the card's own folder (or a link to it): "already there" would be the original
                     // itself, and the job would look safe with nothing copied. Stop instead.
                     if Self.sameFile(source, target) {
-                        return .stop("“\(folder.lastPathComponent)” is where the originals already are. Choose a different folder.")
+                        return .stop("“\(folderName(folder))” is where the originals already are. Choose a different folder.")
                     }
                     let v = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                     if v?.fileSize == size, Self.sameSecond(v?.contentModificationDate, modified) { return .skipped(target) }
@@ -175,7 +187,7 @@ final class ExportJob {
             }
         } catch {
             if let gone = sourceGone(source, folder: folder) { return gone }
-            if Self.isDiskFull(error) { return .stop("“\(folder.lastPathComponent)” is full.") }
+            if Self.isDiskFull(error) { return .stop("“\(folderName(folder))” is full.") }
             return .failed(error.localizedDescription)
         }
     }
@@ -184,7 +196,7 @@ final class ExportJob {
     private static func sourceGone(_ source: URL, folder: URL) -> CopyResult? {
         let fm = FileManager.default
         if !fm.fileExists(atPath: folder.path) {
-            return .stop("“\(folder.lastPathComponent)” is no longer there. Was the drive unplugged?")
+            return .stop("“\(folderName(folder))” is no longer there. Was the drive unplugged?")
         }
         if !fm.fileExists(atPath: source.deletingLastPathComponent().path) {
             return .stop("The card or folder with the originals was removed.")
@@ -225,11 +237,17 @@ final class ExportJob {
     }
 
     /// Clears half-written files a crash or a power cut left behind in `folder`. Only Winnow's own hidden names.
-    static func removeLeftoverPartials(in folder: URL) {
+    /// Leftovers are partials untouched for `olderThan`: a copy still running into the same folder (the Export sheet
+    /// and a sidebar drop at once) keeps writing to its partial, so its file is left alone.
+    static func removeLeftoverPartials(in folder: URL, olderThan age: TimeInterval = 10 * 60, now: Date = Date()) {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names where name.hasPrefix(".") && name.hasSuffix(partialSuffix) {
-            try? fm.removeItem(at: folder.appendingPathComponent(name))
+            let url = folder.appendingPathComponent(name)
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(modified) >= age { try? fm.removeItem(at: url) }
         }
     }
+
+    static func folderName(_ folder: URL) -> String { folder.lastPathComponent }
 }

@@ -179,12 +179,36 @@ final class ExporterTests: TempDirTestCase {
     func testLeftoverPartialFromACrashIsCleared() throws {
         let dest = dir.appendingPathComponent("out")
         let stale = try touch(".A.ARW\(ExportJob.partialSuffix)", bytes: 400, in: dest)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: stale.path)
         let keep = try touch(".hidden-notes", bytes: 4, in: dest)
         let a = try makePhoto("A.ARW", bytes: 1000)
         _ = run([a], to: dest)
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path), "other hidden files are left alone")
         XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("A.ARW")).count, 1000)
+    }
+
+    /// The Export sheet and a sidebar drop can copy into one folder at once. A job starting must not delete the
+    /// other's partial that is still being written.
+    func testAPartialStillBeingWrittenIsLeftAlone() throws {
+        let dest = dir.appendingPathComponent("out")
+        let live = try touch(".B.ARW\(ExportJob.partialSuffix)", bytes: 400, in: dest)
+        let old = try touch(".C.ARW\(ExportJob.partialSuffix)", bytes: 400, in: dest)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-11 * 60)], ofItemAtPath: old.path)
+        ExportJob.removeLeftoverPartials(in: dest)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+    }
+
+    /// A sidecar that can't be written is reported, and the cleanup offer is held back: the copy would lack its labels.
+    func testASidecarThatCannotBeWrittenIsReported() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000, label: .green)
+        let dest = dir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: dest.appendingPathComponent("A.xmp"), withIntermediateDirectories: true)  // blocks the write
+        let job = run([a], to: dest)
+        XCTAssertEqual(job.copied, 1)
+        XCTAssertEqual(job.failures.count, 1, "\(job.failures)")
+        XCTAssertFalse(job.allSafe)
     }
 
     /// The card is pulled partway: the job stops with one reason instead of a failure per remaining photo.

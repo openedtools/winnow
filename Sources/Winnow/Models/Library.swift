@@ -632,7 +632,7 @@ final class Library {
             else if let reason = job.stopReason {
                 self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written.", duration: 8)
             }
-            else if failed > 0 { self.flash("Copied \(job.copied) to \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
+            else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
             else {
                 let n = job.copied + job.skipped
                 self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)

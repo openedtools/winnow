@@ -111,17 +111,29 @@ public sealed class ExportJob
             {
                 var sidecarDest = XmpSidecar.PathFor(newPrimary);
                 var existing = photo.Sidecar ?? XmpSidecar.PathFor(photo.Path);
+                // Written whole (temporary name, then rename) like the photos, and a failure is reported: a missing
+                // sidecar means missing labels on the copy, so the cleanup offer is held back too.
                 try
                 {
-                    if (File.Exists(existing) && !File.Exists(sidecarDest)) File.Copy(existing, sidecarDest);
+                    if (File.Exists(existing) && !File.Exists(sidecarDest))
+                    {
+                        var tmp = System.IO.Path.Combine(destination, "." + System.IO.Path.GetFileName(sidecarDest) + PartialSuffix);
+                        File.Copy(existing, tmp, overwrite: true);
+                        File.Move(tmp, sidecarDest, overwrite: false);
+                    }
                     if (options.EmbedMarks && (photo.Label is not null || photo.Rating > 0 || photo.Rejected))
                         XmpSidecar.Write(sidecarDest, photo.Label, photo.Rating, photo.Rejected);
                 }
-                catch { /* the photo itself copied; a sidecar hiccup isn't worth failing it */ }
+                catch (Exception e)
+                {
+                    if (IsDiskFull(e)) stop = $"“{FolderName(destination)}” is full.";
+                    else lock (gate) Failures.Add($"{System.IO.Path.GetFileName(sidecarDest)}: the labels file couldn't be written ({e.Message})");
+                }
             }
 
             lock (gate) { Done++; if (ok) { if (primarySkipped) Skipped++; else Copied++; } }
             Changed?.Invoke();
+            if (stop is not null) break;
         }
 
         lock (gate) { StopReason = stop; State = cancelFlag ? JobState.Cancelled : JobState.Finished; CurrentName = ""; }
@@ -154,7 +166,7 @@ public sealed class ExportJob
                     // The destination is the card's own folder: "already there" would be the original itself, and the
                     // job would look safe with nothing copied. Stop instead.
                     if (SamePath(source, target))
-                        return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is where the originals already are. Choose a different folder.");
+                        return new(null, null, Stop: $"“{FolderName(folder)}” is where the originals already are. Choose a different folder.");
                     var existing = new FileInfo(target);
                     if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2)
                         return new(target, null, Skipped: true);
@@ -197,7 +209,7 @@ public sealed class ExportJob
         catch (Exception e)
         {
             if (Gone(source, folder) is { } gone) return gone;
-            if (IsDiskFull(e)) return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is full.");
+            if (IsDiskFull(e)) return new(null, null, Stop: $"“{FolderName(folder)}” is full.");
             return new(null, e.Message);
         }
     }
@@ -206,7 +218,7 @@ public sealed class ExportJob
     private static CopyResult? Gone(string source, string folder)
     {
         if (!Directory.Exists(folder))
-            return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is no longer there. Was the drive unplugged?");
+            return new(null, null, Stop: $"“{FolderName(folder)}” is no longer there. Was the drive unplugged?");
         var parent = System.IO.Path.GetDirectoryName(source);
         if (parent is not null && !Directory.Exists(parent))
             return new(null, null, Stop: "The card or folder with the originals was removed.");
@@ -234,13 +246,19 @@ public sealed class ExportJob
     private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
 
     /// <summary>Clears half-written files a crash or a power cut left in <paramref name="folder"/>. Only Winnow's own names.</summary>
-    public static void RemoveLeftoverPartials(string folder)
+    /// <summary>Leftovers are partials untouched for <paramref name="olderThan"/> (default 10 minutes): a copy still
+    /// running into the same folder keeps writing to its partial, so its file is left alone.</summary>
+    public static void RemoveLeftoverPartials(string folder, TimeSpan? olderThan = null)
     {
+        var age = olderThan ?? TimeSpan.FromMinutes(10);
         try
         {
             foreach (var path in Directory.EnumerateFiles(folder, "*" + PartialSuffix))
-                if (System.IO.Path.GetFileName(path).StartsWith('.')) TryDelete(path);
+                if (System.IO.Path.GetFileName(path).StartsWith('.') && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) >= age)
+                    TryDelete(path);
         }
         catch { }
     }
+
+    private static string FolderName(string folder) => System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'));
 }

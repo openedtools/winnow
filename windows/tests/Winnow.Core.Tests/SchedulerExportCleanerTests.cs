@@ -211,11 +211,36 @@ public class ExporterTests : TempDirTests
     {
         var dest = Path.Combine(Dir, "out");
         var stale = Touch(".A.ARW" + ExportJob.PartialSuffix, 400, dest);
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-1));
         var keep = Touch(".hidden-notes", 4, dest);
         await Run(new[] { Make("A.ARW", 1000) }, dest);
         Assert.False(File.Exists(stale));
         Assert.True(File.Exists(keep));                              // other hidden files are left alone
         Assert.Equal(1000, new FileInfo(Path.Combine(dest, "A.ARW")).Length);
+    }
+
+    [Fact]   // the Export dialog and a sidebar drop can copy into one folder at once
+    public void APartialStillBeingWrittenIsLeftAlone()
+    {
+        var dest = Path.Combine(Dir, "out");
+        var live = Touch(".B.ARW" + ExportJob.PartialSuffix, 400, dest);
+        var old = Touch(".C.ARW" + ExportJob.PartialSuffix, 400, dest);
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddMinutes(-11));
+        ExportJob.RemoveLeftoverPartials(dest);
+        Assert.True(File.Exists(live));
+        Assert.False(File.Exists(old));
+    }
+
+    [Fact]   // a missing sidecar means missing labels on the copy: reported, and no cleanup offer
+    public async Task ASidecarThatCannotBeWrittenIsReported()
+    {
+        var a = Make("A.ARW", 1000, ColorLabel.Green);
+        var dest = Path.Combine(Dir, "out");
+        Directory.CreateDirectory(Path.Combine(dest, "A.xmp"));          // blocks the write
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Single(job.Failures);
+        Assert.False(job.AllSafe);
     }
 
     [Fact]
