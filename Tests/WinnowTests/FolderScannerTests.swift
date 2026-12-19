@@ -3,6 +3,52 @@ import XCTest
 
 final class FolderScannerTests: TempDirTestCase {
 
+    /// The fast walker must see exactly what FileManager's enumerator saw: same paths, sizes and modified seconds,
+    /// because saved labels are keyed on name, size and modified time.
+    func testFastListingMatchesFileManager() throws {
+        let fm = FileManager.default
+        try touch("A.ARW", bytes: 10); try touch("Ünïcode name 2.ARW", bytes: 20); try touch(".hidden.ARW")
+        let sub = dir.appendingPathComponent("100MSDCF"); try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try touch("B.ARW", bytes: 30, in: sub); try touch("B.xmp", in: sub)
+        let deep = sub.appendingPathComponent("nested"); try fm.createDirectory(at: deep, withIntermediateDirectories: true)
+        try touch("C.NEF", bytes: 40, in: deep)
+        let hiddenDir = dir.appendingPathComponent(".Trashes"); try fm.createDirectory(at: hiddenDir, withIntermediateDirectories: true)
+        try touch("D.ARW", in: hiddenDir)
+        let package = dir.appendingPathComponent("Viewer.app/Contents"); try fm.createDirectory(at: package, withIntermediateDirectories: true)
+        try touch("E.jpg", in: package)
+        // The hidden flag (a FAT card's "hidden" attribute): a flagged file and a flagged folder's contents.
+        let flagged = try touch("F.ARW", bytes: 50)
+        let flaggedDir = dir.appendingPathComponent("SYSTEM"); try fm.createDirectory(at: flaggedDir, withIntermediateDirectories: true)
+        try touch("G.ARW", in: flaggedDir)
+        for url in [flagged, flaggedDir] { XCTAssertEqual(chflags(url.path, UInt32(UF_HIDDEN)), 0) }
+        try fm.createSymbolicLink(at: dir.appendingPathComponent("link.ARW"), withDestinationURL: dir.appendingPathComponent("A.ARW"))
+        try fm.createSymbolicLink(at: dir.appendingPathComponent("linkdir"), withDestinationURL: sub)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.75)],
+                             ofItemAtPath: dir.appendingPathComponent("A.ARW").path)
+
+        for recursive in [false, true] {
+            let fast = FolderScanner.listFiles(dir, recursive: recursive)
+                .map { "\($0.path)|\($0.size)|\(Int($0.modified.timeIntervalSince1970))" }.sorted()
+            XCTAssertEqual(fast, referenceListing(recursive: recursive), "recursive: \(recursive)")
+        }
+        XCTAssertEqual(FolderScanner.listFiles(dir, recursive: true).count, 5)   // A, Ünïcode, B.ARW, B.xmp, C; not D, E or the links
+    }
+
+    /// What the scanner did before: FileManager's enumerator.
+    private func referenceListing(recursive: Bool) -> [String] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        let walker = FileManager.default.enumerator(at: dir.standardizedFileURL, includingPropertiesForKeys: keys,
+                                                    options: [.skipsHiddenFiles, .skipsPackageDescendants])!
+        var out: [String] = []
+        for case let url as URL in walker {
+            let v = try? url.resourceValues(forKeys: Set(keys))
+            if v?.isDirectory == true { if !recursive { walker.skipDescendants() }; continue }
+            guard v?.isRegularFile == true else { continue }
+            out.append("\(url.path)|\(v?.fileSize ?? 0)|\(Int((v?.contentModificationDate ?? .distantPast).timeIntervalSince1970))")
+        }
+        return out.sorted()
+    }
+
     func testFindsSupportedFilesAndIgnoresJunk() throws {
         try touch("DSC0001.ARW"); try touch("DSC0002.CR3"); try touch("DSC0003.jpg")
         try touch("notes.txt"); try touch("movie.mov"); try touch(".hidden.ARW"); try touch("._DSC0001.ARW")

@@ -124,9 +124,22 @@ enum XMPSidecar {
             .replacingOccurrences(of: "<", with: "&lt;")
     }
 
+    /// Compiled once: building an NSRegularExpression costs far more than running it, and a card scan reads
+    /// thousands of sidecars.
+    nonisolated(unsafe) private static var compiled: [String: NSRegularExpression] = [:]
+    private static let compiledLock = NSLock()
+
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        compiledLock.lock(); defer { compiledLock.unlock() }
+        if let re = compiled[pattern] { return re }
+        let re = try? NSRegularExpression(pattern: pattern)
+        compiled[pattern] = re
+        return re
+    }
+
     private static func firstCapture(in text: String, patterns: [String]) -> String? {
         for p in patterns {
-            guard let re = try? NSRegularExpression(pattern: p) else { continue }
+            guard let re = regex(p) else { continue }
             let full = NSRange(text.startIndex..., in: text)
             if let m = re.firstMatch(in: text, range: full), m.numberOfRanges > 1,
                let r = Range(m.range(at: 1), in: text) {

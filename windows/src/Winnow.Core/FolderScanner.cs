@@ -98,6 +98,10 @@ public static class FolderScanner
             return d != 0 ? d : NaturalComparer.Instance.Compare(a.Name, b.Name);
         });
         for (int i = 0; i < photos.Count; i++) photos[i].Id = i;
+
+        // Restore saved decisions. Reading thousands of sidecars one by one was most of a card scan's time on the
+        // Mac, so they're read in parallel; each photo is written by exactly one iteration.
+        Parallel.ForEach(photos, p => p.MarkState = SavedState(p, marks));
         return photos;
     }
 
@@ -126,16 +130,19 @@ public static class FolderScanner
             Companions = companions,
             Sidecar = sidecar,
         };
+        return p;
+    }
 
-        // Decisions: sidecar wins where it has an opinion, local store fills the gaps.
+    /// <summary>Decisions: sidecar wins where it has an opinion, local store fills the gaps.</summary>
+    private static MarkState SavedState(Photo p, MarkStore? marks)
+    {
         var state = marks?.State(p.Fingerprint) ?? new MarkState(null, 0, false);
-        if (sidecar is not null && XmpSidecar.Read(sidecar) is { } values)
+        if (p.Sidecar is { } sidecar && XmpSidecar.Read(sidecar) is { } values)
         {
             if (values.Label is { } label) state = state with { Label = (int)label };
             if (values.Rating is { } rating)
                 state = rating < 0 ? state with { Rejected = true } : state with { Rating = rating, Rejected = false };
         }
-        p.MarkState = state;
-        return p;
+        return state;
     }
 }
