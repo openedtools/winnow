@@ -695,8 +695,14 @@ final class Library {
             guard let self, let job else { return }
             let failed = job.failures.count
             if job.state == .cancelled { self.flash("Copy stopped") }
-            else if failed > 0 { self.flash("Copied \(job.copied) to \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
-            else { self.flash("Copied \(job.copied) photo\(job.copied == 1 ? "" : "s") to \(name)", duration: 2.5) }
+            else if let reason = job.stopReason {
+                self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written.", duration: 8)
+            }
+            else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
+            else {
+                let n = job.copied + job.skipped
+                self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
+            }
             self.copyJob = nil
         }
         job.start(photos: chosen, to: folder, options: ExportJob.Options())
@@ -711,11 +717,12 @@ final class Library {
     /// off the card in one go".
     var rejectedPhotos: [Photo] { photos.filter(\.rejected) }
 
-    /// Remove photos from the list after their files are gone and re-pack ids.
-    func removePhotos(ids deleted: Set<Int>) {
-        guard !deleted.isEmpty else { return }
+    /// Remove photos from the list after their files are gone and re-pack ids. Matched by `Photo.identity`, not id:
+    /// a delete finishes later, after another delete renumbered the photos or another folder was opened.
+    func removePhotos(_ deleted: Set<String>) {
+        guard photos.contains(where: { deleted.contains($0.identity) }) else { return }
         let oldPos = cursorID.flatMap { posByID[$0] } ?? 0
-        let survivors = photos.filter { !deleted.contains($0.id) }
+        let survivors = photos.filter { !deleted.contains($0.identity) }
         photos = survivors.enumerated().map { index, photo in var p = photo; p.id = index; return p }
         undoStack = []; redoStack = []
         updateUndoFlags()
@@ -741,7 +748,8 @@ final class Library {
         SidecarWriter.shared.flush()                                   // no half-written sidecars racing the delete
         CardCleaner.run(photos, mode: mode, progress: { _, _ in }) { [weak self] outcome in
             guard let self else { return }
-            self.removePhotos(ids: outcome.deleted)
+            // outcome.deleted holds ids of the `photos` passed in, which are fixed; the library's may have moved on.
+            self.removePhotos(Set(photos.filter { outcome.deleted.contains($0.id) }.map(\.identity)))
             let size = ByteCountFormatter.string(fromByteCount: outcome.bytes, countStyle: .file)
             let verb = mode == .trash ? "Moved" : "Deleted"
             if outcome.failures.isEmpty {

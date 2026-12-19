@@ -196,7 +196,7 @@ public sealed class ExportDialog : DialogBase
         Body.Children.Clear();
         Body.Children.Add(Heading("Copy to Folder"));
 
-        bool stopped = job.State == ExportJob.JobState.Cancelled;
+        bool stopped = job.State == ExportJob.JobState.Cancelled || job.StopReason is not null;
         Body.Children.Add(new TextBlock
         {
             Text = (stopped ? "⏸  Stopped" : "✓  Done"), FontSize = 15, FontWeight = FontWeights.SemiBold,
@@ -205,7 +205,15 @@ public sealed class ExportDialog : DialogBase
         var line = $"{job.Copied} copied";
         if (job.Skipped > 0) line += $" · {job.Skipped} already there";
         if (job.Failures.Count > 0) line += $" · {job.Failures.Count} failed";
+        if (job.StopReason is { } reason)
+            Body.Children.Add(new TextBlock { Text = reason, FontSize = 13, Foreground = Theme.Primary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
         Body.Children.Add(new TextBlock { Text = line, FontSize = 13, Foreground = Theme.Primary, Margin = new Thickness(0, 0, 0, 8) });
+        if (stopped && job.Done < job.Total)
+            Body.Children.Add(new TextBlock
+            {
+                Text = $"{job.Total - job.Done} not copied yet. Every photo in the destination is complete; nothing was left half-written. Run the copy again to finish: photos already there are skipped.",
+                FontSize = 12.5, Foreground = Theme.Secondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+            });
 
         if (job.Failures.Count > 0)
         {
@@ -229,7 +237,7 @@ public sealed class ExportDialog : DialogBase
     /// you never labeled can be cleared off the card.</summary>
     private void OfferCleanup()
     {
-        bool ok = job.State == ExportJob.JobState.Finished && job.Failures.Count == 0 && job.Copied == job.Total && exported.Count > 0;
+        bool ok = job.AllSafe && exported.Count > 0;
         var leftovers = ok ? CardCleaner.Leftovers(lib.Photos, exported) : new List<Photo>();
         if (leftovers.Count == 0) return;
 

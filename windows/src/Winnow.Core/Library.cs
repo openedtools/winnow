@@ -749,8 +749,10 @@ public sealed class Library : INotifyPropertyChanged
         {
             int failed = job.Failures.Count;
             if (job.State == ExportJob.JobState.Cancelled) Flash("Copy stopped");
-            else if (failed > 0) Flash($"Copied {job.Copied} to {name} · {Format.Plural(failed, "problem")}", 5);
-            else Flash($"Copied {Format.Plural(job.Copied, "photo")} to {name}", 2.5);
+            else if (job.StopReason is { } reason)
+                Flash($"Copy stopped: {reason} {job.Copied + job.Skipped} of {job.Total} safely in {name}, nothing half-written.", 8);
+            else if (failed > 0) Flash($"{job.Copied + job.Skipped} safely in {name} · {Format.Plural(failed, "problem")}", 5);
+            else Flash($"Copied {Format.Plural(job.Copied + job.Skipped, "photo")} to {name}" + (job.Skipped > 0 ? $" ({job.Skipped} already there)" : ""), 2.5);
             CopyJob = null;
         });
         return job.StartAsync(chosen, folder, new ExportJob.Options());
@@ -766,11 +768,14 @@ public sealed class Library : INotifyPropertyChanged
     public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
 
     /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
-    public void RemovePhotos(ISet<int> deleted)
+    /// <summary>Remove photos from the list after their files are gone and re-pack ids. Matched by
+    /// <see cref="Photo.Identity"/>, not id: a delete finishes later, after another delete renumbered the photos or
+    /// another folder was opened.</summary>
+    public void RemovePhotos(ISet<string> deleted)
     {
-        if (deleted.Count == 0) return;
+        if (!Photos.Any(photo => deleted.Contains(photo.Identity))) return;
         int oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : 0;
-        var survivors = Photos.Where(photo => !deleted.Contains(photo.Id)).ToList();
+        var survivors = Photos.Where(photo => !deleted.Contains(photo.Identity)).ToList();
         for (int i = 0; i < survivors.Count; i++) survivors[i].Id = i;
         Photos = survivors;
         undoStack.Clear(); redoStack.Clear();
@@ -802,7 +807,7 @@ public sealed class Library : INotifyPropertyChanged
         {
             try
             {
-                RemovePhotos(outcome.Deleted);
+                RemovePhotos(outcome.DeletedIdentities);
                 var size = Format.Bytes(outcome.Bytes);
                 var verb = mode == DeleteMode.Trash ? "Moved to the Recycle Bin:" : "Deleted";
                 if (outcome.Failures.Count == 0)

@@ -5,14 +5,19 @@ import Foundation
 /// jumps ahead of the background pre-cache of the whole folder.
 final class Scheduler {
     private struct Job {
-        let key: String
         var priority: Int
         let seq: Int
         let work: () -> Void
     }
 
-    private var jobs: [Job] = []
-    private var queued: Set<String> = []
+    private struct HeapEntry {
+        let priority: Int
+        let seq: Int
+        let key: String
+    }
+
+    private var waiting: [String: Job] = [:]
+    private var heap: [HeapEntry] = []
     private var running = 0
     private var seq = 0
     private let lock = NSLock()
@@ -29,16 +34,18 @@ final class Scheduler {
     @discardableResult
     func submit(key: String, priority: Int, work: @escaping () -> Void) -> Bool {
         lock.lock()
-        if queued.contains(key) {
-            if let i = jobs.firstIndex(where: { $0.key == key }), priority > jobs[i].priority {
-                jobs[i].priority = priority
+        if var existing = waiting[key] {
+            if priority > existing.priority {
+                existing.priority = priority
+                waiting[key] = existing
+                heapPush(HeapEntry(priority: priority, seq: existing.seq, key: key))
             }
             lock.unlock()
             return false
         }
         seq += 1
-        jobs.append(Job(key: key, priority: priority, seq: seq, work: work))
-        queued.insert(key)
+        waiting[key] = Job(priority: priority, seq: seq, work: work)
+        heapPush(HeapEntry(priority: priority, seq: seq, key: key))
         lock.unlock()
         pump()
         return true
@@ -47,8 +54,10 @@ final class Scheduler {
     /// Raises the priority of a job that is still waiting. No-op if it's running or unknown.
     func bump(key: String, priority: Int) {
         lock.lock(); defer { lock.unlock() }
-        if let i = jobs.firstIndex(where: { $0.key == key }), priority > jobs[i].priority {
-            jobs[i].priority = priority
+        if var existing = waiting[key], priority > existing.priority {
+            existing.priority = priority
+            waiting[key] = existing
+            heapPush(HeapEntry(priority: priority, seq: existing.seq, key: key))
         }
     }
 
@@ -57,10 +66,13 @@ final class Scheduler {
     func cancel(where predicate: (String) -> Bool) -> [String] {
         lock.lock(); defer { lock.unlock() }
         var removed: [String] = []
-        jobs.removeAll { job in
-            if predicate(job.key) { removed.append(job.key); queued.remove(job.key); return true }
-            return false
+        for key in waiting.keys where predicate(key) {
+            removed.append(key)
         }
+        for key in removed {
+            waiting.removeValue(forKey: key)
+        }
+        if waiting.isEmpty { heap.removeAll() }
         return removed
     }
 
@@ -68,9 +80,7 @@ final class Scheduler {
 
     private func pump() {
         lock.lock()
-        while running < maxConcurrent, let idx = bestIndex() {
-            let job = jobs.remove(at: idx)
-            queued.remove(job.key)
+        while running < maxConcurrent, let job = popNext() {
             running += 1
             queue.async { [self] in
                 autoreleasepool { job.work() }
@@ -81,13 +91,57 @@ final class Scheduler {
         lock.unlock()
     }
 
-    private func bestIndex() -> Int? {
-        var best: Int?
-        for i in jobs.indices {
-            guard let b = best else { best = i; continue }
-            if jobs[i].priority > jobs[b].priority ||
-                (jobs[i].priority == jobs[b].priority && jobs[i].seq > jobs[b].seq) { best = i }
+    private func popNext() -> Job? {
+        while let entry = heapPop() {
+            if let job = waiting[entry.key],
+               job.priority == entry.priority && job.seq == entry.seq {
+                waiting.removeValue(forKey: entry.key)
+                if waiting.isEmpty { heap.removeAll() }
+                return job
+            }
         }
-        return best
+        return nil
+    }
+
+    private static func isHigher(_ a: HeapEntry, than b: HeapEntry) -> Bool {
+        a.priority > b.priority || (a.priority == b.priority && a.seq > b.seq)
+    }
+
+    private func heapPush(_ entry: HeapEntry) {
+        heap.append(entry)
+        var i = heap.count - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if Self.isHigher(heap[i], than: heap[parent]) {
+                heap.swapAt(i, parent)
+                i = parent
+            } else {
+                break
+            }
+        }
+    }
+
+    private func heapPop() -> HeapEntry? {
+        guard !heap.isEmpty else { return nil }
+        if heap.count == 1 { return heap.removeLast() }
+        let top = heap[0]
+        heap[0] = heap.removeLast()
+        var i = 0
+        let count = heap.count
+        while true {
+            let left = 2 * i + 1
+            let right = left + 1
+            var best = i
+            if left < count && Self.isHigher(heap[left], than: heap[best]) {
+                best = left
+            }
+            if right < count && Self.isHigher(heap[right], than: heap[best]) {
+                best = right
+            }
+            if best == i { break }
+            heap.swapAt(i, best)
+            i = best
+        }
+        return top
     }
 }

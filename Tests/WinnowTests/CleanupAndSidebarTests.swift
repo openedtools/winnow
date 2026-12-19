@@ -220,6 +220,34 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
         XCTAssertNotNil(lib.cursorID)
     }
 
+    /// A delete on a slow card finishes after another folder was opened. Its result must not remove photos from
+    /// the new folder, whose ids are the same numbers.
+    func testADeleteFinishingAfterAnotherFolderOpenedLeavesThatFolderAlone() throws {
+        let photos = try (0..<4).map { try realPhoto($0) }
+        let lib = library(photos)
+        var done = false
+        lib.delete([photos[1]], mode: .permanent) { _ in done = true }
+        let other = (0..<4).map { photo($0, "OTHER_\($0).ARW") }        // opened before the delete finished
+        lib.photos = other
+        lib.rebuildVisible(preserveCursor: false)
+        waitUntil { done }
+        XCTAssertEqual(lib.photos.map(\.name), other.map(\.name))
+        XCTAssertFalse(exists(photos[1].url), "the file itself was deleted")
+    }
+
+    /// Two deletes running at once: the first one's result renumbers the photos, so the second must not remove
+    /// whatever now sits at its old number.
+    func testTwoDeletesAtOnceRemoveExactlyTheirOwnPhotos() throws {
+        let photos = try (0..<5).map { try realPhoto($0) }
+        let lib = library(photos)
+        var finished = 0
+        lib.delete([photos[1]], mode: .permanent) { _ in finished += 1 }
+        lib.delete([photos[3]], mode: .permanent) { _ in finished += 1 }
+        waitUntil { finished == 2 }
+        XCTAssertEqual(lib.photos.map(\.name), ["IMG_0000.ARW", "IMG_0002.ARW", "IMG_0004.ARW"])
+        XCTAssertEqual(lib.photos.map(\.id), [0, 1, 2])
+    }
+
     func testDeletingTheCursorPhotoMovesToANeighbor() throws {
         let photos = try (0..<4).map { try realPhoto($0) }
         let lib = library(photos)
