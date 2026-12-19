@@ -72,7 +72,7 @@ final class ImagePipeline {
     }
 
     func loadThumbnail(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "t|" + photo.url.path
+        let key = "t|" + (Self.memoryKey(photo) as String)   // a job for another card's same path must not answer this one
         if let hit = thumbCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = makeThumbnail(photo)
@@ -96,16 +96,16 @@ final class ImagePipeline {
     // MARK: - Previews (loupe)
 
     func cachedPreview(_ photo: Photo) -> CGImage? {
-        previewCache.object(forKey: photo.url.path as NSString)?.image
+        previewCache.object(forKey: Self.memoryKey(photo))?.image
     }
 
     func loadPreview(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "p|" + photo.url.path
-        if let hit = previewCache.object(forKey: photo.url.path as NSString) { completion(hit.image); return }
+        let key = "p|" + (Self.memoryKey(photo) as String)
+        if let hit = previewCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = Self.decode(photo.url, maxPixel: Self.previewPixels, always: false)
             if let image {
-                previewCache.setObject(ImageBox(image), forKey: photo.url.path as NSString, cost: ImageBox(image).cost)
+                previewCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
             }
             return image
         }
@@ -113,26 +113,26 @@ final class ImagePipeline {
 
     /// Drops queued preview jobs that aren't in `keep` (paths) — used while arrowing quickly.
     func cancelPreviews(except keep: Set<String>) {
-        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(String($0.dropFirst(2))) }
+        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(Self.path(fromJobKey: $0)) }
         dropWaiters(removed)
     }
 
     // MARK: - Full resolution (100% zoom / focus check)
 
     func cachedFull(_ photo: Photo) -> CGImage? {
-        fullCache.object(forKey: photo.url.path as NSString)?.image
+        fullCache.object(forKey: Self.memoryKey(photo))?.image
     }
 
     func loadFull(_ photo: Photo, completion: @escaping (CGImage?) -> Void) {
-        let key = "f|" + photo.url.path
-        if let hit = fullCache.object(forKey: photo.url.path as NSString) { completion(hit.image); return }
+        let key = "f|" + (Self.memoryKey(photo) as String)
+        if let hit = fullCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
         // Only the newest request matters — drop any older ones still waiting.
         let removed = fullScheduler.cancel { $0 != key }
         dropWaiters(removed)
         enqueue(key: key, priority: Priority.current, scheduler: fullScheduler, completion: completion) { [self] in
             let image = Self.decode(photo.url, maxPixel: 16000, always: true)
             if let image {
-                fullCache.setObject(ImageBox(image), forKey: photo.url.path as NSString, cost: ImageBox(image).cost)
+                fullCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
             }
             return image
         }
@@ -160,12 +160,22 @@ final class ImagePipeline {
 
     /// Path alone is not a photo's identity: every camera card has a /DCIM/100MSDCF/DSC00001.ARW. Size and modified
     /// time tell two cards' files apart, as the disk cache key already does.
+    /// Previews and full-size images use it too: a job still running for card A's DSC00001.ARW must not hand its
+    /// picture to card B's.
     static func memoryKey(_ photo: Photo) -> NSString {
         "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))" as NSString
     }
 
+    /// "p|/Volumes/X/A.ARW|1234|1700000000" → "/Volumes/X/A.ARW" (a path may itself contain "|").
+    static func path(fromJobKey key: String) -> String {
+        var rest = Substring(key.dropFirst(2))
+        for _ in 0..<2 { if let bar = rest.lastIndex(of: "|") { rest = rest[..<bar] } }
+        return String(rest)
+    }
+
     func resetForNewFolder() {
-        metaLock.lock(); metaByPath.removeAll(); metaLock.unlock()
+        // Kept across folders: it is keyed by path, size and modified time, so reopening a folder reuses it.
+        metaLock.lock(); if metaByPath.count > 100_000 { metaByPath.removeAll() }; metaLock.unlock()
         scheduler.cancelAll()
         fullScheduler.cancelAll()
         metaScheduler.cancelAll()
@@ -293,11 +303,18 @@ final class ImagePipeline {
         return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOptions(maxPixel: maxPixel, always: always) as CFDictionary)
     }
 
+    /// Keyed on the file's change time too: a metadata edit that keeps the modified time and size (exiftool -P fixing
+    /// a camera clock) still changes it, so the stored capture time is never trusted after such an edit.
     private func diskURL(for photo: Photo) -> URL {
-        let raw = "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))|\(Self.thumbPixels)"
+        diskDir.appendingPathComponent(Self.diskName(for: photo))
+    }
+
+    static func diskName(for photo: Photo) -> String {
+        var info = stat()
+        let changed = stat(photo.url.path, &info) == 0 ? Int(info.st_ctimespec.tv_sec) : 0
+        let raw = "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))|\(changed)|\(Self.thumbPixels)"
         let digest = SHA256.hash(data: Data(raw.utf8))
-        let name = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        return diskDir.appendingPathComponent(name + ".jpg")
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
 
     private static func trimDiskCache(_ dir: URL, limit: Int64 = 2_000_000_000) {

@@ -80,11 +80,14 @@ enum ExifReader {
         return meta(from: props)
     }
 
-    /// The capture time as the camera wrote it ("2023:04:01 10:22:13"), for storing beside a cached thumbnail.
+    /// The capture time as the camera wrote it ("2023:04:01 10:22:13"), for storing beside a cached thumbnail: the
+    /// same tag `meta(from:)` used, so a reset clock ("0000:00:00 00:00:00") doesn't sort differently once cached.
     static func capturedString(_ props: [String: Any]) -> String? {
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
-        return exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String ?? tiff?[kCGImagePropertyTIFFDateTime as String] as? String
+        return [exif?[kCGImagePropertyExifDateTimeOriginal as String], tiff?[kCGImagePropertyTIFFDateTime as String]]
+            .compactMap { $0 as? String }
+            .first { parseDate($0) != nil }
     }
 
     static func meta(from props: [String: Any]) -> PhotoMeta {

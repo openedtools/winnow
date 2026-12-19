@@ -60,6 +60,36 @@ final class SchedulerTests: XCTestCase {
         XCTAssertEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardA))
     }
 
+    /// exiftool -P fixing a camera clock keeps size and modified time; the change time still moves, so the cached
+    /// thumbnail (and the capture time stored in it) is not reused.
+    func testAMetadataEditThatKeepsTheModifiedTimeGetsANewCacheFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("edit-\(UUID().uuidString).ARW")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(count: 64).write(to: url)
+        let photo = Photo(id: 0, url: url, name: url.lastPathComponent, stem: "edit", fileSize: 64,
+                          modified: Date(timeIntervalSince1970: 1_700_000_000), isRAW: true, companions: [], sidecar: nil)
+        let before = ImagePipeline.diskName(for: photo)
+        XCTAssertEqual(ImagePipeline.diskName(for: photo), before)
+        Thread.sleep(forTimeInterval: 1.1)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)   // changes ctime only
+        XCTAssertNotEqual(ImagePipeline.diskName(for: photo), before)
+    }
+
+    func testJobKeysGiveBackThePathEvenWithBarsInIt() {
+        XCTAssertEqual(ImagePipeline.path(fromJobKey: "p|/Volumes/A|B/x.ARW|1234|1700000000"), "/Volumes/A|B/x.ARW")
+    }
+
+    /// A reset clock writes "0000:00:00 00:00:00" to DateTimeOriginal; the date that sorted the photo (the TIFF
+    /// DateTime) is the one stored, so it sorts the same once cached.
+    func testTheStoredCaptureTimeIsTheOneThatParsed() {
+        let props: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "0000:00:00 00:00:00"],
+            kCGImagePropertyTIFFDictionary as String: [kCGImagePropertyTIFFDateTime as String: "2023:04:01 10:22:13"],
+        ]
+        XCTAssertEqual(ExifReader.capturedString(props), "2023:04:01 10:22:13")
+        XCTAssertEqual(ExifReader.parseDate(ExifReader.capturedString(props)), ExifReader.meta(from: props).captured)
+    }
+
     func testOldCacheFileWithoutMarkerIsNotTrusted() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("old-\(UUID().uuidString).jpg")
         defer { try? FileManager.default.removeItem(at: url) }
