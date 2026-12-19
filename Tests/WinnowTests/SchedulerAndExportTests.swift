@@ -69,6 +69,115 @@ final class SchedulerTests: XCTestCase {
         XCTAssertEqual(counter.value, 1)
     }
 
+    func testRandomizedOrderMatchesReferenceModel() {
+        struct SeededRNG {
+            private var state: UInt64 = 0x123456789ABCDEF0
+            mutating func nextInt(upperBound: Int) -> Int {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return Int((state >> 33) % UInt64(upperBound))
+            }
+        }
+
+        let scheduler = Scheduler(maxConcurrent: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var order: [String] = []
+        var ref: [String: (priority: Int, seq: Int)] = [:]
+        var refSeq = 0
+        var rng = SeededRNG()
+
+        scheduler.submit(key: "blocker", priority: 0) { gate.wait() }
+        Thread.sleep(forTimeInterval: 0.1)
+
+        let keySpace = 40
+        for _ in 0..<400 {
+            let op = rng.nextInt(upperBound: 10)
+            let key = "k\(rng.nextInt(upperBound: keySpace))"
+            let priority = rng.nextInt(upperBound: 20)
+
+            if op < 5 {
+                let added = scheduler.submit(key: key, priority: priority) {
+                    lock.lock()
+                    order.append(key)
+                    lock.unlock()
+                }
+                if let existing = ref[key] {
+                    XCTAssertFalse(added)
+                    if priority > existing.priority {
+                        ref[key] = (priority, existing.seq)
+                    }
+                } else {
+                    XCTAssertTrue(added)
+                    refSeq += 1
+                    ref[key] = (priority, refSeq)
+                }
+            } else if op < 8 {
+                scheduler.bump(key: key, priority: priority)
+                if let existing = ref[key], priority > existing.priority {
+                    ref[key] = (priority, existing.seq)
+                }
+            } else {
+                let targetKey = key
+                let removed = Set(scheduler.cancel { $0 == targetKey })
+                let expectedRemoved: Set<String> = ref.removeValue(forKey: targetKey) != nil ? [targetKey] : []
+                XCTAssertEqual(removed, expectedRemoved)
+            }
+        }
+
+        let expected = ref.sorted {
+            if $0.value.priority != $1.value.priority { return $0.value.priority > $1.value.priority }
+            return $0.value.seq > $1.value.seq
+        }.map(\.key)
+
+        gate.signal()
+
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            lock.lock()
+            let count = order.count
+            lock.unlock()
+            if count >= expected.count { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+
+        lock.lock()
+        let actual = order
+        lock.unlock()
+        XCTAssertEqual(actual, expected)
+    }
+
+    func testBumpManyTimesAndCancelRunsNothing() {
+        let scheduler = Scheduler(maxConcurrent: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let done = expectation(description: "other job ran")
+        let lock = NSLock()
+        var order: [String] = []
+
+        scheduler.submit(key: "blocker", priority: 0) { gate.wait() }
+        Thread.sleep(forTimeInterval: 0.1)
+        scheduler.submit(key: "bumped", priority: 0) {
+            lock.lock(); order.append("bumped"); lock.unlock()
+        }
+        for p in 1...50 {
+            scheduler.bump(key: "bumped", priority: p)
+        }
+        scheduler.submit(key: "other", priority: 5) {
+            lock.lock(); order.append("other"); lock.unlock()
+            done.fulfill()
+        }
+        let removed = scheduler.cancel { $0 == "bumped" }
+        XCTAssertEqual(removed, ["bumped"])
+        gate.signal()
+
+        wait(for: [done], timeout: 5)
+        Thread.sleep(forTimeInterval: 0.1)
+        lock.lock()
+        let actual = order
+        lock.unlock()
+        XCTAssertEqual(actual, ["other"])
+    }
+
     private final class Counter {
         private let lock = NSLock(); private var n = 0
         func increment() { lock.lock(); n += 1; lock.unlock() }
