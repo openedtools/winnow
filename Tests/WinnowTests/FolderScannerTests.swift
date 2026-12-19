@@ -16,6 +16,11 @@ final class FolderScannerTests: TempDirTestCase {
         try touch("D.ARW", in: hiddenDir)
         let package = dir.appendingPathComponent("Viewer.app/Contents"); try fm.createDirectory(at: package, withIntermediateDirectories: true)
         try touch("E.jpg", in: package)
+        // The hidden flag (a FAT card's "hidden" attribute): a flagged file and a flagged folder's contents.
+        let flagged = try touch("F.ARW", bytes: 50)
+        let flaggedDir = dir.appendingPathComponent("SYSTEM"); try fm.createDirectory(at: flaggedDir, withIntermediateDirectories: true)
+        try touch("G.ARW", in: flaggedDir)
+        for url in [flagged, flaggedDir] { XCTAssertEqual(chflags(url.path, UInt32(UF_HIDDEN)), 0) }
         try fm.createSymbolicLink(at: dir.appendingPathComponent("link.ARW"), withDestinationURL: dir.appendingPathComponent("A.ARW"))
         try fm.createSymbolicLink(at: dir.appendingPathComponent("linkdir"), withDestinationURL: sub)
         try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.75)],

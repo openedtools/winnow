@@ -121,6 +121,9 @@ enum FolderScanner {
                 if name.hasPrefix(".") { continue }      // ".", "..", and hidden files, as before
                 var info = stat()
                 guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+                // The hidden flag too, as FileManager's skipsHiddenFiles did: on FAT and exFAT cards it is the
+                // Windows or camera "hidden" attribute.
+                if info.st_flags & UInt32(UF_HIDDEN) != 0 { continue }
                 switch info.st_mode & S_IFMT {
                 case S_IFREG:
                     let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
