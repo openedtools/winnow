@@ -6,7 +6,7 @@ Same keys, same XMP sidecars, same *copy, never move* rules as the [macOS app](.
 > **Status: early, but in real use on Windows 11.** Labels, ratings, filters, the loupe, copy-to-folder,
 > the Recycle Bin delete, dragging photos out to Explorer and in from it, SD-card and USB flows, 150% display
 > scaling and a folder of 3,000+ photos have all been checked on a real PC. It is unsigned and has no
-> installer yet. See [HANDOFF.md](HANDOFF.md) for the detailed checklist.
+> installer yet. See [HANDOFF.md](../HANDOFF.md) for what is still unverified.
 
 ## Build and run
 

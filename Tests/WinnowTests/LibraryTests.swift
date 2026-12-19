@@ -445,7 +445,7 @@ final class LibraryTests: TempDirTestCase {
 
         lib.click(id: 0, shift: false, command: false)
         XCTAssertEqual(lib.selectionSummary, "a.ARW  ·  \(mb(24_600_000))")
-        XCTAssertTrue(lib.selectionSummary.hasSuffix("24.6 MB"), "the example in FEEDBACK.md")
+        XCTAssertTrue(lib.selectionSummary.hasSuffix("24.6 MB"), "the status bar example from the v0.1.0 feedback round")
 
         lib.click(id: 1, shift: false, command: true)
         XCTAssertEqual(lib.selectionSummary, "2 selected  ·  \(mb(27_100_000))", "several photos show their total")

@@ -1,0 +1,95 @@
+# Handoff: where Winnow stands
+
+For the next person or coding agent picking up Winnow. The ground rules, build and test commands are in
+[`CONTRIBUTING.md`](CONTRIBUTING.md); read it first. The macOS app in `Sources/Winnow` is the behavioral reference.
+
+## Where things stand (December 2026)
+
+- **macOS:** v0.1.1 is in real use on shoots. Labels, stars, rejects, filters, the loupe, the folder sidebar,
+  Copy to Folder, drag out, and delete from a card all work.
+- **Windows:** run and checked on Windows 11 at 125% and 150% scaling, through three verification passes and the
+  v0.1.0 release test: the grid, culling and XMP sidecars, the loupe, drag out to Explorer and into Winnow,
+  Copy to Folder, Recycle Bin and SD/USB deletes, and a 3,152-photo folder. `windows/src/Winnow.Core` is
+  unit-tested; `windows/src/Winnow.App` (WPF) is checked by hand.
+- **Both apps** carry the nine v0.1.0 feedback changes: include-subfolders toggle (`⇧⌘S` / `Ctrl+Shift+S`),
+  sidebar folders that spring open during a drag, rounded toast and buttons, sort by file size, filter by file
+  type, file size in the status bar, back-to-top button, and *Delete N Rejected…*.
+- **Fast and reliable round (PRs #6 to #13, merged 2026-12-19, both platforms):** copies written whole and
+  checked before they count as safe; a pulled card closes at once and reopens when it is back, with its label
+  writes kept (across quits too) until that very card returns; one read of each RAW for its thumbnail and capture
+  time; a faster folder scan; deletes that remove the right photos; an O(log n) job scheduler; and shared test
+  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details. Next
+  structural step: issue #14 (one photo identity type, split `Library`).
+- **Releases:** v0.1.0 and v0.1.1 exist as draft releases, unsigned and not notarized. Publishing one is the
+  maintainer's call.
+
+## Not yet verified
+
+Done when each item is checked on real hardware, with the PR or note that checked it, or has a line saying
+what is wrong. Add an item when a change can only be compile-checked; remove it once verified.
+
+**macOS**
+- [ ] The *Type* filter menu lists the right types and counts in a mixed RAW + JPEG folder.
+- [ ] Picking each *Sort* option from the toolbar menu.
+- [ ] A real drag from the grid resting on a closed sidebar folder springs it open, and resting near the edge
+  scrolls the tree.
+- [ ] **Thumbnail workers on a USB card reader** (#8): 12 decode workers were timed only on the internal SSD (3,000
+  ARWs: first open 11.3 → 8.25 s). Time a large card through a reader; lower the cap if it is slower than 6.
+- [ ] **A real card pulled mid-copy and mid-label** (#6, #7) on a physical card, not a disk image. Use a throwaway
+  card, never one holding unbacked photos.
+
+**Windows**
+- [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a
+  clean PC: SmartScreen warns (the app is unsigned), the app starts and opens a folder, and `Winnow.exe` →
+  Properties → Details shows version 0.1.1. So far only its checksum has been checked.
+- [ ] **A real touchpad swipe** in the grid and the loupe. Wheel scaling was checked with injected input only.
+- [ ] **100% display scaling.** Runs so far were at 125% and 150%.
+- [ ] **Everything from PRs #6 to #13** is unit-tested and compile-checked on a Mac only. On a PC: Copy to Folder
+  (including a read-only photo, a full drive and a pulled card), pulling and reinserting a card while it is open
+  (also under another drive letter), the thumbnail `.meta` files beside the cache, and a large folder's scan time.
+- [ ] **Change-time cache key** is Mac only: on Windows, a metadata edit that keeps the modified time and size
+  (exiftool -P) keeps the old cached capture time until Clear Cache.
+
+## Working on the Windows app on a Windows PC
+
+```powershell
+winget install Microsoft.DotNet.SDK.11            # or whatever `winget search Microsoft.DotNet.SDK` shows for 11.x
+git clone https://github.com/openedtools/winnow.git
+cd winnow\windows
+dotnet build Winnow.slnx
+dotnet test  Winnow.slnx
+dotnet run --project src\Winnow.App -- "C:\scratch\photos"
+```
+
+If the build or the tests fail on Windows after passing on a Mac, suspect path handling (`\` vs `/`, drive
+roots), file locking, or case-insensitivity in tests first.
+
+Name the branch for the work (`windows-<topic>`), keep commits small with a `windows:` prefix, and open a PR
+against `main`. History only grows. The maintainer merges.
+
+**Where things are:**
+- All behavior and state: `src/Winnow.Core/Library.cs` (selection, cursor, labels, filters, undo, copy, delete).
+  A logic bug is probably there and can be covered by a test in `tests/Winnow.Core.Tests`; write the failing test first.
+- Window, keys and state → UI refresh: `src/Winnow.App/MainWindow.cs` (`OnPreviewKeyDown`, `UpdateChrome`).
+- Hand-drawn grid, hit-testing, drag-out: `src/Winnow.App/Controls/PhotoGrid.cs`. Loupe: `Controls/LoupeView.cs`.
+- Decoding and caches: `src/Winnow.App/Imaging/ImagePipeline.cs`, `Imaging/ImageDecoder.cs`.
+- RAW preview extraction (managed code, unit-tested): `src/Winnow.Core/RawPreview.cs`, `JpegScanner.cs`,
+  `TiffReader.cs`, `ExifReader.cs`.
+
+## Testing safely
+
+- Work on a copy of a card's photos in a scratch folder. Delete flows run only on throwaway copies.
+- After a manual run, delete the `marks.json` it wrote: `~/Library/Application Support/Winnow/` on a Mac,
+  `%APPDATA%\Winnow\` on Windows. Windows UI errors are logged to `%LOCALAPPDATA%\Winnow\winnow.log`; read it before guessing.
+- A request that applies to both apps goes in one issue; the PR for each platform names the other's.
+
+## Known gaps (not bugs)
+
+- Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW.
+- On Windows, a RAW with no usable embedded JPEG shows a grey placeholder unless Microsoft's *Raw Image Extension*
+  is installed; HEIC needs the *HEIF Image Extensions*.
+- Windows is dark theme only, with no installer. Neither app is signed or notarized yet.
+- Windows memory on a big folder: a cold first pass over 3,152 photos settles around 1.6 GB of private bytes,
+  0.55 GB with a warm thumbnail cache. Most of it is native memory from RAW preview extraction and large JPEG
+  decodes; `GCConserveMemory`, fewer decode threads and a heap cap were measured and none was a clear win.
+- macOS thumbnail memory was measured fine: 3,000 photos settle around 360 MB cold, 100 to 200 MB warm.
