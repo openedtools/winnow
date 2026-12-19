@@ -2,7 +2,7 @@
 
 A RAW photo culler. The native macOS app is a Swift package in `Sources/Winnow`, and it is the reference for behavior. The Windows app is C# and .NET 11 WPF in `windows/`: logic in `windows/src/Winnow.Core` (unit-tested), UI only in `windows/src/Winnow.App`.
 
-The ground rules, build and test commands live in `CONTRIBUTING.md`; read it before your first change. Verifying or fixing the Windows app on a Windows PC: read `windows/HANDOFF.md` first.
+The ground rules, build and test commands live in `CONTRIBUTING.md`; read it before your first change. Where things stand, what is not yet verified, and how to work on the Windows app on a Windows PC: `HANDOFF.md`.
 
 ## Shipping
 - One focused branch per change, and a PR against `main`. History only grows: new commits and ordinary pushes.
