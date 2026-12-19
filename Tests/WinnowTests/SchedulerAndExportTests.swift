@@ -56,8 +56,9 @@ final class SchedulerTests: XCTestCase {
                           modified: Date(timeIntervalSince1970: 1_700_000_000), isRAW: true, companions: [], sidecar: nil)
         let cardB = Photo(id: 0, url: url, name: "DSC00001.ARW", stem: "DSC00001", fileSize: 25_000_000,
                           modified: Date(timeIntervalSince1970: 1_700_090_000), isRAW: true, companions: [], sidecar: nil)
-        XCTAssertNotEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardB))
-        XCTAssertEqual(ImagePipeline.memoryKey(cardA), ImagePipeline.memoryKey(cardA))
+        XCTAssertNotEqual(cardA.stamp, cardB.stamp)
+        XCTAssertNotEqual(cardA.stamp.key, cardB.stamp.key)
+        XCTAssertEqual(cardA.stamp.key, cardA.stamp.key)
     }
 
     /// exiftool -P fixing a camera clock keeps size and modified time; the change time still moves, so the cached
@@ -76,7 +77,8 @@ final class SchedulerTests: XCTestCase {
     }
 
     func testJobKeysGiveBackThePathEvenWithBarsInIt() {
-        XCTAssertEqual(ImagePipeline.path(fromJobKey: "p|/Volumes/A|B/x.ARW|1234|1700000000"), "/Volumes/A|B/x.ARW")
+        let jobKey = "p|/Volumes/A|B/x.ARW|1234|1700000000"
+        XCTAssertEqual(PhotoStamp.path(fromKey: jobKey.dropFirst(2)), "/Volumes/A|B/x.ARW")
     }
 
     /// A reset clock writes "0000:00:00 00:00:00" to DateTimeOriginal; the date that sorted the photo (the TIFF
