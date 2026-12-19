@@ -37,6 +37,10 @@ struct Photo: Identifiable {
         "\(name)|\(fileSize)|\(Int(modified.timeIntervalSince1970))"
     }
 
+    /// Which exact file this is: path, size and modified second. Unlike `id` (a position that shifts when photos
+    /// are removed) it stays true across a wait, and unlike the path alone it tells two cards' DSC00001.ARW apart.
+    var identity: String { "\(url.path)|\(fileSize)|\(Int(modified.timeIntervalSince1970))" }
+
     var sortDate: Date { captured ?? modified }
 
     var markState: MarkState {

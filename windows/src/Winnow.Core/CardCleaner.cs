@@ -33,6 +33,9 @@ public static class CardCleaner
     {
         /// <summary><see cref="Photo.Id"/>s whose main file is gone.</summary>
         public HashSet<int> Deleted { get; } = new();
+        /// <summary><see cref="Photo.Identity"/> of each photo whose main file is gone. Ids can change while a delete
+        /// runs (another delete finishing renumbers them), identities can't.</summary>
+        public HashSet<string> DeletedIdentities { get; } = new();
         public List<string> Failures { get; } = new();
         public long Bytes { get; set; }
     }
@@ -86,6 +89,7 @@ public static class CardCleaner
                 continue;                                       // keep its sidecar and JPEG
             }
             outcome.Deleted.Add(photo.Id);
+            outcome.DeletedIdentities.Add(photo.Identity);
             outcome.Bytes += size;
 
             var rest = new List<string>(photo.Companions);
