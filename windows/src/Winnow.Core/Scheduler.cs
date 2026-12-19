@@ -7,14 +7,20 @@ public sealed class Scheduler
 {
     private sealed class Job
     {
-        public required string Key;
         public required int Priority;
         public required long Seq;
         public required Action Work;
     }
 
-    private readonly List<Job> jobs = new();
-    private readonly HashSet<string> queued = new();
+    private static readonly IComparer<(int Priority, long Seq)> MaxFirstComparer =
+        Comparer<(int Priority, long Seq)>.Create((a, b) =>
+        {
+            int byPriority = b.Priority.CompareTo(a.Priority);
+            return byPriority != 0 ? byPriority : b.Seq.CompareTo(a.Seq);
+        });
+
+    private readonly Dictionary<string, Job> waiting = new();
+    private readonly PriorityQueue<string, (int Priority, long Seq)> heap = new(MaxFirstComparer);
     private readonly object gate = new();
     private readonly int maxConcurrent;
     private int running;
@@ -28,14 +34,18 @@ public sealed class Scheduler
     {
         lock (gate)
         {
-            if (queued.Contains(key))
+            if (waiting.TryGetValue(key, out var existing))
             {
-                var existing = jobs.Find(j => j.Key == key);
-                if (existing is not null && priority > existing.Priority) existing.Priority = priority;
+                if (priority > existing.Priority)
+                {
+                    existing.Priority = priority;
+                    heap.Enqueue(key, (priority, existing.Seq));
+                }
                 return false;
             }
-            jobs.Add(new Job { Key = key, Priority = priority, Seq = ++seq, Work = work });
-            queued.Add(key);
+            long s = ++seq;
+            waiting[key] = new Job { Priority = priority, Seq = s, Work = work };
+            heap.Enqueue(key, (priority, s));
         }
         Pump();
         return true;
@@ -46,8 +56,11 @@ public sealed class Scheduler
     {
         lock (gate)
         {
-            var job = jobs.Find(j => j.Key == key);
-            if (job is not null && priority > job.Priority) job.Priority = priority;
+            if (waiting.TryGetValue(key, out var job) && priority > job.Priority)
+            {
+                job.Priority = priority;
+                heap.Enqueue(key, (priority, job.Seq));
+            }
         }
     }
 
@@ -57,13 +70,15 @@ public sealed class Scheduler
         lock (gate)
         {
             var removed = new List<string>();
-            jobs.RemoveAll(j =>
+            foreach (var key in waiting.Keys)
             {
-                if (!predicate(j.Key)) return false;
-                removed.Add(j.Key);
-                queued.Remove(j.Key);
-                return true;
-            });
+                if (predicate(key)) removed.Add(key);
+            }
+            foreach (var key in removed)
+            {
+                waiting.Remove(key);
+            }
+            if (waiting.Count == 0) heap.Clear();
             return removed;
         }
     }
@@ -74,11 +89,8 @@ public sealed class Scheduler
     {
         lock (gate)
         {
-            while (running < maxConcurrent && BestIndex() is { } index)
+            while (running < maxConcurrent && PopNext() is { } job)
             {
-                var job = jobs[index];
-                jobs.RemoveAt(index);
-                queued.Remove(job.Key);
                 running++;
                 ThreadPool.UnsafeQueueUserWorkItem(_ =>
                 {
@@ -94,15 +106,19 @@ public sealed class Scheduler
         }
     }
 
-    private int? BestIndex()
+    private Job? PopNext()
     {
-        int? best = null;
-        for (int i = 0; i < jobs.Count; i++)
+        while (heap.TryDequeue(out var key, out var entry))
         {
-            if (best is not { } b) { best = i; continue; }
-            if (jobs[i].Priority > jobs[b].Priority || (jobs[i].Priority == jobs[b].Priority && jobs[i].Seq > jobs[b].Seq))
-                best = i;
+            if (waiting.TryGetValue(key, out var current)
+                && current.Priority == entry.Priority
+                && current.Seq == entry.Seq)
+            {
+                waiting.Remove(key);
+                if (waiting.Count == 0) heap.Clear();
+                return current;
+            }
         }
-        return best;
+        return null;
     }
 }
