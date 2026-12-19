@@ -51,7 +51,7 @@ enum ColorLabel: Int, CaseIterable, Identifiable, Codable, Hashable {
 
     /// Accepts our names plus Bridge's default label names.
     init?(xmpName raw: String) {
-        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {   // newlines too, like Windows: some apps put the label on its own line
         case "red", "select": self = .red
         case "orange": self = .orange
         case "yellow", "second": self = .yellow
