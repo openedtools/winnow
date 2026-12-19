@@ -91,6 +91,103 @@ public class SchedulerTests
         await Until(() => Volatile.Read(ref count) == 1);
         Assert.Equal(1, count);
     }
+
+    [Fact]
+    public async Task RandomizedOrderMatchesReferenceModel()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        var order = new List<string>();
+        void Record(string s) { lock (order) order.Add(s); }
+
+        var reference = new Dictionary<string, (int Priority, long Seq)>();
+        long refSeq = 0;
+        var rng = new Random(12345);
+
+        scheduler.Submit("blocker", 0, () => gate.Wait());
+        await Task.Delay(100);
+
+        const int keySpace = 40;
+        for (int i = 0; i < 400; i++)
+        {
+            int op = rng.Next(10);
+            var key = $"k{rng.Next(keySpace)}";
+            int priority = rng.Next(20);
+
+            if (op < 5)
+            {
+                bool added = scheduler.Submit(key, priority, () => Record(key));
+                if (reference.TryGetValue(key, out var existing))
+                {
+                    Assert.False(added);
+                    if (priority > existing.Priority)
+                        reference[key] = (priority, existing.Seq);
+                }
+                else
+                {
+                    Assert.True(added);
+                    reference[key] = (priority, ++refSeq);
+                }
+            }
+            else if (op < 8)
+            {
+                scheduler.Bump(key, priority);
+                if (reference.TryGetValue(key, out var existing) && priority > existing.Priority)
+                    reference[key] = (priority, existing.Seq);
+            }
+            else
+            {
+                var targetKey = key;
+                var removed = scheduler.Cancel(k => k == targetKey);
+                if (reference.Remove(targetKey))
+                    Assert.Equal(new[] { targetKey }, removed);
+                else
+                    Assert.Empty(removed);
+            }
+        }
+
+        var expected = reference
+            .OrderByDescending(kv => kv.Value.Priority)
+            .ThenByDescending(kv => kv.Value.Seq)
+            .Select(kv => kv.Key)
+            .ToList();
+
+        gate.Set();
+
+        await Until(() => { lock (order) return order.Count >= expected.Count; });
+        await Task.Delay(50);
+
+        List<string> actual;
+        lock (order) actual = new List<string>(order);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task BumpManyTimesAndCancelRunsNothing()
+    {
+        var scheduler = new Scheduler(1);
+        using var gate = new ManualResetEventSlim();
+        var order = new List<string>();
+        void Record(string s) { lock (order) order.Add(s); }
+
+        scheduler.Submit("blocker", 0, () => gate.Wait());
+        await Task.Delay(100);
+        scheduler.Submit("bumped", 0, () => Record("bumped"));
+        for (int p = 1; p <= 50; p++)
+            scheduler.Bump("bumped", p);
+        scheduler.Submit("other", 5, () => Record("other"));
+
+        var removed = scheduler.Cancel(k => k == "bumped");
+        Assert.Equal(new[] { "bumped" }, removed);
+        gate.Set();
+
+        await Until(() => { lock (order) return order.Count >= 1; });
+        await Task.Delay(100);
+
+        List<string> actual;
+        lock (order) actual = new List<string>(order);
+        Assert.Equal(new[] { "other" }, actual);
+    }
 }
 
 public class ExporterTests : TempDirTests
