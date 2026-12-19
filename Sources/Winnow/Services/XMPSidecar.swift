@@ -138,10 +138,36 @@ enum XMPSidecar {
 }
 
 /// Serial, coalescing sidecar writer so rapid keypresses never block the UI.
+/// Which exact file a photo is: path, size and modified second. A path alone is not enough, since every camera card
+/// has a /DCIM/100MSDCF/DSC00001.ARW and many cards are all named "Untitled".
+struct PhotoStamp: Equatable {
+    let path: String
+    let size: Int64
+    let modifiedSecond: Int
+
+    init(path: String, size: Int64, modifiedSecond: Int) {
+        self.path = path; self.size = size; self.modifiedSecond = modifiedSecond
+    }
+
+    init(_ photo: Photo) {
+        self.init(path: photo.url.path, size: photo.fileSize, modifiedSecond: Int(photo.modified.timeIntervalSince1970))
+    }
+
+    /// What is at `path` now, or nil if nothing is.
+    static func current(_ path: String) -> PhotoStamp? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return PhotoStamp(path: path, size: Int64(info.st_size), modifiedSecond: Int(info.st_mtimespec.tv_sec))
+    }
+
+    /// True when this exact photo is there again, unchanged.
+    var isPresent: Bool { Self.current(path) == self }
+}
+
 final class SidecarWriter {
     static let shared = SidecarWriter()
 
-    struct Job { var label: ColorLabel?; var rating: Int; var rejected: Bool }
+    struct Job { var photo: PhotoStamp; var label: ColorLabel?; var rating: Int; var rejected: Bool }
 
     private let queue = DispatchQueue(label: "winnow.sidecar", qos: .utility)
     private var pending: [URL: Job] = [:]
@@ -154,10 +180,10 @@ final class SidecarWriter {
     /// Called on the main queue the first time a write fails (e.g. read-only card).
     var onError: ((String) -> Void)?
 
-    func enqueue(sidecar: URL, label: ColorLabel?, rating: Int, rejected: Bool) {
+    func enqueue(sidecar: URL, photo: PhotoStamp, label: ColorLabel?, rating: Int, rejected: Bool) {
         queue.async {
             self.failed.removeValue(forKey: sidecar)
-            self.pending[sidecar] = Job(label: label, rating: rating, rejected: rejected)
+            self.pending[sidecar] = Job(photo: photo, label: label, rating: rating, rejected: rejected)
             guard !self.scheduled else { return }
             self.scheduled = true
             self.queue.asyncAfter(deadline: .now() + 0.35) { self.flushLocked(report: true) }
@@ -169,15 +195,16 @@ final class SidecarWriter {
     /// Synchronous flush (used at quit).
     func flush() { queue.sync { self.flushLocked(report: true) } }
 
-    /// Writes again every failed sidecar under `folder` (a card that came back), then waits for them.
-    /// Returns how many still failed.
+    /// Writes again the failed sidecars under `folder` (a card that came back). A write is retried only when its
+    /// photo is there again with the same size and modified time; a different card that mounted at the same path
+    /// gets nothing written to it, and that job is dropped (Winnow's own record still has the labels).
+    /// Blocking: call off the main thread. Returns how many writes still failed.
     @discardableResult
     func retryFailed(under folder: URL) -> Int {
         queue.sync {
-            let prefix = folder.standardizedFileURL.path.hasSuffix("/") ? folder.standardizedFileURL.path : folder.standardizedFileURL.path + "/"
-            for (url, job) in failed where url.standardizedFileURL.path.hasPrefix(prefix) {
+            for (url, job) in failed where Library.isInside(url, folder) {
                 failed.removeValue(forKey: url)
-                pending[url] = job
+                if job.photo.isPresent { pending[url] = job }
             }
             let before = failed.count
             flushLocked(report: false)

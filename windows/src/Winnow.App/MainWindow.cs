@@ -276,7 +276,7 @@ public sealed class MainWindow : Window
                 if ((mask & (1 << i)) == 0) continue;
                 var root = $"{(char)('A' + i)}:\\";
                 if (kind == DbtDeviceRemoveComplete) lib.VolumeRemoved(root);
-                else _ = lib.VolumeArrived(root);
+                else lib.VolumeArrived(root).ContinueWith(t => App.Log(t.Exception!), TaskContinuationOptions.OnlyOnFaulted);
             }
             sidebar.RefreshDevices();
             if (!lib.HasFolder) welcome.Reload();

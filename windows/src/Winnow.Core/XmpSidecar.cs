@@ -125,36 +125,58 @@ public static class XmpSidecar
     }
 }
 
+/// <summary>Which exact file a photo is: path, size and modified second. A path alone is not enough: every camera card
+/// has a DCIM\100MSDCF\DSC00001.ARW, and a different card can get the same drive letter.</summary>
+public sealed record PhotoStamp(string Path, long Size, long ModifiedSecond)
+{
+    public static PhotoStamp Of(Photo p) =>
+        new(p.Path, p.FileSize, new DateTimeOffset(p.Modified.ToUniversalTime()).ToUnixTimeSeconds());
+
+    /// <summary>What is at <paramref name="path"/> now, or null if nothing is.</summary>
+    public static PhotoStamp? Current(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists
+            ? new PhotoStamp(path, info.Length, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeSeconds())
+            : null;
+    }
+
+    /// <summary>True when this exact photo is there again, unchanged.</summary>
+    public bool IsPresent => Current(Path) == this;
+}
+
 /// <summary>Serial, coalescing sidecar writer so rapid keypresses never block the UI.</summary>
 public sealed class SidecarWriter : IDisposable
 {
     private readonly object gate = new();
-    private Dictionary<string, (ColorLabel? Label, int Rating, bool Rejected)> pending = new();
+    private Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> pending = new();
     private Timer? timer;
     private bool reportedError;
     /// <summary>Writes that failed, kept to try again: a pulled card loses the last few label changes otherwise, and on
     /// its return the card's older sidecar would win over Winnow's own record.</summary>
-    private readonly Dictionary<string, (ColorLabel? Label, int Rating, bool Rejected)> failed = new();
+    private readonly Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> failed = new();
 
     /// <summary>Called (on a thread-pool thread) the first time a write fails, e.g. on a read-only card.</summary>
     public Action<string>? OnError { get; set; }
 
     public int DelayMilliseconds { get; init; } = 350;
 
-    public void Enqueue(string sidecar, ColorLabel? label, int rating, bool rejected)
+    public void Enqueue(string sidecar, PhotoStamp photo, ColorLabel? label, int rating, bool rejected)
     {
         lock (gate)
         {
             failed.Remove(sidecar);
-            pending[sidecar] = (label, rating, rejected);
+            pending[sidecar] = (photo, label, rating, rejected);
             timer ??= new Timer(_ => Flush(), null, DelayMilliseconds, Timeout.Infinite);
         }
     }
 
     public void ResetErrorState() { lock (gate) reportedError = false; }
 
-    /// <summary>Writes again every failed sidecar under <paramref name="folder"/> (a card that came back).
-    /// Returns how many still failed.</summary>
+    /// <summary>Writes again the failed sidecars under <paramref name="folder"/> (a card that came back). A write is
+    /// retried only when its photo is there again with the same size and modified time; a different card at the same
+    /// drive letter gets nothing written, and that job is dropped (Winnow's own record still has the labels).
+    /// Blocking: call off the UI thread. Returns how many still failed.</summary>
     public int RetryFailed(string folder)
     {
         var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder)) + System.IO.Path.DirectorySeparatorChar;
@@ -164,7 +186,7 @@ public sealed class SidecarWriter : IDisposable
             foreach (var path in failed.Keys.ToList())
                 if (System.IO.Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 {
-                    pending[path] = failed[path];
+                    if (failed[path].Photo.IsPresent) pending[path] = failed[path];
                     failed.Remove(path);
                 }
             before = failed.Count;
@@ -180,7 +202,7 @@ public sealed class SidecarWriter : IDisposable
 
     private void Flush(bool report)
     {
-        Dictionary<string, (ColorLabel? Label, int Rating, bool Rejected)> jobs;
+        Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> jobs;
         lock (gate)
         {
             jobs = pending;

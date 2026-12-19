@@ -163,7 +163,7 @@ final class Library {
     /// - Parameter deepFallback: if the folder holds no photos itself, look inside its subfolders
     ///   (right for a card root or DCIM; wrong for browsing Home, so the sidebar turns it off).
     func open(_ url: URL, selecting fileName: String? = nil, deepFallback: Bool = true) {
-        pulledFolder = nil
+        pulledFolder = nil; pulledStamp = nil
         self.deepFallback = deepFallback
         isScanning = true
         folderURL = url
@@ -241,29 +241,44 @@ final class Library {
     /// card comes back, unless another folder was opened in the meantime.
     private(set) var pulledFolder: URL?
     private(set) var pulledCursorName: String?
+    /// One photo from the pulled folder, to recognise the card when something mounts at the same path: many cards
+    /// are all named "Untitled" and hold the same file names.
+    private(set) var pulledStamp: PhotoStamp?
 
     /// A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead of
     /// leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's own record.
     func volumeDidUnmount(_ volume: URL) {
         guard let url = folderURL, Self.isInside(url, volume) else { return }
         let cursorName = cursorID.flatMap { photos.indices.contains($0) ? photos[$0].name : nil }
+        let reference = cursorID.flatMap { photos.indices.contains($0) ? photos[$0] : nil } ?? photos.first
         MarkStore.shared.flush()
         SidecarWriter.shared.flush()                // anything still queued fails now and is kept for the card's return
         closeFolder()
         pulledFolder = url
         pulledCursorName = cursorName
+        pulledStamp = reference.map(PhotoStamp.init)
         flash("“\(volume.lastPathComponent)” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", duration: 8)
     }
 
     /// A card or drive appeared. Finishes label writes that the pull interrupted, and if it is the card whose photos
-    /// were closed, opens them again where you were.
-    func volumeDidMount(_ volume: URL) {
-        SidecarWriter.shared.retryFailed(under: volume)
-        guard let url = pulledFolder, folderURL == nil, Self.isInside(url, volume),
-              FileManager.default.fileExists(atPath: url.path) else { return }
-        let name = pulledCursorName
-        open(url, selecting: name)
-        flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
+    /// were closed, opens them again where you were. The card is checked by one of its photos (same size and modified
+    /// time), not just its name. The disk work runs off the main thread, and the folder reopens only after the label
+    /// writes finished, so the scan reads the new sidecars. `done` runs on the main queue at the end.
+    func volumeDidMount(_ volume: URL, done: (() -> Void)? = nil) {
+        let target = pulledFolder, stamp = pulledStamp
+        DispatchQueue.global(qos: .userInitiated).async {
+            SidecarWriter.shared.retryFailed(under: volume)
+            var sameCard = false
+            if let target, let stamp, Self.isInside(target, volume) {
+                sameCard = FileManager.default.fileExists(atPath: target.path) && stamp.isPresent
+            }
+            DispatchQueue.main.async { [weak self] in
+                defer { done?() }
+                guard let self, sameCard, let url = target, self.pulledFolder == url, self.folderURL == nil else { return }
+                self.open(url, selecting: self.pulledCursorName)
+                self.flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
+            }
+        }
     }
 
     static func isInside(_ url: URL, _ volume: URL) -> Bool {
@@ -616,7 +631,7 @@ final class Library {
         let p = photos[id]
         MarkStore.shared.set(p.markState, for: p.fingerprint)
         if Pref.writeSidecars {
-            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url),
+            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: PhotoStamp(p),
                                          label: p.label, rating: p.rating, rejected: p.rejected)
         }
     }

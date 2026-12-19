@@ -145,7 +145,7 @@ public sealed class Library : INotifyPropertyChanged
     /// <returns>Completes once the folder is loaded (or superseded by a newer open).</returns>
     public Task OpenAsync(string path, string? selecting = null, bool deepFallback = true)
     {
-        PulledFolder = null;
+        PulledFolder = null; PulledStamp = null;
         DeepFallback = deepFallback;
         IsScanning = true;
         FolderPath = path;
@@ -219,6 +219,8 @@ public sealed class Library : INotifyPropertyChanged
     /// same card comes back, unless another folder was opened in the meantime.</summary>
     public string? PulledFolder { get; private set; }
     public string? PulledCursorName { get; private set; }
+    /// <summary>One photo from the pulled folder, to recognise the card when something arrives at the same path.</summary>
+    public PhotoStamp? PulledStamp { get; private set; }
 
     /// <summary>A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead
     /// of leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's record.</summary>
@@ -226,24 +228,34 @@ public sealed class Library : INotifyPropertyChanged
     {
         if (FolderPath is not { } path || !IsInside(path, root)) return false;
         var cursorName = CurrentPhoto?.Name;
+        var reference = CurrentPhoto ?? Photos.FirstOrDefault();
         marks.Flush();
         sidecars.Flush();                   // anything still queued fails now and is kept for the card's return
         CloseFolder();
         PulledFolder = path;
         PulledCursorName = cursorName;
+        PulledStamp = reference is null ? null : PhotoStamp.Of(reference);
         Flash($"“{VolumeName(root)}” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", 8);
         return true;
     }
 
     /// <summary>A card or drive appeared. Finishes label writes the pull interrupted and, if it is the card whose
-    /// photos were closed, opens them again where you were.</summary>
-    public Task VolumeArrived(string root)
+    /// photos were closed, opens them again where you were. The card is checked by one of its photos (same size and
+    /// modified time), not just its drive letter. The disk work runs off the UI thread, and the folder reopens only
+    /// after the label writes finished, so the scan reads the new sidecars.</summary>
+    public async Task VolumeArrived(string root)
     {
-        sidecars.RetryFailed(root);
-        if (PulledFolder is not { } path || HasFolder || !IsInside(path, root) || !Directory.Exists(path)) return Task.CompletedTask;
-        var task = OpenAsync(path, PulledCursorName);
+        var target = PulledFolder; var stamp = PulledStamp;
+        var sameCard = await Task.Run(() =>
+        {
+            sidecars.RetryFailed(root);
+            return target is not null && stamp is not null && IsInside(target, root)
+                && Directory.Exists(target) && stamp.IsPresent;
+        });
+        if (!sameCard || PulledFolder != target || HasFolder) return;
+        var task = OpenAsync(target!, PulledCursorName);
         Flash($"“{VolumeName(root)}” is back, so its photos are open again.", 4);
-        return task;
+        await task;
     }
 
     public static bool IsInside(string path, string root)
@@ -660,7 +672,7 @@ public sealed class Library : INotifyPropertyChanged
         var p = Photos[id];
         marks.Set(p.MarkState, p.Fingerprint);
         if (settings.WriteSidecars)
-            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), p.Label, p.Rating, p.Rejected);
+            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), PhotoStamp.Of(p), p.Label, p.Rating, p.Rejected);
     }
 
     // MARK: Filters

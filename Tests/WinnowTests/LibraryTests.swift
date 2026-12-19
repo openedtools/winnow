@@ -207,32 +207,53 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.toast?.contains("labels are saved"), true)
     }
 
+    /// Puts a real file for the library's photo 0 inside `folder`, so the card can be recognised by it.
+    private func placePhoto(_ lib: Library, in folder: URL) throws {
+        let url = folder.appendingPathComponent("IMG_0000.ARW")
+        try Data(count: 100).write(to: url)
+        let modified = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        lib.photos[0] = Photo(id: 0, url: url, name: "IMG_0000.ARW", stem: "IMG_0000", fileSize: 100, modified: modified, isRAW: true)
+    }
+
+    private func mount(_ lib: Library, _ volume: URL) {
+        let done = expectation(description: "mount handled")
+        lib.volumeDidMount(volume) { done.fulfill() }
+        wait(for: [done], timeout: 5)
+    }
+
     func testTheSameCardComingBackReopensItsFolder() throws {
         let lib = makeLibrary(count: 1)
         let card = dir.appendingPathComponent("CARD", isDirectory: true)
         let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
         try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        try placePhoto(lib, in: shoot)
         lib.folderURL = shoot
         lib.volumeDidUnmount(card)
 
-        lib.volumeDidMount(dir.appendingPathComponent("OTHER"))             // a different card: stays closed
+        mount(lib, dir.appendingPathComponent("OTHER"))                    // a different card: stays closed
         XCTAssertFalse(lib.hasFolder)
-        lib.volumeDidMount(card)
+        mount(lib, card)
         XCTAssertEqual(lib.folderURL, shoot)
         XCTAssertNil(lib.pulledFolder)
     }
 
-    func testOpeningAnotherFolderMeanwhileCancelsTheReopen() throws {
+    /// Another card with the same name and the same file names, but different photos, mounts where the pulled one
+    /// was. It must not be opened as if it were the first card.
+    func testADifferentCardWithTheSameNameIsNotReopened() throws {
         let lib = makeLibrary(count: 1)
-        let card = dir.appendingPathComponent("CARD", isDirectory: true)
-        let other = dir.appendingPathComponent("Pictures", isDirectory: true)
-        try FileManager.default.createDirectory(at: card, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        lib.folderURL = card
+        let card = dir.appendingPathComponent("Untitled", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        try placePhoto(lib, in: shoot)
+        lib.folderURL = shoot
         lib.volumeDidUnmount(card)
-        lib.open(other)
-        lib.volumeDidMount(card)
-        XCTAssertEqual(lib.folderURL, other)
+
+        let photo = shoot.appendingPathComponent("IMG_0000.ARW")           // card B: same name, another shot
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000_000)], ofItemAtPath: photo.path)
+        mount(lib, card)
+        XCTAssertFalse(lib.hasFolder)
+        XCTAssertEqual(lib.pulledFolder, shoot, "still waiting for the real card")
     }
 
     func testIsInsideDoesNotConfuseSimilarNames() {
@@ -245,15 +266,35 @@ final class LibraryTests: TempDirTestCase {
     /// so the card's older sidecar doesn't win over them on reopening.
     func testFailedSidecarWritesAreRetriedWhenTheCardReturns() throws {
         let card = dir.appendingPathComponent("CARD", isDirectory: true)
-        let sidecar = card.appendingPathComponent("DCIM/A.xmp")
-        SidecarWriter.shared.enqueue(sidecar: sidecar, label: .green, rating: 2, rejected: false)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
+        SidecarWriter.shared.enqueue(sidecar: sidecar, photo: stamp, label: .green, rating: 2, rejected: false)
         SidecarWriter.shared.flush()                                         // folder missing: the write fails
         XCTAssertNil(XMPSidecar.read(sidecar))
 
         try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
         XCTAssertEqual(SidecarWriter.shared.retryFailed(under: card), 0)
         XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .green)
         XCTAssertEqual(XMPSidecar.read(sidecar)?.rating, 2)
+    }
+
+    /// A different card mounted at the same path holds a photo with the same name. Its sidecar must not get the
+    /// first card's labels.
+    func testFailedSidecarWritesDoNotLandOnADifferentCard() throws {
+        let card = dir.appendingPathComponent("Untitled", isDirectory: true)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
+        SidecarWriter.shared.enqueue(sidecar: sidecar, photo: stamp, label: .red, rating: 5, rejected: false)
+        SidecarWriter.shared.flush()
+
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)                                // same name and size, another shot
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 3_000_000)], ofItemAtPath: photo.path)
+        SidecarWriter.shared.retryFailed(under: card)
+        XCTAssertNil(XMPSidecar.read(sidecar))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
     }
 
     func testTheBackgroundCheckClosesAGoneFolderButNotOneThatIsStillThere() throws {
