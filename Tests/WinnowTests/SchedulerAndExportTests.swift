@@ -250,6 +250,24 @@ final class ExporterTests: TempDirTestCase {
         XCTAssertEqual(job.skipped, 0)
     }
 
+    /// Two bodies shooting uncompressed RAW with synced clocks: same name, same size, same second, different
+    /// photo. It must be copied (under a new name), not counted as already safe.
+    func testSameNameSizeAndTimeButDifferentPhotoIsCopied() throws {
+        let a = try makePhoto("A.ARW", bytes: 200_000)
+        let dest = dir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let other = dest.appendingPathComponent("A.ARW")
+        var bytes = try Data(contentsOf: a.url); bytes[bytes.count - 10] ^= 0xFF          // differs only near the end
+        try bytes.write(to: other)
+        let time = try FileManager.default.attributesOfItem(atPath: a.url.path)[.modificationDate] as! Date
+        try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: other.path)
+
+        let job = run([a], to: dest)
+        XCTAssertEqual(job.copied, 1)
+        XCTAssertEqual(job.skipped, 0)
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("A-1.ARW")), try Data(contentsOf: a.url))
+    }
+
     func testRerunOnACoarseClockDriveStillSkips() throws {
         let a = try makePhoto("A.ARW", bytes: 1000)
         let dest = dir.appendingPathComponent("out")

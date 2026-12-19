@@ -160,8 +160,33 @@ public sealed class ExportJob
     }
 
     /// <summary>The hidden name a file is written under until it is complete.</summary>
+    /// Unique per copy: two copies of one photo into one folder at once (the Export sheet and a sidebar drop) must not
+    /// delete each other's half-written file.
     public static string PartialPath(string target) =>
-        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, "." + System.IO.Path.GetFileName(target) + PartialSuffix);
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!,
+            "." + System.IO.Path.GetFileName(target) + "." + Guid.NewGuid().ToString("N")[..8] + PartialSuffix);
+
+    /// <summary>The first and last 64 KB of both files are equal. They hold the capture details and image data, which
+    /// differ between two shots even when size and time match. Reads 256 KB, not two whole RAWs.</summary>
+    public static bool SameEnds(string a, string b, long size)
+    {
+        const int Chunk = 64 * 1024;
+        try
+        {
+            using var fa = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fb = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var ba = new byte[Chunk]; var bb = new byte[Chunk];
+            foreach (var offset in new[] { 0L, Math.Max(0, size - Chunk) }.Distinct())
+            {
+                fa.Position = offset; fb.Position = offset;
+                int na = fa.ReadAtLeast(ba, Chunk, throwOnEndOfStream: false);
+                int nb = fb.ReadAtLeast(bb, Chunk, throwOnEndOfStream: false);
+                if (na != nb || !ba.AsSpan(0, na).SequenceEqual(bb.AsSpan(0, nb))) return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
 
     public static CopyResult CopyOne(string source, string folder)
     {
@@ -184,7 +209,10 @@ public sealed class ExportJob
                     if (SamePath(source, target))
                         return new CopyResult.Stop($"“{FolderName(folder)}” is where the originals already are. Choose a different folder.");
                     var existing = new FileInfo(target);
-                    if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2)
+                    // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced
+                    // clocks), so the bytes at both ends must match too.
+                    if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2
+                        && SameEnds(source, target, size))
                         return new CopyResult.Skipped(target);
                     target = System.IO.Path.Combine(folder,
                         $"{System.IO.Path.GetFileNameWithoutExtension(source)}-{counter}{System.IO.Path.GetExtension(source)}");
@@ -193,17 +221,22 @@ public sealed class ExportJob
                 }
 
                 var partial = PartialPath(target);
-                TryDelete(partial);
+                bool readOnly;
                 try
                 {
                     File.Copy(source, partial);
-                    try { File.SetAttributes(partial, File.GetAttributes(partial) | FileAttributes.Hidden); } catch { }
+                    // File.Copy carries a camera-"protected" photo's ReadOnly attribute over, and a read-only partial
+                    // can't be flushed or deleted. Clear it here; the finished copy gets it back.
+                    var attributes = File.GetAttributes(partial);
+                    readOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+                    File.SetAttributes(partial, (attributes & ~FileAttributes.ReadOnly) | FileAttributes.Hidden);
+
+                    // Push the bytes onto the drive before the file gets its real name, so a power cut can't leave a
+                    // full-size file of garbage that a later run would take for a finished copy.
+                    using var fs = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                    fs.Flush(flushToDisk: true);
                 }
                 catch { TryDelete(partial); throw; }
-
-                // Push the bytes onto the drive before the file gets its real name, so a power cut can't leave a
-                // full-size file of garbage that a later run would take for a finished copy.
-                using (var fs = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) fs.Flush(flushToDisk: true);
                 long written = new FileInfo(partial).Length;
                 if (written != size)
                 {
@@ -216,6 +249,7 @@ public sealed class ExportJob
                 {
                     // A rename within one folder: the photo appears whole, or not at all. Never replaces a file.
                     File.Move(partial, target, overwrite: false);
+                    if (readOnly) try { File.SetAttributes(target, File.GetAttributes(target) | FileAttributes.ReadOnly); } catch { }
                     return new CopyResult.Copied(target);
                 }
                 catch (IOException) when (File.Exists(target)) { TryDelete(partial); continue; }
@@ -259,7 +293,12 @@ public sealed class ExportJob
         return string.Equals(Full(a), Full(b), cmp);
     }
 
-    private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+    /// <summary>Also clears ReadOnly first: Windows refuses to delete a read-only file.</summary>
+    private static void TryDelete(string path)
+    {
+        try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+        try { File.Delete(path); } catch { }
+    }
 
     /// <summary>Clears half-written files a crash or a power cut left in <paramref name="folder"/>. Only Winnow's own names.</summary>
     /// <summary>Leftovers are partials untouched for <paramref name="olderThan"/> (default 10 minutes): a copy still

@@ -184,6 +184,41 @@ public class ExporterTests : TempDirTests
         Assert.True(second.AllSafe);
     }
 
+    [Fact]   // two bodies, uncompressed RAW, synced clocks: same name, size and second, different photo
+    public async Task SameNameSizeAndTimeButDifferentPhotoIsCopied()
+    {
+        var a = Make("A.ARW", 200_000);
+        var dest = Path.Combine(Dir, "out");
+        Directory.CreateDirectory(dest);
+        var other = Path.Combine(dest, "A.ARW");
+        var bytes = File.ReadAllBytes(a.Path); bytes[^10] ^= 0xFF;          // differs only near the end
+        File.WriteAllBytes(other, bytes);
+        File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(a.Path));
+        var job = await Run(new[] { a }, dest);
+        Assert.Equal(1, job.Copied);
+        Assert.Equal(0, job.Skipped);
+        Assert.Equal(File.ReadAllBytes(a.Path), File.ReadAllBytes(Path.Combine(dest, "A-1.ARW")));
+    }
+
+    [Fact]   // a camera-"protected" photo is read-only: it must copy, stay protected, and leave no hidden file behind
+    public async Task AReadOnlyPhotoIsCopiedAndStaysProtected()
+    {
+        var a = Make("A.ARW", 1000);
+        File.SetAttributes(a.Path, File.GetAttributes(a.Path) | FileAttributes.ReadOnly);
+        var dest = Path.Combine(Dir, "out");
+        try
+        {
+            var job = await Run(new[] { a }, dest);
+            Assert.Empty(job.Failures);
+            Assert.Equal(1, job.Copied);
+            var copy = Path.Combine(dest, "A.ARW");
+            Assert.True(File.GetAttributes(copy).HasFlag(FileAttributes.ReadOnly));
+            Assert.Single(Directory.GetFiles(dest));
+            File.SetAttributes(copy, FileAttributes.Normal);
+        }
+        finally { File.SetAttributes(a.Path, FileAttributes.Normal); }
+    }
+
     [Fact]   // uncompressed RAWs are all one size and camera counters restart
     public async Task SameNameAndSizeFromAnotherShootIsNotSkipped()
     {

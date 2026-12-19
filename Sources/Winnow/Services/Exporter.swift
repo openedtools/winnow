@@ -125,8 +125,11 @@ final class ExportJob {
     enum CopyResult: Equatable { case copied(URL), skipped(URL), failed(String), stop(String) }
 
     /// The hidden name a file is written under until it is complete.
+    /// Unique per copy: two copies of one photo into one folder at once (the Export sheet and a sidebar drop) must not
+    /// delete each other's half-written file.
     static func partialURL(for target: URL) -> URL {
-        target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent)\(partialSuffix)")
+        let token = UUID().uuidString.prefix(8)
+        return target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).\(token)\(partialSuffix)")
     }
     static let partialSuffix = ".winnow-partial"
 
@@ -151,14 +154,16 @@ final class ExportJob {
                         return .stop("“\(folderName(folder))” is where the originals already are. Choose a different folder.")
                     }
                     let v = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                    if v?.fileSize == size, Self.sameSecond(v?.contentModificationDate, modified) { return .skipped(target) }
+                    // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced
+                    // clocks), so the bytes at both ends must match too.
+                    if v?.fileSize == size, Self.sameSecond(v?.contentModificationDate, modified),
+                       Self.sameEnds(source, target, size: size) { return .skipped(target) }
                     target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(counter).\(source.pathExtension)")
                     counter += 1
                     continue
                 }
 
                 let partial = partialURL(for: target)
-                try? fm.removeItem(at: partial)
                 do {
                     try fm.copyItem(at: source, to: partial)
                 } catch {
@@ -229,6 +234,19 @@ final class ExportJob {
     }
 
     /// F_FULLFSYNC: past the drive's own write cache, which a plain fsync on macOS is not.
+    /// The first and last 64 KB of both files are equal. They hold the capture details and image data, which differ
+    /// between two shots even when their size and time match. Reads 256 KB, not two whole RAWs.
+    static func sameEnds(_ a: URL, _ b: URL, size: Int) -> Bool {
+        let chunk = 64 * 1024
+        guard let fa = try? FileHandle(forReadingFrom: a), let fb = try? FileHandle(forReadingFrom: b) else { return false }
+        defer { try? fa.close(); try? fb.close() }
+        for offset in Set([0, max(0, size - chunk)]) {
+            guard (try? fa.seek(toOffset: UInt64(offset))) != nil, (try? fb.seek(toOffset: UInt64(offset))) != nil,
+                  let da = try? fa.read(upToCount: chunk), let db = try? fb.read(upToCount: chunk), da == db else { return false }
+        }
+        return true
+    }
+
     private static func flushToDisk(_ url: URL) {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { return }
