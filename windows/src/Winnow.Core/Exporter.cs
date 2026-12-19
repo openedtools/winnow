@@ -93,15 +93,18 @@ public sealed class ExportJob
                 var result = CopyOne(sources[i], destination);
                 switch (result)
                 {
-                    case { Stop: { } reason }:
+                    case CopyResult.Stop(var reason):
                         ok = false; stop = reason;
                         break;
-                    case { Failure: { } message }:
+                    case CopyResult.Failed(var message):
                         ok = false;
                         lock (gate) Failures.Add($"{System.IO.Path.GetFileName(sources[i])}: {message}");
                         break;
-                    case { Target: { } target } when i == 0:
-                        newPrimary = target; primarySkipped = result.Skipped;
+                    case CopyResult.Copied(var target) when i == 0:
+                        newPrimary = target;
+                        break;
+                    case CopyResult.Skipped(var target) when i == 0:
+                        newPrimary = target; primarySkipped = true;
                         break;
                 }
             }
@@ -141,7 +144,20 @@ public sealed class ExportJob
         Finished?.Invoke();
     }
 
-    public readonly record struct CopyResult(string? Target, string? Failure, string? Stop = null, bool Skipped = false);
+    /// <summary>What happened to one file: exactly one of four outcomes, like the Mac's <c>CopyResult</c> enum.
+    /// Closed: the private constructor means no other cases can exist.</summary>
+    public abstract record CopyResult
+    {
+        private CopyResult() { }
+        /// <summary>Copied whole to <paramref name="Target"/>.</summary>
+        public sealed record Copied(string Target) : CopyResult;
+        /// <summary>An identical copy was already at <paramref name="Target"/>.</summary>
+        public sealed record Skipped(string Target) : CopyResult;
+        /// <summary>This one file couldn't be copied; the job carries on.</summary>
+        public sealed record Failed(string Message) : CopyResult;
+        /// <summary>The card or the destination is gone or full: the whole job stops.</summary>
+        public sealed record Stop(string Reason) : CopyResult;
+    }
 
     /// <summary>The hidden name a file is written under until it is complete.</summary>
     public static string PartialPath(string target) =>
@@ -151,7 +167,7 @@ public sealed class ExportJob
     {
         long size; DateTime modified;
         try { var info = new FileInfo(source); size = info.Length; modified = info.LastWriteTimeUtc; }
-        catch (Exception e) { return Gone(source, folder) ?? new(null, e.Message); }
+        catch (Exception e) { return Gone(source, folder) ?? new CopyResult.Failed(e.Message); }
 
         var target = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(source));
         int counter = 1;
@@ -166,10 +182,10 @@ public sealed class ExportJob
                     // The destination is the card's own folder: "already there" would be the original itself, and the
                     // job would look safe with nothing copied. Stop instead.
                     if (SamePath(source, target))
-                        return new(null, null, Stop: $"“{FolderName(folder)}” is where the originals already are. Choose a different folder.");
+                        return new CopyResult.Stop($"“{FolderName(folder)}” is where the originals already are. Choose a different folder.");
                     var existing = new FileInfo(target);
                     if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2)
-                        return new(target, null, Skipped: true);
+                        return new CopyResult.Skipped(target);
                     target = System.IO.Path.Combine(folder,
                         $"{System.IO.Path.GetFileNameWithoutExtension(source)}-{counter}{System.IO.Path.GetExtension(source)}");
                     counter++;
@@ -192,7 +208,7 @@ public sealed class ExportJob
                 if (written != size)
                 {
                     TryDelete(partial);
-                    return Gone(source, folder) ?? new(null, $"copy was incomplete ({written} of {size} bytes)");
+                    return Gone(source, folder) ?? new CopyResult.Failed($"copy was incomplete ({written} of {size} bytes)");
                 }
                 try { File.SetAttributes(partial, File.GetAttributes(partial) & ~FileAttributes.Hidden); } catch { }
                 if (File.Exists(target)) { TryDelete(partial); continue; }    // someone wrote that name meanwhile
@@ -200,7 +216,7 @@ public sealed class ExportJob
                 {
                     // A rename within one folder: the photo appears whole, or not at all. Never replaces a file.
                     File.Move(partial, target, overwrite: false);
-                    return new(target, null);
+                    return new CopyResult.Copied(target);
                 }
                 catch (IOException) when (File.Exists(target)) { TryDelete(partial); continue; }
                 catch { TryDelete(partial); throw; }
@@ -209,8 +225,8 @@ public sealed class ExportJob
         catch (Exception e)
         {
             if (Gone(source, folder) is { } gone) return gone;
-            if (IsDiskFull(e)) return new(null, null, Stop: $"“{FolderName(folder)}” is full.");
-            return new(null, e.Message);
+            if (IsDiskFull(e)) return new CopyResult.Stop($"“{FolderName(folder)}” is full.");
+            return new CopyResult.Failed(e.Message);
         }
     }
 
@@ -218,10 +234,10 @@ public sealed class ExportJob
     private static CopyResult? Gone(string source, string folder)
     {
         if (!Directory.Exists(folder))
-            return new(null, null, Stop: $"“{FolderName(folder)}” is no longer there. Was the drive unplugged?");
+            return new CopyResult.Stop($"“{FolderName(folder)}” is no longer there. Was the drive unplugged?");
         var parent = System.IO.Path.GetDirectoryName(source);
         if (parent is not null && !Directory.Exists(parent))
-            return new(null, null, Stop: "The card or folder with the originals was removed.");
+            return new CopyResult.Stop("The card or folder with the originals was removed.");
         return null;
     }
 

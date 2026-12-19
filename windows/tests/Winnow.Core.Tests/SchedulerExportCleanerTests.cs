@@ -282,7 +282,7 @@ public class ExporterTests : TempDirTests
     public void DestinationRemovedStops()
     {
         var a = Make("A.ARW", 1000);
-        Assert.NotNull(ExportJob.CopyOne(a.Path, Path.Combine(Dir, "gone")).Stop);
+        Assert.IsType<ExportJob.CopyResult.Stop>(ExportJob.CopyOne(a.Path, Path.Combine(Dir, "gone")));
     }
 
     [Fact]
