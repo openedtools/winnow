@@ -102,7 +102,11 @@ public sealed class Library : INotifyPropertyChanged
         this.sidecars = sidecars;
         this.pipeline = pipeline ?? new NullPipeline();
         this.ui = ui ?? new ImmediateUi();
-        sidecars.OnError = message => this.ui.Post(() => Flash(message, 6));
+        sidecars.OnError = message => this.ui.Post(() =>
+        {
+            // Writes failing because the card was just pulled: the "card removed" notice says it better.
+            if (PulledFolder is null || HasFolder) Flash(message, 6);
+        });
     }
 
     public bool HasFolder => FolderPath is not null;
@@ -141,6 +145,8 @@ public sealed class Library : INotifyPropertyChanged
     /// <returns>Completes once the folder is loaded (or superseded by a newer open).</returns>
     public Task OpenAsync(string path, string? selecting = null, bool deepFallback = true)
     {
+        PulledFolder = null; PulledStamp = null; PulledLabel = null;
+        openedLabel = null;
         DeepFallback = deepFallback;
         IsScanning = true;
         FolderPath = path;
@@ -154,6 +160,11 @@ public sealed class Library : INotifyPropertyChanged
             List<Photo> found;
             try
             {
+                // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the
+                // scan reads the sidecars, so the card's older ones don't win.
+                sidecars.RetryFailed(path);
+                var label = UnwrittenSidecar.VolumeLabelOf(path);
+                ui.Post(() => { if (generation == scanGeneration) openedLabel = label; });
                 found = FolderScanner.Scan(path, recursive, marks);
                 // A card root or DCIM folder has no photos of its own — look one level deeper.
                 if (found.Count == 0 && !recursive && deepFallback) found = FolderScanner.Scan(path, true, marks);
@@ -208,6 +219,78 @@ public sealed class Library : INotifyPropertyChanged
         return true;
     }
 
+    // MARK: Cards pulled and put back
+
+    /// <summary>The folder closed because its card was removed, and the photo the cursor was on. Opened again when the
+    /// same card comes back, unless another folder was opened in the meantime.</summary>
+    public string? PulledFolder { get; private set; }
+    public string? PulledCursorName { get; private set; }
+    /// <summary>One photo from the pulled folder, to recognise the card when something arrives at the same path.</summary>
+    public PhotoStamp? PulledStamp { get; private set; }
+    /// <summary>The pulled card's name, read while it was in: a card back under a new drive letter must match it.</summary>
+    public string? PulledLabel { get; private set; }
+    private string? openedLabel;
+
+    /// <summary>A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead
+    /// of leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's record.</summary>
+    public bool VolumeRemoved(string root)
+    {
+        if (FolderPath is not { } path || !IsInside(path, root)) return false;
+        var cursorName = CurrentPhoto?.Name;
+        var reference = CurrentPhoto ?? Photos.FirstOrDefault();
+        marks.Flush();
+        sidecars.Flush();                   // anything still queued fails now and is kept for the card's return
+        CloseFolder();
+        PulledFolder = path;
+        PulledCursorName = cursorName;
+        PulledStamp = reference is null ? null : PhotoStamp.Of(reference);
+        PulledLabel = openedLabel;
+        Flash($"“{VolumeName(root)}” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", 8);
+        return true;
+    }
+
+    /// <summary>A card or drive appeared. Finishes label writes the pull interrupted and, if it is the card whose
+    /// photos were closed, opens them again where you were. The card is checked by one of its photos (same size and
+    /// modified time), not just its drive letter. The disk work runs off the UI thread, and the folder reopens only
+    /// after the label writes finished, so the scan reads the new sidecars.</summary>
+    public async Task VolumeArrived(string root)
+    {
+        var target = PulledFolder; var stamp = PulledStamp;
+        var reopen = await Task.Run(() =>
+        {
+            sidecars.RetryFailed(root);
+            if (target is null || stamp is null) return null;
+            // The same place on this drive: itself, or the same folder under a new drive letter.
+            string? place = null;
+            if (IsInside(target, root) && stamp.IsPresent) place = target;
+            // A new letter only for the same card: same name (a backup drive holding a copy has another) and photo.
+            else if (PhotoStamp.IsDriveRoot(root) && PulledLabel is { } label
+                     && UnwrittenSidecar.VolumeLabelOf(root) == label && stamp.OnDrive(root).IsPresent)
+                place = System.IO.Path.Combine(root, PhotoStamp.PathOnDrive(target));
+            return place is not null && Directory.Exists(place) ? place : null;
+        });
+        if (reopen is null || PulledFolder != target || HasFolder) return;
+        var task = OpenAsync(reopen, PulledCursorName);
+        Flash($"“{VolumeName(root)}” is back, so its photos are open again.", 4);
+        await task;
+    }
+
+    public static bool IsInside(string path, string root)
+    {
+        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        var r = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(root));
+        return full.Equals(r, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(r + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || (r.EndsWith(System.IO.Path.DirectorySeparatorChar) && full.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string VolumeName(string root)
+    {
+        var trimmed = System.IO.Path.TrimEndingDirectorySeparator(root);
+        var name = System.IO.Path.GetFileName(trimmed);
+        return string.IsNullOrEmpty(name) ? trimmed : name;        // "E:" for a drive root
+    }
+
     /// <summary>Installs a freshly scanned photo list and starts the background thumbnail/metadata work.
     /// <see cref="OpenAsync"/> calls this; tests call it directly.</summary>
     public void Load(List<Photo> found, string? selecting = null)
@@ -239,28 +322,38 @@ public sealed class Library : INotifyPropertyChanged
         foreach (var id in visible.ToArray())
         {
             var photo = Photos[id];
-            pipeline.LoadThumbnail(photo, Priority.Background, _ => ui.Post(() =>
+            pipeline.LoadThumbnail(photo, Priority.Background, _ =>
             {
-                if (generation != scanGeneration) return;
-                thumbsFinished++;
-                if (thumbsFinished % 8 == 0 || thumbsFinished == TotalCount) ThumbsDone = thumbsFinished;
-                if (IsCurrent(photo)) ItemsChanged?.Invoke(new[] { photo.Id });
-            }));
-            pipeline.LoadMeta(photo, Priority.Background, meta => ui.Post(() =>
-            {
-                if (generation != scanGeneration || !IsCurrent(photo)) return;
-                if (meta is { } m)
+                // The thumbnail job read the capture time and size in the same pass over the RAW. Only a photo it
+                // couldn't read (or an old cache file) needs a separate metadata read.
+                var meta = pipeline.CachedMeta(photo);
+                ui.Post(() =>
                 {
-                    photo.Captured = m.Captured;
-                    photo.PixelSize = m.Size;
-                }
-                metaFinished++;
-                if (metaFinished % 16 == 0 || metaFinished == TotalCount) MetaDone = metaFinished;
-                if (photo.Id == CursorId) Revision++;
-                if (metaFinished == TotalCount && Sort == SortKey.CaptureTime)
-                    RebuildVisible(preserveCursor: true, scroll: false);
-            }));
+                    if (generation != scanGeneration) return;
+                    thumbsFinished++;
+                    if (thumbsFinished % 8 == 0 || thumbsFinished == TotalCount) ThumbsDone = thumbsFinished;
+                    if (IsCurrent(photo)) ItemsChanged?.Invoke(new[] { photo.Id });
+                    if (meta is not null) ApplyMeta(photo, meta, generation);
+                });
+                if (meta is null)
+                    pipeline.LoadMeta(photo, Priority.Background, read => ui.Post(() => ApplyMeta(photo, read, generation)));
+            });
         }
+    }
+
+    private void ApplyMeta(Photo photo, PhotoMeta? meta, int generation)
+    {
+        if (generation != scanGeneration || !IsCurrent(photo)) return;
+        if (meta is { } m)
+        {
+            photo.Captured = m.Captured;
+            photo.PixelSize = m.Size;
+        }
+        metaFinished++;
+        if (metaFinished % 16 == 0 || metaFinished == TotalCount) MetaDone = metaFinished;
+        if (photo.Id == CursorId) Revision++;
+        if (metaFinished == TotalCount && Sort == SortKey.CaptureTime)
+            RebuildVisible(preserveCursor: true, scroll: false);
     }
 
     private bool IsCurrent(Photo photo) => photo.Id >= 0 && photo.Id < Photos.Count && ReferenceEquals(Photos[photo.Id], photo);
@@ -606,7 +699,7 @@ public sealed class Library : INotifyPropertyChanged
         var p = Photos[id];
         marks.Set(p.MarkState, p.Fingerprint);
         if (settings.WriteSidecars)
-            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), p.Label, p.Rating, p.Rejected);
+            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), PhotoStamp.Of(p), p.Label, p.Rating, p.Rejected);
     }
 
     // MARK: Filters
@@ -666,8 +759,10 @@ public sealed class Library : INotifyPropertyChanged
         {
             int failed = job.Failures.Count;
             if (job.State == ExportJob.JobState.Cancelled) Flash("Copy stopped");
-            else if (failed > 0) Flash($"Copied {job.Copied} to {name} · {Format.Plural(failed, "problem")}", 5);
-            else Flash($"Copied {Format.Plural(job.Copied, "photo")} to {name}", 2.5);
+            else if (job.StopReason is { } reason)
+                Flash($"Copy stopped: {reason} {job.Copied + job.Skipped} of {job.Total} safely in {name}, nothing half-written.", 8);
+            else if (failed > 0) Flash($"{job.Copied + job.Skipped} safely in {name} · {Format.Plural(failed, "problem")}", 5);
+            else Flash($"Copied {Format.Plural(job.Copied + job.Skipped, "photo")} to {name}" + (job.Skipped > 0 ? $" ({job.Skipped} already there)" : ""), 2.5);
             CopyJob = null;
         });
         return job.StartAsync(chosen, folder, new ExportJob.Options());
@@ -683,11 +778,14 @@ public sealed class Library : INotifyPropertyChanged
     public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
 
     /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
-    public void RemovePhotos(ISet<int> deleted)
+    /// <summary>Remove photos from the list after their files are gone and re-pack ids. Matched by
+    /// <see cref="Photo.Identity"/>, not id: a delete finishes later, after another delete renumbered the photos or
+    /// another folder was opened.</summary>
+    public void RemovePhotos(ISet<string> deleted)
     {
-        if (deleted.Count == 0) return;
+        if (!Photos.Any(photo => deleted.Contains(photo.Identity))) return;
         int oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : 0;
-        var survivors = Photos.Where(photo => !deleted.Contains(photo.Id)).ToList();
+        var survivors = Photos.Where(photo => !deleted.Contains(photo.Identity)).ToList();
         for (int i = 0; i < survivors.Count; i++) survivors[i].Id = i;
         Photos = survivors;
         undoStack.Clear(); redoStack.Clear();
@@ -719,7 +817,7 @@ public sealed class Library : INotifyPropertyChanged
         {
             try
             {
-                RemovePhotos(outcome.Deleted);
+                RemovePhotos(outcome.DeletedIdentities);
                 var size = Format.Bytes(outcome.Bytes);
                 var verb = mode == DeleteMode.Trash ? "Moved to the Recycle Bin:" : "Deleted";
                 if (outcome.Failures.Count == 0)
