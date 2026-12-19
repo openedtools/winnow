@@ -151,6 +151,10 @@ public sealed class ExportJob
                 // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
                 if (File.Exists(target))
                 {
+                    // The destination is the card's own folder: "already there" would be the original itself, and the
+                    // job would look safe with nothing copied. Stop instead.
+                    if (SamePath(source, target))
+                        return new(null, null, Stop: $"“{System.IO.Path.GetFileName(folder.TrimEnd('/', '\\'))}” is where the originals already are. Choose a different folder.");
                     var existing = new FileInfo(target);
                     if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2)
                         return new(target, null, Skipped: true);
@@ -169,6 +173,9 @@ public sealed class ExportJob
                 }
                 catch { TryDelete(partial); throw; }
 
+                // Push the bytes onto the drive before the file gets its real name, so a power cut can't leave a
+                // full-size file of garbage that a later run would take for a finished copy.
+                using (var fs = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) fs.Flush(flushToDisk: true);
                 long written = new FileInfo(partial).Length;
                 if (written != size)
                 {
@@ -210,6 +217,18 @@ public sealed class ExportJob
     {
         const int ErrorHandleDiskFull = unchecked((int)0x80070027), ErrorDiskFull = unchecked((int)0x80070070);
         return e is IOException && (e.HResult == ErrorHandleDiskFull || e.HResult == ErrorDiskFull || e.HResult == 28 /* ENOSPC */);
+    }
+
+    private static bool SamePath(string a, string b)
+    {
+        static string Full(string p)
+        {
+            var full = System.IO.Path.GetFullPath(p);
+            try { if (new FileInfo(full).ResolveLinkTarget(returnFinalTarget: true) is { } t) full = t.FullName; } catch { }
+            return full;
+        }
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(Full(a), Full(b), cmp);
     }
 
     private static void TryDelete(string path) { try { File.Delete(path); } catch { } }

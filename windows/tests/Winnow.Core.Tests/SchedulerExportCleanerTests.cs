@@ -243,6 +243,16 @@ public class ExporterTests : TempDirTests
         Assert.Equal(1, job.Copied);
     }
 
+    [Fact]   // choosing the card's own folder must not count the originals as "already copied"
+    public async Task CopyingIntoTheOriginalsFolderStopsAndIsNotSafe()
+    {
+        var a = Make("A.ARW", 1000, ColorLabel.Red);
+        var job = await Run(new[] { a }, Path.Combine(Dir, "src"));
+        Assert.NotNull(job.StopReason);
+        Assert.False(job.AllSafe);
+        Assert.Equal(0, job.Skipped);
+    }
+
     [Fact]
     public void DestinationRemovedStops()
     {

@@ -216,4 +216,24 @@ final class ExporterTests: TempDirTestCase {
         let result = ExportJob.copy(a.url, into: dir.appendingPathComponent("gone"))
         if case .stop = result {} else { XCTFail("expected stop, got \(result)") }
     }
+
+    /// Choosing the card's own folder as the destination must not count the originals as "already copied".
+    func testCopyingIntoTheOriginalsFolderStopsAndIsNotSafe() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000, label: .red)
+        let job = run([a], to: dir.appendingPathComponent("src"))
+        XCTAssertNotNil(job.stopReason)
+        XCTAssertFalse(job.allSafe)
+        XCTAssertEqual(job.skipped, 0)
+    }
+
+    func testRerunOnACoarseClockDriveStillSkips() throws {
+        let a = try makePhoto("A.ARW", bytes: 1000)
+        let dest = dir.appendingPathComponent("out")
+        _ = run([a], to: dest)
+        let copy = dest.appendingPathComponent("A.ARW")
+        let original = try a.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
+        try FileManager.default.setAttributes([.modificationDate: original.addingTimeInterval(1.5)], ofItemAtPath: copy.path)  // FAT32 rounding
+        let second = run([a], to: dest)
+        XCTAssertEqual(second.skipped, 1)
+    }
 }

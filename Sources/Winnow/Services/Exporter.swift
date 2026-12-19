@@ -133,6 +133,11 @@ final class ExportJob {
                 // Same name already there. Identical size and date means an earlier copy of this very file: skip it.
                 // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
                 if fm.fileExists(atPath: target.path) {
+                    // The destination is the card's own folder (or a link to it): "already there" would be the original
+                    // itself, and the job would look safe with nothing copied. Stop instead.
+                    if Self.sameFile(source, target) {
+                        return .stop("“\(folder.lastPathComponent)” is where the originals already are. Choose a different folder.")
+                    }
                     let v = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                     if v?.fileSize == size, Self.sameSecond(v?.contentModificationDate, modified) { return .skipped(target) }
                     target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(counter).\(source.pathExtension)")
@@ -148,6 +153,9 @@ final class ExportJob {
                     try? fm.removeItem(at: partial)
                     throw error
                 }
+                // Push the bytes onto the drive itself before the file gets its real name, so a power cut or a yanked
+                // drive can't leave a full-size file of garbage that a later run would take for a finished copy.
+                Self.flushToDisk(partial)
                 let written = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -3
                 guard written == size else {
                     try? fm.removeItem(at: partial)
@@ -196,7 +204,24 @@ final class ExportJob {
 
     private static func sameSecond(_ a: Date?, _ b: Date?) -> Bool {
         guard let a, let b else { return false }
-        return abs(a.timeIntervalSince(b)) < 1          // FAT cards keep times to 2 s, exFAT to 10 ms
+        return abs(a.timeIntervalSince(b)) < 2          // FAT32 keeps times to 2 s, exFAT to 10 ms
+    }
+
+    static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+        guard let ia = try? a.resourceValues(forKeys: key).fileResourceIdentifier,
+              let ib = try? b.resourceValues(forKeys: key).fileResourceIdentifier else {
+            return a.resolvingSymlinksInPath().standardizedFileURL == b.resolvingSymlinksInPath().standardizedFileURL
+        }
+        return ia.isEqual(ib)
+    }
+
+    /// F_FULLFSYNC: past the drive's own write cache, which a plain fsync on macOS is not.
+    private static func flushToDisk(_ url: URL) {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return }
+        if fcntl(fd, F_FULLFSYNC) != 0 { fsync(fd) }
+        close(fd)
     }
 
     /// Clears half-written files a crash or a power cut left behind in `folder`. Only Winnow's own hidden names.
