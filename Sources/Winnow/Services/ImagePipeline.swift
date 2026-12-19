@@ -27,15 +27,27 @@ final class ImagePipeline {
     static let shared = ImagePipeline()
 
     static let thumbPixels = 480
+
+    /// Thumbnail and preview decodes in parallel: one per core, 4 to 12. Decoding is CPU-bound on an SSD; the main
+    /// thread runs at a higher priority than these jobs, and what is on screen still jumps the queue.
+    static func decodeWorkers(cores: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
+        min(12, max(4, cores))
+    }
     static let previewPixels = 4096
 
     private let thumbCache = NSCache<NSString, ImageBox>()
     private let previewCache = NSCache<NSString, ImageBox>()
     private let fullCache = NSCache<NSString, ImageBox>()
 
-    private let scheduler = Scheduler(maxConcurrent: 6)
+    private let scheduler = Scheduler(maxConcurrent: ImagePipeline.decodeWorkers())
     private let fullScheduler = Scheduler(maxConcurrent: 1)
     private let metaScheduler = Scheduler(maxConcurrent: 3, qos: .utility)
+
+    /// Capture time and size found while making each thumbnail, so the background pass never opens a RAW a second
+    /// time just for them. Parsing a RAW's metadata again later costs about 9 ms of CPU per photo; reading it in the
+    /// same open as the thumbnail costs about 1 ms.
+    private var metaByPath: [String: PhotoMeta] = [:]
+    private let metaLock = NSLock()
 
     private var waiters: [String: [(CGImage?) -> Void]] = [:]
     private let waitLock = NSLock()
@@ -69,6 +81,16 @@ final class ImagePipeline {
             }
             return image
         }
+    }
+
+    /// The capture time and size the thumbnail job found, if it has run for this photo.
+    func cachedMeta(_ photo: Photo) -> PhotoMeta? {
+        metaLock.lock(); defer { metaLock.unlock() }
+        return metaByPath[photo.url.path]
+    }
+
+    private func remember(_ meta: PhotoMeta, for photo: Photo) {
+        metaLock.lock(); metaByPath[photo.url.path] = meta; metaLock.unlock()
     }
 
     // MARK: - Previews (loupe)
@@ -196,31 +218,66 @@ final class ImagePipeline {
         let cacheURL = diskURL(for: photo)
         if let src = CGImageSourceCreateWithURL(cacheURL as CFURL, nil),
            let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+            if let meta = Self.storedMeta(src) { remember(meta, for: photo) }
             return img
         }
-        guard let img = Self.decode(photo.url, maxPixel: Self.thumbPixels, always: false) else { return nil }
+        // One open of the RAW for both the thumbnail and its capture time and size.
+        guard let src = CGImageSourceCreateWithURL(photo.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, Self.thumbOptions(maxPixel: Self.thumbPixels, always: false) as CFDictionary) else { return nil }
+        var stored: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.82]
+        if let props {
+            let meta = ExifReader.meta(from: props)
+            remember(meta, for: photo)
+            stored[kCGImagePropertyExifDictionary] = Self.metaProperties(meta, captured: ExifReader.capturedString(props))
+        }
         if let dest = CGImageDestinationCreateWithURL(cacheURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
-            CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+            CGImageDestinationAddImage(dest, img, stored as CFDictionary)
             CGImageDestinationFinalize(dest)
         }
         return img
+    }
+
+    /// A cached thumbnail carries its RAW's capture time and display size: the time in the JPEG's own
+    /// DateTimeOriginal, the size in a tagged UserComment ("winnow-meta-1 6000x4000"; ImageIO rewrites the pixel
+    /// dimension tags to the thumbnail's size). Older cache files have no tag and fall back to reading the RAW.
+    static let metaMarker = "winnow-meta-1"
+
+    static func metaProperties(_ meta: PhotoMeta, captured: String?) -> [CFString: Any] {
+        var exif: [CFString: Any] = [
+            kCGImagePropertyExifUserComment: "\(metaMarker) \(Int(meta.size.width))x\(Int(meta.size.height))",
+        ]
+        if let captured { exif[kCGImagePropertyExifDateTimeOriginal] = captured }
+        return exif
+    }
+
+    static func storedMeta(_ src: CGImageSource) -> PhotoMeta? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
+              let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any],
+              let comment = exif[kCGImagePropertyExifUserComment as String] as? String else { return nil }
+        let parts = comment.split(separator: " ")
+        guard parts.count == 2, parts[0] == metaMarker else { return nil }
+        let dims = parts[1].split(separator: "x").compactMap { Double($0) }
+        guard dims.count == 2 else { return nil }
+        return PhotoMeta(captured: ExifReader.parseCaptured(exif[kCGImagePropertyExifDateTimeOriginal as String] as? String),
+                         size: CGSize(width: dims[0], height: dims[1]))
+    }
+
+    private static func thumbOptions(maxPixel: Int, always: Bool) -> [CFString: Any] {
+        var options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        options[always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
+        return options
     }
 
     /// `always: false` → use the embedded preview when the file has one (fast path for RAW).
     /// `always: true` → develop the real pixels (slow path, used for 100% zoom).
     static func decode(_ url: URL, maxPixel: Int, always: Bool) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        var options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        if always {
-            options[kCGImageSourceCreateThumbnailFromImageAlways] = true
-        } else {
-            options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
-        }
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOptions(maxPixel: maxPixel, always: always) as CFDictionary)
     }
 
     private func diskURL(for photo: Photo) -> URL {

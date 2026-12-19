@@ -77,6 +77,19 @@ enum ExifReader {
 
     static func meta(_ url: URL) -> PhotoMeta? {
         guard let props = properties(url) else { return nil }
+        return meta(from: props)
+    }
+
+    /// The capture time as the camera wrote it ("2023:04:01 10:22:13"), for storing beside a cached thumbnail.
+    static func capturedString(_ props: [String: Any]) -> String? {
+        let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        return exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String ?? tiff?[kCGImagePropertyTIFFDateTime as String] as? String
+    }
+
+    static func parseCaptured(_ s: String?) -> Date? { parseDate(s) }
+
+    static func meta(from props: [String: Any]) -> PhotoMeta {
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         let date = parseDate(exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String)

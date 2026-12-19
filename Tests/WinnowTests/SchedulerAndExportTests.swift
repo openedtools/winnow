@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 @testable import Winnow
 
 final class SchedulerTests: XCTestCase {
@@ -22,6 +23,40 @@ final class SchedulerTests: XCTestCase {
         wait(for: [done], timeout: 5)
         Thread.sleep(forTimeInterval: 0.2)
         XCTAssertEqual(order, ["high", "newLow", "oldLow"])
+    }
+
+    func testDecodeWorkersFollowTheCoresWithinLimits() {
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 2), 4)
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 10), 10)
+        XCTAssertEqual(ImagePipeline.decodeWorkers(cores: 24), 12)
+    }
+
+    /// A cached thumbnail carries its RAW's capture time and size, so reopening a folder doesn't parse every RAW again.
+    func testCachedThumbnailCarriesCaptureTimeAndSize() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("meta-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ctx = CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        let meta = PhotoMeta(captured: nil, size: CGSize(width: 6000, height: 4000))
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, [kCGImagePropertyExifDictionary: ImagePipeline.metaProperties(meta, captured: "2023:04:01 10:22:13")] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let back = try XCTUnwrap(ImagePipeline.storedMeta(CGImageSourceCreateWithURL(url as CFURL, nil)!))
+        XCTAssertEqual(back.size, CGSize(width: 6000, height: 4000))
+        XCTAssertEqual(back.captured, ExifReader.parseCaptured("2023:04:01 10:22:13"))
+        XCTAssertNotNil(back.captured)
+    }
+
+    func testOldCacheFileWithoutMarkerIsNotTrusted() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("old-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ctx = CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertNil(ImagePipeline.storedMeta(CGImageSourceCreateWithURL(url as CFURL, nil)!))
     }
 
     func testBumpRaisesAWaitingJob() {

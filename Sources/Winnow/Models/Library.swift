@@ -265,20 +265,30 @@ final class Library {
                 self.thumbsFinished += 1
                 if self.thumbsFinished % 8 == 0 || self.thumbsFinished == self.totalCount { self.thumbsDone = self.thumbsFinished }
                 self.grid?.libraryItemsChanged([id])
-            }
-            pipeline.loadMeta(photo, priority: Priority.background) { [weak self] meta in
-                guard let self, self.photos.indices.contains(id), self.photos[id].url == photo.url else { return }
-                if let meta {
-                    self.photos[id].captured = meta.captured
-                    self.photos[id].pixelSize = meta.size
-                }
-                self.metaFinished += 1
-                if self.metaFinished % 16 == 0 || self.metaFinished == self.totalCount { self.metaDone = self.metaFinished }
-                if id == self.cursorID { self.revision += 1 }
-                if self.metaFinished == self.totalCount, self.sort == .captureTime {
-                    self.rebuildVisible(preserveCursor: true, scroll: false)
+                // The thumbnail job read the capture time and size in the same open. Only a photo it couldn't read
+                // (or an old cache file) needs a separate metadata read.
+                if let meta = self.pipeline.cachedMeta(photo) {
+                    self.applyMeta(meta, id: id, photo: photo)
+                } else {
+                    self.pipeline.loadMeta(photo, priority: Priority.background) { [weak self] meta in
+                        self?.applyMeta(meta, id: id, photo: photo)
+                    }
                 }
             }
+        }
+    }
+
+    private func applyMeta(_ meta: PhotoMeta?, id: Int, photo: Photo) {
+        guard photos.indices.contains(id), photos[id].url == photo.url else { return }
+        if let meta {
+            photos[id].captured = meta.captured
+            photos[id].pixelSize = meta.size
+        }
+        metaFinished += 1
+        if metaFinished % 16 == 0 || metaFinished == totalCount { metaDone = metaFinished }
+        if id == cursorID { revision += 1 }
+        if metaFinished == totalCount, sort == .captureTime {
+            rebuildVisible(preserveCursor: true, scroll: false)
         }
     }
 
