@@ -14,6 +14,12 @@ For the next person or coding agent picking up Winnow. The ground rules, build a
 - **Both apps** carry the nine v0.1.0 feedback changes: include-subfolders toggle (`⇧⌘S` / `Ctrl+Shift+S`),
   sidebar folders that spring open during a drag, rounded toast and buttons, sort by file size, filter by file
   type, file size in the status bar, back-to-top button, and *Delete N Rejected…*.
+- **Fast and reliable round (PRs #6 to #13, merged 2026-12-19, both platforms):** copies written whole and
+  checked before they count as safe; a pulled card closes at once and reopens when it is back, with its label
+  writes kept (across quits too) until that very card returns; one read of each RAW for its thumbnail and capture
+  time; a faster folder scan; deletes that remove the right photos; an O(log n) job scheduler; and shared test
+  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details. Next
+  structural step: issue #14 (one photo identity type, split `Library`).
 - **Releases:** v0.1.0 and v0.1.1 exist as draft releases, unsigned and not notarized. Publishing one is the
   maintainer's call.
 
@@ -27,6 +33,10 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] Picking each *Sort* option from the toolbar menu.
 - [ ] A real drag from the grid resting on a closed sidebar folder springs it open, and resting near the edge
   scrolls the tree.
+- [ ] **Thumbnail workers on a USB card reader** (#8): 12 decode workers were timed only on the internal SSD (3,000
+  ARWs: first open 11.3 → 8.25 s). Time a large card through a reader; lower the cap if it is slower than 6.
+- [ ] **A real card pulled mid-copy and mid-label** (#6, #7) on a physical card, not a disk image. Use a throwaway
+  card, never one holding unbacked photos.
 
 **Windows**
 - [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a
@@ -34,6 +44,11 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   Properties → Details shows version 0.1.1. So far only its checksum has been checked.
 - [ ] **A real touchpad swipe** in the grid and the loupe. Wheel scaling was checked with injected input only.
 - [ ] **100% display scaling.** Runs so far were at 125% and 150%.
+- [ ] **Everything from PRs #6 to #13** is unit-tested and compile-checked on a Mac only. On a PC: Copy to Folder
+  (including a read-only photo, a full drive and a pulled card), pulling and reinserting a card while it is open
+  (also under another drive letter), the thumbnail `.meta` files beside the cache, and a large folder's scan time.
+- [ ] **Change-time cache key** is Mac only: on Windows, a metadata edit that keeps the modified time and size
+  (exiftool -P) keeps the old cached capture time until Clear Cache.
 
 ## Working on the Windows app on a Windows PC
 
