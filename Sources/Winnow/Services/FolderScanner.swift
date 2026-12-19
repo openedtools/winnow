@@ -4,30 +4,18 @@ enum FolderScanner {
     /// Lists supported photos in `root`. Blocking — call off the main thread.
     /// RAW+JPEG pairs collapse into one photo (the JPEG becomes a companion).
     static func scan(_ root: URL, recursive: Bool) -> [Photo] {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
-        guard let walker = fm.enumerator(
-            at: root, includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { return [] }
-
         struct Entry { let url: URL; let size: Int64; let date: Date }
         var entries: [Entry] = []
         var xmps: [String: URL] = [:]            // "dir/stem" or "dir/name.ext" (lowercased) → sidecar
 
-        for case let url as URL in walker {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            if values?.isDirectory == true {
-                if !recursive { walker.skipDescendants() }
-                continue
-            }
-            guard values?.isRegularFile == true else { continue }
+        for file in listFiles(root, recursive: recursive) {
+            let url = URL(fileURLWithPath: file.path, isDirectory: false)
             let ext = url.pathExtension.lowercased()
             let dir = url.deletingLastPathComponent().path
             if ext == "xmp" {
                 xmps[(dir + "/" + url.deletingPathExtension().lastPathComponent).lowercased()] = url
             } else if FileKinds.isSupported(ext) {
-                entries.append(Entry(url: url, size: Int64(values?.fileSize ?? 0), date: values?.contentModificationDate ?? .distantPast))
+                entries.append(Entry(url: url, size: file.size, date: file.modified))
             }
         }
 
@@ -61,7 +49,15 @@ enum FolderScanner {
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
 
-        // Assign stable ids and restore saved decisions.
+        // Restore saved decisions. Reading thousands of sidecars one by one was most of a card scan's time, so
+        // they're read in parallel; each photo's slot is written by exactly one iteration.
+        photos.withUnsafeMutableBufferPointer { buffer in
+            DispatchQueue.concurrentPerform(iterations: buffer.count) { i in
+                buffer[i].markState = savedState(for: buffer[i])
+            }
+        }
+
+        // Assign stable ids.
         for i in photos.indices {
             photos[i] = Photo(
                 id: i, url: photos[i].url, name: photos[i].name, stem: photos[i].stem,
@@ -79,18 +75,73 @@ enum FolderScanner {
         let dir = url.deletingLastPathComponent().path
         let sidecar = xmps[key] ?? xmps[(dir + "/" + name).lowercased()]
 
-        var p = Photo(id: 0, url: url, name: name, stem: url.deletingPathExtension().lastPathComponent,
-                      fileSize: size, modified: date, isRAW: raw, companions: companions, sidecar: sidecar)
+        return Photo(id: 0, url: url, name: name, stem: url.deletingPathExtension().lastPathComponent,
+                     fileSize: size, modified: date, isRAW: raw, companions: companions, sidecar: sidecar)
+    }
 
-        // Decisions: sidecar wins where it has an opinion, local store fills the gaps.
+    /// Decisions: sidecar wins where it has an opinion, local store fills the gaps.
+    private static func savedState(for p: Photo) -> MarkState {
         var state = MarkStore.shared.state(for: p.fingerprint) ?? MarkState(label: nil, rating: 0, rejected: false)
-        if let sidecar, let values = XMPSidecar.read(sidecar) {
+        if let sidecar = p.sidecar, let values = XMPSidecar.read(sidecar) {
             if let label = values.label { state.label = label.rawValue }
             if let rating = values.rating {
                 if rating < 0 { state.rejected = true } else { state.rating = rating; state.rejected = false }
             }
         }
-        p.markState = state
-        return p
+        return state
+    }
+
+    struct ListedFile: Equatable { let path: String; let size: Int64; let modified: Date }
+
+    /// Regular files in `root` (and its subfolders when `recursive`), skipping hidden names and the insides of
+    /// packages such as .app or .photoslibrary. Symbolic links are not followed.
+    ///
+    /// Uses readdir and fstatat directly: on a 3,000-photo exFAT card, FileManager's enumerator spent about 280 ms
+    /// of CPU on top of the ~300 ms the card itself takes, and this spends a few ms.
+    static func listFiles(_ root: URL, recursive: Bool) -> [ListedFile] {
+        var out: [ListedFile] = []
+        // Start from the real path, as FileManager's enumerator did (/var/… is reported as /private/var/…), so
+        // thumbnail cache keys and paths stay the same as before.
+        var pending = [realpath(root.path, nil).map { p in defer { free(p) }; return String(cString: p) } ?? root.standardizedFileURL.path]
+        var isRoot = true
+        while let dir = pending.popLast() {
+            defer { isRoot = false }
+            if !isRoot && isPackage(dir) { continue }
+            let fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            let dupFD = dup(fd)
+            guard dupFD >= 0, let stream = fdopendir(dupFD) else { if dupFD >= 0 { close(dupFD) }; continue }
+            defer { closedir(stream) }
+            let prefix = dir.hasSuffix("/") ? dir : dir + "/"
+            while let entry = readdir(stream) {
+                let name = withUnsafePointer(to: entry.pointee.d_name) {
+                    String(cString: UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self))
+                }
+                if name.hasPrefix(".") { continue }      // ".", "..", and hidden files, as before
+                var info = stat()
+                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+                // The hidden flag too, as FileManager's skipsHiddenFiles did: on FAT and exFAT cards it is the
+                // Windows or camera "hidden" attribute.
+                if info.st_flags & UInt32(UF_HIDDEN) != 0 { continue }
+                switch info.st_mode & S_IFMT {
+                case S_IFREG:
+                    let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
+                                        + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+                    out.append(ListedFile(path: prefix + name, size: Int64(info.st_size), modified: modified))
+                case S_IFDIR:
+                    if recursive { pending.append(prefix + name) }
+                default:
+                    continue
+                }
+            }
+        }
+        return out
+    }
+
+    /// A folder macOS shows as a single file (an app, a Photos library). Only folders are asked, and there are few.
+    private static func isPackage(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        return (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
     }
 }

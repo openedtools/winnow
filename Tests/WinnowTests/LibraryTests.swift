@@ -185,6 +185,189 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertFalse(lib.closeFolderIfGone(), "nothing open any more")
     }
 
+    // MARK: card pulled and put back
+
+    func testPullingTheCardClosesItsFolderAndRemembersWhereYouWere() throws {
+        let lib = makeLibrary(count: 3)
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM/100MSDCF", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        lib.folderURL = shoot
+        lib.setSelection([2], cursor: 2)
+
+        lib.volumeDidUnmount(dir.appendingPathComponent("CARD2"))          // another card: nothing happens
+        XCTAssertTrue(lib.hasFolder)
+
+        lib.volumeDidUnmount(card)
+        XCTAssertFalse(lib.hasFolder)
+        XCTAssertTrue(lib.photos.isEmpty)
+        XCTAssertEqual(lib.pulledFolder, shoot)
+        XCTAssertEqual(lib.pulledCursorName, "IMG_0002.ARW")
+        XCTAssertEqual(lib.toast?.contains("CARD"), true)
+        XCTAssertEqual(lib.toast?.contains("labels are saved"), true)
+    }
+
+    /// Puts a real file for the library's photo 0 inside `folder`, so the card can be recognised by it.
+    private func placePhoto(_ lib: Library, in folder: URL) throws {
+        let url = folder.appendingPathComponent("IMG_0000.ARW")
+        try Data(count: 100).write(to: url)
+        let modified = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        lib.photos[0] = Photo(id: 0, url: url, name: "IMG_0000.ARW", stem: "IMG_0000", fileSize: 100, modified: modified, isRAW: true)
+    }
+
+    private func mount(_ lib: Library, _ volume: URL) {
+        let done = expectation(description: "mount handled")
+        lib.volumeDidMount(volume) { done.fulfill() }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testTheSameCardComingBackReopensItsFolder() throws {
+        let lib = makeLibrary(count: 1)
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        try placePhoto(lib, in: shoot)
+        lib.folderURL = shoot
+        lib.volumeDidUnmount(card)
+
+        mount(lib, dir.appendingPathComponent("OTHER"))                    // a different card: stays closed
+        XCTAssertFalse(lib.hasFolder)
+        mount(lib, card)
+        XCTAssertEqual(lib.folderURL, shoot)
+        XCTAssertNil(lib.pulledFolder)
+    }
+
+    /// Another card with the same name and the same file names, but different photos, mounts where the pulled one
+    /// was. It must not be opened as if it were the first card.
+    func testADifferentCardWithTheSameNameIsNotReopened() throws {
+        let lib = makeLibrary(count: 1)
+        let card = dir.appendingPathComponent("Untitled", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        try placePhoto(lib, in: shoot)
+        lib.folderURL = shoot
+        lib.volumeDidUnmount(card)
+
+        let photo = shoot.appendingPathComponent("IMG_0000.ARW")           // card B: same name, another shot
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000_000)], ofItemAtPath: photo.path)
+        mount(lib, card)
+        XCTAssertFalse(lib.hasFolder)
+        XCTAssertEqual(lib.pulledFolder, shoot, "still waiting for the real card")
+    }
+
+    func testIsInsideDoesNotConfuseSimilarNames() {
+        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD"), URL(fileURLWithPath: "/Volumes/CARD/")))
+        XCTAssertFalse(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD2/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+    }
+
+    /// Label changes made just before the pull couldn't reach the card. They are written when it comes back,
+    /// so the card's older sidecar doesn't win over them on reopening.
+    func testFailedSidecarWritesAreRetriedWhenTheCardReturns() throws {
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
+        SidecarWriter.shared.enqueue(sidecar: sidecar, photo: stamp, label: .green, rating: 2, rejected: false)
+        SidecarWriter.shared.flush()                                         // folder missing: the write fails
+        XCTAssertNil(XMPSidecar.read(sidecar))
+
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        XCTAssertEqual(SidecarWriter.shared.retryFailed(under: card), 0)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .green)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.rating, 2)
+    }
+
+    /// A different card mounted at the same path holds a photo with the same name. Its sidecar must not get the
+    /// first card's labels.
+    /// Another card that took the same name gets nothing written, and the job waits for its own card instead of
+    /// being thrown away (Winnow would otherwise reopen the first card with its older sidecar labels).
+    func testFailedSidecarWritesWaitForTheirOwnCard() throws {
+        let writer = SidecarWriter(failedFile: dir.appendingPathComponent("unwritten.json"))
+        let card = dir.appendingPathComponent("Untitled", isDirectory: true)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        writer.enqueue(sidecar: sidecar, photo: PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000),
+                       label: .red, rating: 5, rejected: false)
+        writer.flush()                                                       // card pulled: fails
+
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)                                // card B: same name and size, another shot
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 3_000_000)], ofItemAtPath: photo.path)
+        writer.retryFailed(under: card)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
+        XCTAssertEqual(writer.failedCount, 1, "kept for card A")
+
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        writer.retryFailed(under: card)                                      // card A is back
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .red)
+        XCTAssertEqual(writer.failedCount, 0)
+    }
+
+    /// Labels set in Lightroom on another Mac while the card was out are newer than Winnow's unwritten change.
+    func testASidecarEditedElsewhereMeanwhileIsNotOverwritten() throws {
+        let writer = SidecarWriter(failedFile: dir.appendingPathComponent("unwritten.json"))
+        let card = dir.appendingPathComponent("CARD", isDirectory: true), away = dir.appendingPathComponent("away", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        let photo = shoot.appendingPathComponent("A.ARW"), sidecar = shoot.appendingPathComponent("A.xmp")
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        try XMPSidecar.write(to: sidecar, label: .green, rating: 1, rejected: false)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 5_000_000)], ofItemAtPath: sidecar.path)
+
+        writer.enqueue(sidecar: sidecar, photo: PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000),
+                       label: .blue, rating: 4, rejected: false)
+        _ = writer.failedCount                                               // the change is queued (the card is in)
+        try FileManager.default.moveItem(at: card, to: away)                 // pulled before the write
+        writer.flush()
+        try FileManager.default.moveItem(at: away, to: card)                 // back, after an edit elsewhere:
+        try XMPSidecar.write(to: sidecar, label: .purple, rating: 2, rejected: false)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 6_000_000)], ofItemAtPath: sidecar.path)
+
+        writer.retryFailed(under: card)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .purple, "the newer edit wins")
+        XCTAssertEqual(writer.failedCount, 0)
+    }
+
+    /// Quitting before the card comes back must not lose the label changes that couldn't be written.
+    func testUnwrittenSidecarsSurviveAQuitAndAreWrittenWhenTheFolderOpens() throws {
+        let store = dir.appendingPathComponent("unwritten.json")
+        let card = dir.appendingPathComponent("CARD", isDirectory: true)
+        let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
+        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
+
+        let before = SidecarWriter(failedFile: store)
+        before.enqueue(sidecar: sidecar, photo: stamp, label: .blue, rating: 4, rejected: false)
+        before.flush()                                                       // card gone: fails, saved to disk
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.path))
+
+        let afterRelaunch = SidecarWriter(failedFile: store)
+        XCTAssertEqual(afterRelaunch.failedCount, 1)
+        try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        XCTAssertEqual(afterRelaunch.retryFailed(under: card.appendingPathComponent("DCIM")), 0)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .blue)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.path), "nothing left to write")
+    }
+
+    /// A card that comes back while another holds its name mounts as "Untitled 1". Only that: a backup drive or
+    /// folder holding a copy of the card never gets its writes.
+    func testAPhotoIsLookedForUnderTheCardsNewNameOnly() {
+        let stamp = PhotoStamp(path: "/Volumes/WinnowNoSuchCard/DCIM/100MSDCF/A.ARW", size: 5, modifiedSecond: 7)
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard 1"))?.path,
+                       "/Volumes/WinnowNoSuchCard 1/DCIM/100MSDCF/A.ARW")
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard 1"))?.size, 5)
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Backup")))
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard backup")))
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Users/me/WinnowNoSuchCard 1")))
+        XCTAssertNil(PhotoStamp(path: "/Users/me/A.ARW", size: 5, modifiedSecond: 7).onVolume(URL(fileURLWithPath: "/Volumes/X 1")))
+        XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled"), "")
+        XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled/DCIM"), "DCIM")
+    }
+
     func testTheBackgroundCheckClosesAGoneFolderButNotOneThatIsStillThere() throws {
         let lib = makeLibrary(count: 2)
         let shoot = dir.appendingPathComponent("shoot", isDirectory: true)

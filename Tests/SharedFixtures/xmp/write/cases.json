@@ -1,0 +1,20 @@
+[
+  { "name": "a label on a photo with no sidecar makes one",
+    "start": null, "label": "red", "rating": 0, "rejected": false,
+    "exists": true, "readLabel": "red", "readRating": null, "keeps": [] },
+  { "name": "nothing to say makes no file",
+    "start": null, "label": null, "rating": 0, "rejected": false,
+    "exists": false, "keeps": [] },
+  { "name": "editing Lightroom's sidecar keeps its develop settings",
+    "start": "lightroom.xmp", "label": "blue", "rating": 5, "rejected": false,
+    "exists": true, "readLabel": "blue", "readRating": 5, "keeps": ["crs:Exposure2012=\"+0.35\"", "Adobe XMP Core"] },
+  { "name": "reject is rating -1",
+    "start": "lightroom.xmp", "label": null, "rating": 3, "rejected": true,
+    "exists": true, "readLabel": null, "readRating": -1, "keeps": ["crs:Exposure2012=\"+0.35\""] },
+  { "name": "clearing everything leaves another app's file in place",
+    "start": "lightroom.xmp", "label": null, "rating": 0, "rejected": false,
+    "exists": true, "readLabel": null, "readRating": null, "keeps": ["crs:Exposure2012=\"+0.35\""] },
+  { "name": "clearing everything removes a sidecar Winnow made",
+    "start": "@winnow-made-red", "label": null, "rating": 0, "rejected": false,
+    "exists": false, "keeps": [] }
+]
