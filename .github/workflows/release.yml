@@ -103,6 +103,14 @@ jobs:
         working-directory: dist
         run: sha256sum *.zip > SHA256SUMS.txt
 
+      # Copies under names without a version, so the website's links
+      # (releases/latest/download/Winnow-macOS.zip) always fetch the newest published release.
+      - name: Fixed-name copies for the website
+        working-directory: dist
+        run: |
+          cp Winnow-*-macOS.zip Winnow-macOS.zip
+          cp Winnow-*-Windows-x64.zip Winnow-Windows-x64.zip
+
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
