@@ -282,19 +282,53 @@ final class LibraryTests: TempDirTestCase {
 
     /// A different card mounted at the same path holds a photo with the same name. Its sidecar must not get the
     /// first card's labels.
-    func testFailedSidecarWritesDoNotLandOnADifferentCard() throws {
+    /// Another card that took the same name gets nothing written, and the job waits for its own card instead of
+    /// being thrown away (Winnow would otherwise reopen the first card with its older sidecar labels).
+    func testFailedSidecarWritesWaitForTheirOwnCard() throws {
+        let writer = SidecarWriter(failedFile: dir.appendingPathComponent("unwritten.json"))
         let card = dir.appendingPathComponent("Untitled", isDirectory: true)
         let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
-        let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
-        SidecarWriter.shared.enqueue(sidecar: sidecar, photo: stamp, label: .red, rating: 5, rejected: false)
-        SidecarWriter.shared.flush()
+        writer.enqueue(sidecar: sidecar, photo: PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000),
+                       label: .red, rating: 5, rejected: false)
+        writer.flush()                                                       // card pulled: fails
 
         try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(count: 100).write(to: photo)                                // same name and size, another shot
+        try Data(count: 100).write(to: photo)                                // card B: same name and size, another shot
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 3_000_000)], ofItemAtPath: photo.path)
-        SidecarWriter.shared.retryFailed(under: card)
-        XCTAssertNil(XMPSidecar.read(sidecar))
+        writer.retryFailed(under: card)
         XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
+        XCTAssertEqual(writer.failedCount, 1, "kept for card A")
+
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        writer.retryFailed(under: card)                                      // card A is back
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .red)
+        XCTAssertEqual(writer.failedCount, 0)
+    }
+
+    /// Labels set in Lightroom on another Mac while the card was out are newer than Winnow's unwritten change.
+    func testASidecarEditedElsewhereMeanwhileIsNotOverwritten() throws {
+        let writer = SidecarWriter(failedFile: dir.appendingPathComponent("unwritten.json"))
+        let card = dir.appendingPathComponent("CARD", isDirectory: true), away = dir.appendingPathComponent("away", isDirectory: true)
+        let shoot = card.appendingPathComponent("DCIM", isDirectory: true)
+        try FileManager.default.createDirectory(at: shoot, withIntermediateDirectories: true)
+        let photo = shoot.appendingPathComponent("A.ARW"), sidecar = shoot.appendingPathComponent("A.xmp")
+        try Data(count: 100).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
+        try XMPSidecar.write(to: sidecar, label: .green, rating: 1, rejected: false)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 5_000_000)], ofItemAtPath: sidecar.path)
+
+        writer.enqueue(sidecar: sidecar, photo: PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000),
+                       label: .blue, rating: 4, rejected: false)
+        _ = writer.failedCount                                               // the change is queued (the card is in)
+        try FileManager.default.moveItem(at: card, to: away)                 // pulled before the write
+        writer.flush()
+        try FileManager.default.moveItem(at: away, to: card)                 // back, after an edit elsewhere:
+        try XMPSidecar.write(to: sidecar, label: .purple, rating: 2, rejected: false)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 6_000_000)], ofItemAtPath: sidecar.path)
+
+        writer.retryFailed(under: card)
+        XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .purple, "the newer edit wins")
+        XCTAssertEqual(writer.failedCount, 0)
     }
 
     /// Quitting before the card comes back must not lose the label changes that couldn't be written.
@@ -319,12 +353,17 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.path), "nothing left to write")
     }
 
-    /// A card that comes back while another holds its name mounts as "Untitled 1".
-    func testAPhotoIsLookedForUnderTheCardsNewName() {
-        let stamp = PhotoStamp(path: "/Volumes/Untitled/DCIM/100MSDCF/A.ARW", size: 5, modifiedSecond: 7)
-        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Untitled 1"))?.path, "/Volumes/Untitled 1/DCIM/100MSDCF/A.ARW")
-        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Untitled 1"))?.size, 5)
-        XCTAssertNil(PhotoStamp(path: "/Users/me/A.ARW", size: 5, modifiedSecond: 7).onVolume(URL(fileURLWithPath: "/Volumes/X")))
+    /// A card that comes back while another holds its name mounts as "Untitled 1". Only that: a backup drive or
+    /// folder holding a copy of the card never gets its writes.
+    func testAPhotoIsLookedForUnderTheCardsNewNameOnly() {
+        let stamp = PhotoStamp(path: "/Volumes/WinnowNoSuchCard/DCIM/100MSDCF/A.ARW", size: 5, modifiedSecond: 7)
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard 1"))?.path,
+                       "/Volumes/WinnowNoSuchCard 1/DCIM/100MSDCF/A.ARW")
+        XCTAssertEqual(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard 1"))?.size, 5)
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Volumes/Backup")))
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Volumes/WinnowNoSuchCard backup")))
+        XCTAssertNil(stamp.onVolume(URL(fileURLWithPath: "/Users/me/WinnowNoSuchCard 1")))
+        XCTAssertNil(PhotoStamp(path: "/Users/me/A.ARW", size: 5, modifiedSecond: 7).onVolume(URL(fileURLWithPath: "/Volumes/X 1")))
         XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled"), "")
         XCTAssertEqual(PhotoStamp.pathOnVolume("/Volumes/Untitled/DCIM"), "DCIM")
     }

@@ -145,7 +145,8 @@ public sealed class Library : INotifyPropertyChanged
     /// <returns>Completes once the folder is loaded (or superseded by a newer open).</returns>
     public Task OpenAsync(string path, string? selecting = null, bool deepFallback = true)
     {
-        PulledFolder = null; PulledStamp = null;
+        PulledFolder = null; PulledStamp = null; PulledLabel = null;
+        openedLabel = null;
         DeepFallback = deepFallback;
         IsScanning = true;
         FolderPath = path;
@@ -162,6 +163,8 @@ public sealed class Library : INotifyPropertyChanged
                 // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the
                 // scan reads the sidecars, so the card's older ones don't win.
                 sidecars.RetryFailed(path);
+                var label = UnwrittenSidecar.VolumeLabelOf(path);
+                ui.Post(() => { if (generation == scanGeneration) openedLabel = label; });
                 found = FolderScanner.Scan(path, recursive, marks);
                 // A card root or DCIM folder has no photos of its own — look one level deeper.
                 if (found.Count == 0 && !recursive && deepFallback) found = FolderScanner.Scan(path, true, marks);
@@ -224,6 +227,9 @@ public sealed class Library : INotifyPropertyChanged
     public string? PulledCursorName { get; private set; }
     /// <summary>One photo from the pulled folder, to recognise the card when something arrives at the same path.</summary>
     public PhotoStamp? PulledStamp { get; private set; }
+    /// <summary>The pulled card's name, read while it was in: a card back under a new drive letter must match it.</summary>
+    public string? PulledLabel { get; private set; }
+    private string? openedLabel;
 
     /// <summary>A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead
     /// of leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's record.</summary>
@@ -238,6 +244,7 @@ public sealed class Library : INotifyPropertyChanged
         PulledFolder = path;
         PulledCursorName = cursorName;
         PulledStamp = reference is null ? null : PhotoStamp.Of(reference);
+        PulledLabel = openedLabel;
         Flash($"“{VolumeName(root)}” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", 8);
         return true;
     }
@@ -256,7 +263,9 @@ public sealed class Library : INotifyPropertyChanged
             // The same place on this drive: itself, or the same folder under a new drive letter.
             string? place = null;
             if (IsInside(target, root) && stamp.IsPresent) place = target;
-            else if (PhotoStamp.IsDriveRoot(root) && stamp.OnDrive(root).IsPresent)
+            // A new letter only for the same card: same name (a backup drive holding a copy has another) and photo.
+            else if (PhotoStamp.IsDriveRoot(root) && PulledLabel is { } label
+                     && UnwrittenSidecar.VolumeLabelOf(root) == label && stamp.OnDrive(root).IsPresent)
                 place = System.IO.Path.Combine(root, PhotoStamp.PathOnDrive(target));
             return place is not null && Directory.Exists(place) ? place : null;
         });

@@ -165,19 +165,52 @@ public sealed record PhotoStamp(string Path, long Size, long ModifiedSecond)
     }
 }
 
-/// <summary>A label write waiting for its card, as saved to disk.</summary>
-public sealed record UnwrittenSidecar(PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected);
+/// <summary>A label write waiting for its card, as saved to disk. <paramref name="SidecarModified"/>: the sidecar's
+/// modified time (UTC ticks, -1 = none) when the change was made, null if the card was already gone; a retry is
+/// skipped if it changed since, so another app's newer edit wins. <paramref name="VolumeLabel"/>: the card's name,
+/// so only that card, back under another drive letter, gets the write.</summary>
+public sealed record UnwrittenSidecar(PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected,
+                                      long? SidecarModified = null, string? VolumeLabel = null)
+{
+    /// <summary>The sidecar's modified time in UTC ticks, -1 if there is none, null if its folder is gone.</summary>
+    public static long? ModifiedOf(string sidecar)
+    {
+        try
+        {
+            if (File.Exists(sidecar)) return File.GetLastWriteTimeUtc(sidecar).Ticks;
+            return Directory.Exists(System.IO.Path.GetDirectoryName(sidecar)) ? -1 : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>The name of the drive holding <paramref name="path"/> ("Untitled"), or null. Tests replace it.</summary>
+    public static Func<string, string?> VolumeLabelOf { get; set; } = path =>
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var root = System.IO.Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root)) return null;
+            var drive = new DriveInfo(root);
+            return drive.IsReady && drive.VolumeLabel.Length > 0 ? drive.VolumeLabel : null;
+        }
+        catch { return null; }
+    };
+}
 
 /// <summary>Serial, coalescing sidecar writer so rapid keypresses never block the UI.</summary>
 public sealed class SidecarWriter : IDisposable
 {
     private readonly object gate = new();
-    private Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> pending = new();
+    /// <summary>One flush at a time (timer, card removal, retry): two at once could record an older failed change
+    /// after a newer one.</summary>
+    private readonly object flushGate = new();
+    private Dictionary<string, UnwrittenSidecar> pending = new();
     private Timer? timer;
     private bool reportedError;
     /// <summary>Writes that failed, kept to try again: a pulled card loses the last few label changes otherwise, and on
     /// its return the card's older sidecar would win over Winnow's own record.</summary>
-    private readonly Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> failed = new();
+    private readonly Dictionary<string, UnwrittenSidecar> failed = new();
     /// <summary>Where <see cref="failed"/> is saved, so quitting before the card comes back doesn't lose them.
     /// Null (tests) keeps them in memory only.</summary>
     private readonly string? failedFile;
@@ -189,7 +222,7 @@ public sealed class SidecarWriter : IDisposable
         try
         {
             var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, UnwrittenSidecar>>(File.ReadAllText(failedFile));
-            foreach (var (path, job) in saved ?? new()) failed[path] = (job.Photo, job.Label, job.Rating, job.Rejected);
+            foreach (var (path, job) in saved ?? new()) failed[path] = job;
         }
         catch { /* a damaged file only loses what it held; Winnow's own record still has the labels */ }
     }
@@ -201,9 +234,8 @@ public sealed class SidecarWriter : IDisposable
         try
         {
             if (failed.Count == 0) { File.Delete(failedFile); return; }
-            var data = failed.ToDictionary(e => e.Key, e => new UnwrittenSidecar(e.Value.Photo, e.Value.Label, e.Value.Rating, e.Value.Rejected));
             var tmp = failedFile + ".tmp";
-            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(data));
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(failed));
             File.Move(tmp, failedFile, overwrite: true);
         }
         catch { }
@@ -218,8 +250,12 @@ public sealed class SidecarWriter : IDisposable
     {
         lock (gate)
         {
+            // The sidecar's time and the card's name from before Winnow's first unwritten change (not after a pull).
+            var earlier = pending.GetValueOrDefault(sidecar) ?? failed.GetValueOrDefault(sidecar);
             if (failed.Remove(sidecar)) SaveFailed();
-            pending[sidecar] = (photo, label, rating, rejected);
+            pending[sidecar] = new UnwrittenSidecar(photo, label, rating, rejected,
+                earlier is not null ? earlier.SidecarModified : UnwrittenSidecar.ModifiedOf(sidecar),
+                earlier?.VolumeLabel ?? UnwrittenSidecar.VolumeLabelOf(sidecar));
             timer ??= new Timer(_ => Flush(), null, DelayMilliseconds, Timeout.Infinite);
         }
     }
@@ -227,12 +263,15 @@ public sealed class SidecarWriter : IDisposable
     public void ResetErrorState() { lock (gate) reportedError = false; }
 
     /// <summary>Writes again the failed sidecars under <paramref name="folder"/> (a card that came back). A write is
-    /// retried only when its photo is there again with the same size and modified time; a different card at the same
-    /// drive letter gets nothing written, and that job is dropped (Winnow's own record still has the labels).
-    /// Blocking: call off the UI thread. Returns how many still failed.</summary>
+    /// retried only when its photo is there again with the same size and modified time. A job whose photo isn't there
+    /// (another card at the same drive letter) is kept for its own card. A job whose sidecar changed since (labels set
+    /// in another app meanwhile) is dropped, so the newer edit wins.
+    /// When <paramref name="folder"/> is the root of the same card under another drive letter (same name), jobs for
+    /// the old letter are written there. Blocking: call off the UI thread. Returns how many still failed.</summary>
     public int RetryFailed(string folder)
     {
         bool driveRoot = PhotoStamp.IsDriveRoot(folder);
+        string? folderLabel = driveRoot ? UnwrittenSidecar.VolumeLabelOf(folder) : null;
         int before;
         lock (gate)
         {
@@ -240,17 +279,17 @@ public sealed class SidecarWriter : IDisposable
             foreach (var path in failed.Keys.ToList())
             {
                 var job = failed[path];
-                if (Library.IsInside(path, folder))
+                string target = path; var stamp = job.Photo;
+                if (!Library.IsInside(path, folder))
                 {
-                    if (job.Photo.IsPresent) pending[path] = job;
-                    failed.Remove(path);
+                    if (folderLabel is null || job.VolumeLabel != folderLabel) continue;
+                    target = System.IO.Path.Combine(folder, PhotoStamp.PathOnDrive(path));
+                    stamp = job.Photo.OnDrive(folder);
                 }
-                else if (driveRoot && job.Photo.OnDrive(folder) is { IsPresent: true } moved)
-                {
-                    // The card came back under another drive letter: write there, now that its photo is found.
-                    pending[System.IO.Path.Combine(folder, PhotoStamp.PathOnDrive(path))] = job with { Photo = moved };
-                    failed.Remove(path);
-                }
+                if (!stamp.IsPresent) continue;                              // not this card: keep it for its own
+                failed.Remove(path);
+                if (job.SidecarModified is { } then && UnwrittenSidecar.ModifiedOf(target) != then) continue;   // edited elsewhere
+                pending[target] = job with { Photo = stamp };
             }
             if (failed.Count != count) SaveFailed();
             before = failed.Count;
@@ -266,24 +305,33 @@ public sealed class SidecarWriter : IDisposable
 
     private void Flush(bool report)
     {
-        Dictionary<string, (PhotoStamp Photo, ColorLabel? Label, int Rating, bool Rejected)> jobs;
-        lock (gate)
+        lock (flushGate)
         {
-            jobs = pending;
-            pending = new();
-            timer?.Dispose();
-            timer = null;
-        }
-        foreach (var (path, job) in jobs)
-        {
-            try { XmpSidecar.Write(path, job.Label, job.Rating, job.Rejected); }
-            catch
+            Dictionary<string, UnwrittenSidecar> jobs;
+            lock (gate)
             {
-                bool tell;
-                lock (gate) { failed[path] = job; SaveFailed(); tell = report && !reportedError; if (report) reportedError = true; }
-                if (tell)
-                    OnError?.Invoke("Couldn't write XMP sidecar next to the originals (read-only?). Labels are still saved inside Winnow.");
+                jobs = pending;
+                pending = new();
+                timer?.Dispose();
+                timer = null;
             }
+            bool anyFailed = false, tell = false;
+            foreach (var (path, job) in jobs)
+            {
+                try { XmpSidecar.Write(path, job.Label, job.Rating, job.Rejected); }
+                catch
+                {
+                    lock (gate)
+                    {
+                        // A newer change for this sidecar is already queued: it replaces this one.
+                        if (!pending.ContainsKey(path)) { failed[path] = job; anyFailed = true; }
+                        if (report && !reportedError) { reportedError = true; tell = true; }
+                    }
+                }
+            }
+            if (anyFailed) lock (gate) SaveFailed();                         // once, not per photo
+            if (tell)
+                OnError?.Invoke("Couldn't write XMP sidecar next to the originals (read-only?). Labels are still saved inside Winnow.");
         }
     }
 

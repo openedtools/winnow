@@ -164,9 +164,16 @@ struct PhotoStamp: Equatable, Codable {
     var isPresent: Bool { Self.current(path) == self }
 
     /// The same photo looked for on `volume`: a card that comes back while another one holds its name mounts as
-    /// "/Volumes/Untitled 1". Nil if this path isn't on a /Volumes drive.
+    /// "/Volumes/Untitled 1". Only for that case: `volume` must be a drive named like the old one plus a number, so a
+    /// backup drive or folder holding a copy of the card never gets its writes. (The photo check then tells the
+    /// right card from another one that took the numbered name.)
     func onVolume(_ volume: URL) -> PhotoStamp? {
         guard let relative = Self.pathOnVolume(path) else { return nil }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        let newParts = volume.standardizedFileURL.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard newParts.count == 2, newParts[0] == "Volumes" else { return nil }
+        let old = String(parts[1]), new = String(newParts[1])
+        guard new.hasPrefix(old + " "), Int(new.dropFirst(old.count + 1)) != nil else { return nil }
         let root = volume.standardizedFileURL.path
         return PhotoStamp(path: (root.hasSuffix("/") ? root : root + "/") + relative, size: size, modifiedSecond: modifiedSecond)
     }
@@ -182,7 +189,18 @@ struct PhotoStamp: Equatable, Codable {
 final class SidecarWriter {
     static let shared = SidecarWriter()
 
-    struct Job: Codable { var photo: PhotoStamp; var label: ColorLabel?; var rating: Int; var rejected: Bool }
+    struct Job: Codable {
+        var photo: PhotoStamp; var label: ColorLabel?; var rating: Int; var rejected: Bool
+        /// The sidecar's modified second when this change was made (-1: no sidecar; nil: card already gone). A retry
+        /// is skipped if it has changed since: another app's newer edit wins over Winnow's older one.
+        var sidecarModified: Int? = nil
+    }
+
+    static func modifiedSecond(_ url: URL) -> Int? {
+        var info = stat()
+        if stat(url.path, &info) == 0 { return Int(info.st_mtimespec.tv_sec) }
+        return errno == ENOENT && FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) ? -1 : nil
+    }
 
     private let queue = DispatchQueue(label: "winnow.sidecar", qos: .utility)
     private var pending: [URL: Job] = [:]
@@ -219,8 +237,11 @@ final class SidecarWriter {
 
     func enqueue(sidecar: URL, photo: PhotoStamp, label: ColorLabel?, rating: Int, rejected: Bool) {
         queue.async {
+            // The sidecar's time from before Winnow's first unwritten change, not after the card was pulled.
+            let earlier = self.pending[sidecar] ?? self.failed[sidecar]
             if self.failed.removeValue(forKey: sidecar) != nil { self.saveFailed() }
-            self.pending[sidecar] = Job(photo: photo, label: label, rating: rating, rejected: rejected)
+            self.pending[sidecar] = Job(photo: photo, label: label, rating: rating, rejected: rejected,
+                                        sidecarModified: earlier != nil ? earlier!.sidecarModified : Self.modifiedSecond(sidecar))
             guard !self.scheduled else { return }
             self.scheduled = true
             self.queue.asyncAfter(deadline: .now() + 0.35) { self.flushLocked(report: true) }
@@ -232,28 +253,30 @@ final class SidecarWriter {
     /// Synchronous flush (used at quit).
     func flush() { queue.sync { self.flushLocked(report: true) } }
 
-    /// Writes again the failed sidecars under `folder` (a card that came back). A write is retried only when its
-    /// photo is there again with the same size and modified time; a different card that mounted at the same path
-    /// gets nothing written to it, and that job is dropped (Winnow's own record still has the labels).
+    /// Writes again the failed sidecars under `folder` (a card that came back). A write is retried only when its photo
+    /// is there again with the same size and modified time. A job whose photo isn't there (a different card that took
+    /// the same name or drive letter) is kept for its own card. A job whose sidecar changed since (labels set in
+    /// another app meanwhile) is dropped, so the newer edit wins.
+    /// When `folder` is a card back under a new name ("Untitled 1"), jobs for the old name are written there.
     /// Blocking: call off the main thread. Returns how many writes still failed.
-    /// A job from another volume is also tried at the same place under `folder` when `folder` is a volume: the
-    /// card may come back under a new name ("Untitled 1"). It is written only if its photo is found there unchanged.
     @discardableResult
     func retryFailed(under folder: URL) -> Int {
         queue.sync {
             var remaining = failed
             for (url, job) in failed {
-                if Library.isInside(url, folder) {
-                    remaining.removeValue(forKey: url)
-                    if job.photo.isPresent { pending[url] = job }
-                } else if let moved = job.photo.onVolume(folder), moved.isPresent,
-                          let relative = PhotoStamp.pathOnVolume(url.path) {
-                    remaining.removeValue(forKey: url)
-                    var relocated = job
-                    relocated.photo = moved
+                var target = url, stamp = job.photo
+                if !Library.isInside(url, folder) {
+                    guard let moved = job.photo.onVolume(folder), let relative = PhotoStamp.pathOnVolume(url.path) else { continue }
                     let root = folder.standardizedFileURL.path
-                    pending[URL(fileURLWithPath: (root.hasSuffix("/") ? root : root + "/") + relative)] = relocated
+                    target = URL(fileURLWithPath: (root.hasSuffix("/") ? root : root + "/") + relative)
+                    stamp = moved
                 }
+                guard stamp.isPresent else { continue }                  // not this card: keep it for its own
+                remaining.removeValue(forKey: url)
+                if let then = job.sidecarModified, Self.modifiedSecond(target) != then { continue }   // edited elsewhere
+                var ready = job
+                ready.photo = stamp
+                pending[target] = ready
             }
             if remaining.count != failed.count { failed = remaining; saveFailed() }
             let before = failed.count

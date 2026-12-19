@@ -475,8 +475,8 @@ public class LibraryTests : TempDirTests
         Assert.False(PhotoStamp.IsDriveRoot(@"F:\DCIM"));
     }
 
-    [Fact]   // a different card at the same drive letter, same file name, another shot: nothing is written to it
-    public void FailedSidecarWritesDoNotLandOnADifferentCard()
+    [Fact]   // another card at the same drive letter gets nothing, and the job waits for its own card (not thrown away)
+    public void FailedSidecarWritesWaitForTheirOwnCard()
     {
         var card = Path.Combine(Dir, "CARD");
         var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
@@ -484,9 +484,35 @@ public class LibraryTests : TempDirTests
         writer.Enqueue(sidecar, new PhotoStamp(photo, 100, 1_000_000), ColorLabel.Red, 5, false);
         writer.Flush();
 
-        PlacePhoto(photo, 3_000_000);
+        PlacePhoto(photo, 3_000_000);                                        // card B: same name and size, another shot
         writer.RetryFailed(card);
         Assert.False(File.Exists(sidecar));
+        Assert.Equal(1, writer.FailedCount);
+
+        PlacePhoto(photo, 1_000_000);                                        // card A is back
+        writer.RetryFailed(card);
+        Assert.Equal(ColorLabel.Red, XmpSidecar.Read(sidecar)?.Label);
+        Assert.Equal(0, writer.FailedCount);
+    }
+
+    [Fact]   // labels set in another app while the card was out are newer than Winnow's unwritten change
+    public void ASidecarEditedElsewhereMeanwhileIsNotOverwritten()
+    {
+        var card = Path.Combine(Dir, "CARD"); var away = Path.Combine(Dir, "away");
+        var photo = Path.Combine(card, "DCIM", "A.ARW"); var sidecar = Path.Combine(card, "DCIM", "A.xmp");
+        var stamp = PlacePhoto(photo, 1_000_000);
+        XmpSidecar.Write(sidecar, ColorLabel.Green, 1, false);
+        File.SetLastWriteTimeUtc(sidecar, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var writer = new SidecarWriter { DelayMilliseconds = 60_000 };
+        writer.Enqueue(sidecar, stamp, ColorLabel.Blue, 4, false);           // queued while the card is in
+        Directory.Move(card, away);                                          // pulled before the write
+        writer.Flush();
+        Directory.Move(away, card);
+        XmpSidecar.Write(sidecar, ColorLabel.Purple, 2, false);              // edited elsewhere meanwhile
+        File.SetLastWriteTimeUtc(sidecar, new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        writer.RetryFailed(card);
+        Assert.Equal(ColorLabel.Purple, XmpSidecar.Read(sidecar)?.Label);
         Assert.Equal(0, writer.FailedCount);
     }
 
