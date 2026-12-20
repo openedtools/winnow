@@ -91,6 +91,7 @@ struct ExportSheet: View {
                     guard let folder = finalFolder else { return }
                     options.embedMarks = options.includeSidecars
                     exported = photos
+                    job.onFinish = { [weak job] in guard let job else { return }; if job.copied + job.skipped > 0 { TipGuide.shared.handle(.copied) } }
                     job.start(photos: photos, to: folder, options: options)
                 }
                 .keyboardShortcut(.defaultAction)

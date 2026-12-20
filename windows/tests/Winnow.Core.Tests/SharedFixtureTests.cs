@@ -83,4 +83,40 @@ public class SharedFixtureTests : TempDirTests
                 Assert.True(text.Contains(kept.GetString()!), $"{name}: kept {kept.GetString()}");
         }
     }
+
+    private static TipStep Step(string name) => name switch
+    {
+        "label" => TipStep.Label, "filter" => TipStep.Filter, "copy" => TipStep.Copy, "done" => TipStep.Done,
+        _ => throw new ArgumentException(name),
+    };
+
+    private static TipEvent Event(string text) =>
+        text.StartsWith("labeled:") ? TipEvent.Labeled(int.Parse(text["labeled:".Length..])) : text switch
+        {
+            "showedLabeledOnly" => TipEvent.ShowedLabeledOnly, "copied" => TipEvent.Copied, "gotIt" => TipEvent.GotIt,
+            "skip" => TipEvent.Skip, "showAgain" => TipEvent.ShowAgain, _ => throw new ArgumentException(text),
+        };
+
+    [Fact]
+    public void TipRules()
+    {
+        var root = Json("tips.json");
+        var next = root.GetProperty("next").EnumerateArray().ToList();
+        Assert.NotEmpty(next);
+        foreach (var c in next)
+        {
+            var got = Core.TipRules.Next(Step(c.GetProperty("step").GetString()!), Event(c.GetProperty("event").GetString()!));
+            Assert.True(got == Step(c.GetProperty("expect").GetString()!), c.GetProperty("name").GetString());
+        }
+        foreach (var c in root.GetProperty("visible").EnumerateArray())
+        {
+            var got = Core.TipRules.Visible(Step(c.GetProperty("step").GetString()!), c.GetProperty("hasPhotos").GetBoolean(),
+                                            c.GetProperty("labeled").GetInt32());
+            var e = c.GetProperty("expect");
+            Tip? want = e.ValueKind == JsonValueKind.String
+                ? e.GetString() switch { "label" => Tip.Label, "filter" => Tip.Filter, _ => Tip.Copy }
+                : null;
+            Assert.True(got == want, c.GetProperty("name").GetString());
+        }
+    }
 }

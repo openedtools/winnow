@@ -1,0 +1,28 @@
+# Puts site/ online as the project's page at https://openedtools.github.io/winnow/.
+# Nothing is built: the files are served as they are. Needs Pages turned on with "GitHub Actions" as the source.
+name: Website
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/website.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: website
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: page
+        uses: actions/deploy-pages@v4

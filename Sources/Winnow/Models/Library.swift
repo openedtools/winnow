@@ -711,6 +711,7 @@ final class Library {
             else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
             else {
                 let n = job.copied + job.skipped
+                TipGuide.shared.handle(.copied)
                 self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
             }
             self.copyJob = nil

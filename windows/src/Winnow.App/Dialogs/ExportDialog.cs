@@ -45,7 +45,11 @@ public sealed class ExportDialog : DialogBase
         };
 
         job.Changed += () => Dispatcher.BeginInvoke(UpdateProgress);
-        job.Finished += () => Dispatcher.BeginInvoke(ShowSummary);
+        job.Finished += () => Dispatcher.BeginInvoke(() =>
+        {
+            ShowSummary();
+            if (job.Copied + job.Skipped > 0) lib.ReportCopied();
+        });
         ShowSetup();
     }
 

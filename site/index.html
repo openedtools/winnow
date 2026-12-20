@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Winnow: a fast, free photo culler for Mac and Windows</title>
+<meta name="description" content="Point Winnow at a card full of RAW photos, fly through them, label your keepers and copy them out. Free and open source, for Mac and Windows.">
+<meta property="og:title" content="Winnow: a fast, free photo culler">
+<meta property="og:description" content="Thousands of RAW frames in, a few hundred keepers out, in minutes. Free for Mac and Windows.">
+<meta property="og:image" content="https://openedtools.github.io/winnow/img/grid.webp">
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#"><img src="img/icon.webp" width="36" height="36" alt="">Winnow</a>
+  <nav><a href="#features">Features</a><a href="#safe">Safe</a><a href="#install">Install</a><a href="https://github.com/openedtools/winnow">GitHub</a></nav>
+</header>
+
+<section class="hero">
+  <img class="icon" src="img/icon.webp" width="128" height="128" alt="Winnow's icon: a sunset photo with a red label dot">
+  <h1>Cull a whole card of RAW photos in minutes</h1>
+  <p class="lead">Point Winnow at a card or a folder, fly through the previews, tap a number to label your keepers, and copy them out. Free, open source, for Mac and Windows.</p>
+  <div class="get" id="download">
+    <a class="btn mac" href="https://github.com/openedtools/winnow/releases/latest/download/Winnow-macOS.zip">Download for Mac<small>macOS 14 or later · Apple silicon and Intel</small></a>
+    <a class="btn win" href="https://github.com/openedtools/winnow/releases/latest/download/Winnow-Windows-x64.zip">Download for Windows<small>Windows 10 or 11 · 64-bit</small></a>
+  </div>
+  <p class="version" id="version">Always the newest version · <a href="https://github.com/openedtools/winnow/releases">all releases</a></p>
+  <div class="window"><img src="img/grid.webp" width="2400" height="1500" alt="Winnow showing a card of 36 landscape photos as a grid, some marked with green, yellow, red and blue labels and star ratings, three crossed out as rejects"></div>
+</section>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <h2>Built for the first pass of a shoot</h2>
+    <p class="lead">No catalog, no import step, no waiting. Winnow shows the preview your camera already saved inside every RAW file, so the next photo is there the moment you press the arrow key.</p>
+    <div class="cards">
+      <div><h3>Opens a card at once</h3><p>Sony, Canon, Nikon, Fujifilm, Olympus, Panasonic, DNG and JPEG. The welcome screen finds your card's DCIM folder for you.</p></div>
+      <div><h3>Labels on the number keys</h3><p><kbd>1</kbd>–<kbd>8</kbd> for colours, <kbd>⌥1</kbd>–<kbd>⌥5</kbd> for stars, <kbd>X</kbd> to reject. Auto-advance jumps to the next photo for you.</p></div>
+      <div><h3>Filter to what you kept</h3><p><kbd>F</kbd> shows only labeled photos, <kbd>U</kbd> only what you haven't looked at yet. Counts for every colour sit on the filter bar.</p></div>
+      <div><h3>Copy the keepers out</h3><p>Drag a selection into Finder, Explorer or Lightroom, or onto a folder in Winnow's sidebar. RAW and JPEG pairs travel together.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band dark">
+  <div class="wrap split">
+    <div>
+      <h2>Look closer when it matters</h2>
+      <p>Press <kbd>Space</kbd> for a full-window view, <kbd>Z</kbd> for true 100% to check focus. The photos on either side are already loaded, so moving through a burst never stalls.</p>
+    </div>
+    <div class="window"><img src="img/loupe.webp" width="2400" height="1500" loading="lazy" alt="Winnow's full-window view of a forest stream, rated four stars with a green label"></div>
+  </div>
+  <div class="wrap split flip">
+    <div>
+      <h2>Your labels go where your photos go</h2>
+      <p>Labels and stars are saved as standard XMP sidecar files next to each photo, the same ones Lightroom, Bridge, Capture One and darktable read. Open the card in your editor and your picks are already there.</p>
+    </div>
+    <div class="window"><img src="img/labeled.webp" width="2400" height="1500" loading="lazy" alt="Winnow filtered to the 15 labeled photos out of 36"></div>
+  </div>
+</section>
+
+<section class="band" id="safe">
+  <div class="wrap">
+    <h2>It never risks a photo</h2>
+    <div class="cards three">
+      <div><h3>Originals untouched</h3><p>Winnow never edits or moves your RAW files. Copies are always copies.</p></div>
+      <div><h3>Copies that finish or don't exist</h3><p>Each copied photo appears only once it is complete and checked, so a full drive or a pulled card never leaves a broken file behind.</p></div>
+      <div><h3>Pull the card, nothing lost</h3><p>Winnow closes the card's photos at once and keeps any labels it could not save. Put the card back and you carry on where you were.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band dark" id="install">
+  <div class="wrap">
+    <h2>Install it</h2>
+    <p class="lead">Winnow isn't signed by Apple or Microsoft yet, so the first launch asks you to confirm once.</p>
+    <div class="cards">
+      <div><h3>Mac</h3><ol><li>Open your Downloads folder and double-click <b>Winnow-macOS.zip</b>. Winnow appears next to it.</li><li>Drag Winnow into your Applications folder, then double-click it there.</li><li>Your Mac says Apple could not check Winnow. That is expected: choose <b>Done</b>.</li><li>Open the Apple menu, then <b>System Settings</b>. Choose <b>Privacy &amp; Security</b> on the left, scroll to the bottom and click <b>Open Anyway</b>. Type your Mac's password if it asks, then choose <b>Open Anyway</b> once more.</li><li>That's the only time. From now on Winnow opens like any other app, and a few short tips show you around.</li></ol><a class="btn mac" href="https://github.com/openedtools/winnow/releases/latest/download/Winnow-macOS.zip">Download for Mac</a></div>
+      <div><h3>Windows</h3><ol><li>Open your Downloads folder, right-click <b>Winnow-Windows-x64.zip</b> and choose <b>Extract All</b>. There is nothing to install.</li><li>Open the Winnow folder and double-click <b>Winnow.exe</b>.</li><li>If Windows warns you, choose <b>More info</b>, then <b>Run anyway</b>. That's the only time, and a few short tips show you around.</li></ol><a class="btn win" href="https://github.com/openedtools/winnow/releases/latest/download/Winnow-Windows-x64.zip">Download for Windows</a></div>
+    </div>
+    <p class="after">New to culling? The <a href="https://github.com/openedtools/winnow/blob/main/docs/GETTING-STARTED.md">getting started guide</a> walks through a whole card, step by step.</p>
+  </div>
+</section>
+
+<footer>
+  <p>Winnow is free and open source under the <a href="https://github.com/openedtools/winnow/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/openedtools/winnow">Source code</a> · <a href="https://github.com/openedtools/winnow/issues">Report a problem</a></p>
+  <p class="credits">Sample photos from <a href="https://unsplash.com">Unsplash</a> by Aleksandra Boguslawska, Anton Sulsky, Fré Sonneveld, Georgia Dixon, Go Wild, Greg Shield, Isaak Dury, Jeffrey Kam, Jerry Adney, Jon Eckert, Kelly Sikkema, Kenneth Thewissen, Marcin Czerwinski, Martyn Seddon, Matteo Minelli, Monika Majkowska, Nicholas Swanson, Olivia Henry, Paul E. Harrer, Paula Borowska, Shyamanta Baruah, Steven Spassov, Tiago Gerken, Tim de Groot, Tom Butler, Vadim Sherbakov, Yair Hazout, Zugr, Zwaddi and Davide Ragusa.</p>
+</footer>
+
+<script>
+// Shows the newest version number next to the buttons. The buttons work without it.
+fetch('https://api.github.com/repos/openedtools/winnow/releases/latest')
+  .then(r => r.ok ? r.json() : null)
+  .then(r => { if (r && r.tag_name) document.getElementById('version').firstChild.textContent = 'Version ' + r.tag_name.replace(/^v/, '') + ' · '; })
+  .catch(() => {});
+</script>
+</body>
+</html>
