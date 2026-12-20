@@ -1,0 +1,442 @@
+import SwiftUI
+import UIKit
+
+/// Where photos taken from the camera are kept: one folder per camera and day, inside the app (not shown in Files).
+/// Winnow opens that folder like a card, so the grid, labels and Copy work the same. Copy then puts picks in Files.
+enum CameraDownloads {
+    static var root: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appendingPathComponent("Camera Downloads", isDirectory: true)
+    }
+
+    static func folder(model: String, day: Date = Date()) -> URL {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let safe = model.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return root.appendingPathComponent("\(safe) \(f.string(from: day))", isDirectory: true)
+    }
+
+    static func contains(_ url: URL) -> Bool {
+        url.standardizedFileURL.path.contains("/Application Support/Camera Downloads/")
+    }
+
+    /// The downloaded folders, newest first.
+    static func folders() -> [URL] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        let all = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        return all.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { date($0) > date($1) }
+    }
+
+    /// Deletes one downloaded folder (only ever one inside `root`). Returns a reason it couldn't.
+    static func delete(_ folder: URL) -> String? {
+        guard folder.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else {
+            return "That folder isn't one Winnow downloaded."
+        }
+        do { try FileManager.default.removeItem(at: folder) } catch { return error.localizedDescription }
+        return nil
+    }
+}
+
+@MainActor @Observable
+final class CameraSession {
+    enum Phase: Equatable {
+        case intro
+        case looking
+        case listing(Int)
+        case ready
+        case downloading(done: Int, total: Int)
+        case failed(String)
+    }
+
+    var phase: Phase = .intro
+    var photos: [CameraPhoto] = []
+    var selected: Set<String> = []
+    var cameraName = ""
+    var logText = ""
+    var thumbs: [String: UIImage] = [:]
+
+    @ObservationIgnored private let link = CameraLink()
+    @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var thumbRequests: Set<String> = []
+
+    init() {
+        link.onLog = { [weak self] line in
+            Task { @MainActor in self?.logText += line + "\n" }
+        }
+    }
+
+    var previewOnlyCount: Int { photos.filter(\.isPreviewOnly).count }
+    var selectedPhotos: [CameraPhoto] { photos.filter { selected.contains($0.id) } }
+
+    func connect() {
+        job?.cancel()
+        phase = .looking
+        job = Task {
+            do {
+                let info = try await link.connect()
+                cameraName = info.name
+                phase = .listing(0)
+                let found = try await link.listPhotos { n in Task { @MainActor in
+                    if case .listing = self.phase { self.phase = .listing(n) }
+                } }
+                photos = found
+                selected = []
+                phase = .ready
+            } catch is CancellationError {
+                phase = .intro
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func loadThumb(_ photo: CameraPhoto) {
+        guard thumbs[photo.id] == nil, !thumbRequests.contains(photo.id),
+              let url = photo.thumbnail ?? photo.preview?.url else { return }
+        thumbRequests.insert(photo.id)
+        Task {
+            if let data = await link.thumbnailData(url), let image = UIImage(data: data) {
+                thumbs[photo.id] = await image.byPreparingThumbnail(ofSize: CGSize(width: 320, height: 320)) ?? image
+            } else {
+                thumbRequests.remove(photo.id)
+            }
+        }
+    }
+
+    /// Downloads the chosen photos into this camera's folder for today, then calls `done` with that folder.
+    /// A photo already there with the same name and size is not fetched again; a different photo with the same name
+    /// (cameras restart their numbering) gets a new name. Nothing is ever overwritten.
+    func download(then done: @escaping (URL, Int) -> Void) {
+        let chosen = selectedPhotos.filter { $0.best != nil }
+        guard !chosen.isEmpty, let model = link.info?.model else { return }
+        let folder = CameraDownloads.folder(model: model)
+        phase = .downloading(done: 0, total: chosen.count)
+        job = Task {
+            let fm = FileManager.default
+            var failed = 0
+            do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
+                phase = .failed("Winnow couldn't make a folder for the photos: \(error.localizedDescription)")
+                return
+            }
+            for (n, photo) in chosen.enumerated() {
+                if Task.isCancelled { break }
+                guard let rendition = photo.best else { continue }
+                do {
+                    if let target = Self.target(for: photo, size: rendition.size, in: folder) {
+                        let temp = try await link.download(rendition)
+                        // With no size from the camera (RAW previews), only the bytes can tell a repeat.
+                        if rendition.size == nil, Self.alreadyHave(temp, like: target, in: folder) {
+                            try? fm.removeItem(at: temp)
+                        } else {
+                            try fm.moveItem(at: temp, to: target)     // fails rather than overwrite
+                            if let date = photo.date {
+                                try? fm.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: target.path)
+                            }
+                        }
+                    }
+                } catch {
+                    if Task.isCancelled { break }
+                    failed += 1
+                    link.note("Download \(photo.title) failed: \(error.localizedDescription)")
+                }
+                phase = .downloading(done: n + 1, total: chosen.count)
+            }
+            await link.finish()
+            let got = chosen.count - failed
+            phase = .ready
+            if got > 0 { done(folder, failed) } else if !Task.isCancelled {
+                phase = .failed("None of the photos came through. Check the camera is still in Send to Smartphone and on the same Wi-Fi, then try again.")
+            }
+        }
+    }
+
+    /// Where a photo goes, or nil when the very same photo is already there.
+    static func target(for photo: CameraPhoto, size: Int64?, in folder: URL) -> URL? {
+        let fm = FileManager.default
+        var name = (photo.title as NSString).lastPathComponent
+        if name.isEmpty { name = "photo.jpg" }
+        // A RAW shot comes over as its JPEG preview: give it a .JPG name so it isn't mistaken for the RAW.
+        if photo.isPreviewOnly, (name as NSString).pathExtension.lowercased() != "jpg" {
+            name = ((name as NSString).deletingPathExtension) + ".JPG"
+        }
+        let stem = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var candidate = folder.appendingPathComponent(name)
+        var n = 2
+        while fm.fileExists(atPath: candidate.path) {
+            let have = (try? fm.attributesOfItem(atPath: candidate.path)[.size] as? Int64) ?? -1
+            if let size, have == size { return nil }
+            candidate = folder.appendingPathComponent("\(stem) \(n).\(ext)")
+            n += 1
+        }
+        return candidate
+    }
+
+    /// True when a file with the same name stem (DSC01234.JPG, DSC01234 2.JPG, …) already holds exactly these bytes.
+    static func alreadyHave(_ temp: URL, like target: URL, in folder: URL) -> Bool {
+        let fm = FileManager.default
+        let stem = target.deletingPathExtension().lastPathComponent
+        let base = stem.replacingOccurrences(of: #" \d+$"#, with: "", options: .regularExpression)
+        let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.contains { name in
+            let s = (name as NSString).deletingPathExtension
+            guard s == base || s.hasPrefix(base + " ") else { return false }
+            return fm.contentsEqual(atPath: folder.appendingPathComponent(name).path, andPath: temp.path)
+        }
+    }
+
+    func stop() { job?.cancel() }
+
+    func leave() {
+        job?.cancel()
+        let link = self.link
+        Task { await link.finish() }
+    }
+
+    var report: String {
+        "Winnow camera report\nCamera: \(cameraName)\nPhotos listed: \(photos.count), preview only: \(previewOnlyCount)\n\n" + logText
+    }
+}
+
+/// "From Camera": find the camera on its own Wi-Fi, show what it shares, download the chosen photos, open them.
+struct CameraView: View {
+    let open: (URL) -> Void
+    @State private var session = CameraSession()
+    @State private var showingDetails = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle(session.cameraName.isEmpty ? "From Camera" : session.cameraName)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { session.leave(); dismiss() }
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if session.phase == .ready && !session.photos.isEmpty {
+                            Button(session.selected.count == session.photos.count ? "Select None" : "Select All") {
+                                session.selected = session.selected.count == session.photos.count
+                                    ? [] : Set(session.photos.map(\.id))
+                            }
+                            Button {
+                                session.download { folder, failed in
+                                    open(folder)
+                                    dismiss()
+                                    if failed > 0 {
+                                        Library.shared.flash("\(failed) photo\(failed == 1 ? "" : "s") didn't come through. Open From Camera again to retry.")
+                                    }
+                                }
+                            } label: {
+                                Text("Download \(session.selected.count)").fontWeight(.semibold)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(session.selected.isEmpty)
+                        }
+                        Menu {
+                            Button { showingDetails = true } label: { Label("Details", systemImage: "doc.text.magnifyingglass") }
+                            if session.phase == .ready { Button { session.connect() } label: { Label("Refresh", systemImage: "arrow.clockwise") } }
+                        } label: { Label("More", systemImage: "ellipsis.circle") }
+                    }
+                }
+                .sheet(isPresented: $showingDetails) { CameraDetails(text: session.report) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch session.phase {
+        case .intro:
+            CameraIntro { session.connect() }
+        case .looking:
+            waiting("Looking for the camera…")
+        case .listing(let n):
+            waiting(n == 0 ? "Asking the camera what it has…" : "Found \(n) photos…")
+        case .downloading(let done, let total):
+            VStack(spacing: 18) {
+                ProgressView(value: Double(done), total: Double(max(total, 1))).frame(maxWidth: 360)
+                Text("Downloading \(min(done + 1, total)) of \(total)").font(.headline)
+                Text("Keep Winnow open and the camera on.").foregroundStyle(.secondary)
+                Button("Stop", role: .cancel) { session.stop() }
+            }
+            .padding(32)
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("No camera yet", systemImage: "camera.badge.ellipsis")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try Again") { session.connect() }.buttonStyle(.borderedProminent)
+                Button("Details") { showingDetails = true }
+            }
+        case .ready:
+            if session.photos.isEmpty {
+                ContentUnavailableView {
+                    Label("No photos shared", systemImage: "photo.on.rectangle")
+                } description: {
+                    Text("The camera is connected but shares no photos. On the camera, choose Send to Smartphone ▸ Select on Smartphone, then tap Refresh.")
+                } actions: {
+                    Button("Refresh") { session.connect() }
+                }
+            } else {
+                CameraGrid(session: session)
+            }
+        }
+    }
+
+    private func waiting(_ text: String) -> some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text(text).foregroundStyle(.secondary)
+            Button("Cancel") { session.stop() }.padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct CameraIntro: View {
+    let connect: () -> Void
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Take photos from your camera over Wi-Fi").font(.title2.weight(.bold))
+                step(1, "On the camera, press MENU and choose Wireless ▸ Send to Smartphone ▸ Select on Smartphone. It shows a network name that starts with DIRECT- and a password.")
+                step(2, "On this iPad, open Settings ▸ Wi-Fi and join that network. The iPad says it has no internet; that's fine, the camera is the network.")
+                step(3, "Come back to Winnow and tap Connect. If the iPad asks to find devices on your local network, tap Allow.")
+                Button(action: connect) {
+                    Label("Connect", systemImage: "wifi").font(.title3.weight(.semibold))
+                        .padding(.horizontal, 22).padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 6)
+                Text("Winnow talks only to your camera, on the camera's own Wi-Fi. Nothing goes to the internet. The camera sends JPEGs; for RAW files, use a card reader.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(28)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Text("\(n)").font(.headline).frame(width: 30, height: 30)
+                .background(Circle().fill(Color.accentColor.opacity(0.25)))
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct CameraGrid: View {
+    @Bindable var session: CameraSession
+
+    private var days: [(String, [CameraPhoto])] {
+        let f = DateFormatter()
+        f.dateStyle = .full
+        var order: [String] = []
+        var groups: [String: [CameraPhoto]] = [:]
+        for p in session.photos {
+            let key = p.date.map { f.string(from: $0) } ?? "No date"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(p)
+        }
+        return order.map { ($0, groups[$0]!) }
+    }
+
+    var body: some View {
+        ScrollView {
+            if session.previewOnlyCount > 0 {
+                Label("\(session.previewOnlyCount) of these are RAW photos. The camera sends them only as smaller JPEG previews; for the RAW files, use a card reader.",
+                      systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 12)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 6)], spacing: 6,
+                      pinnedViews: [.sectionHeaders]) {
+                ForEach(days, id: \.0) { day, photos in
+                    Section {
+                        ForEach(photos) { photo in tile(photo) }
+                    } header: {
+                        HStack {
+                            Text(day).font(.headline)
+                            Spacer()
+                            let ids = Set(photos.map(\.id))
+                            Button(ids.isSubset(of: session.selected) ? "Deselect Day" : "Select Day") {
+                                if ids.isSubset(of: session.selected) { session.selected.subtract(ids) }
+                                else { session.selected.formUnion(ids) }
+                            }
+                            .font(.subheadline)
+                        }
+                        .padding(.vertical, 8).padding(.horizontal, 10)
+                        .background(.bar)
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+
+    private func tile(_ photo: CameraPhoto) -> some View {
+        let on = session.selected.contains(photo.id)
+        return Button {
+            if on { session.selected.remove(photo.id) } else { session.selected.insert(photo.id) }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                Color.white.opacity(0.05)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image = session.thumbs[photo.id] {
+                            Image(uiImage: image).resizable().scaledToFit()
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .clipped()
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(on ? Color.accentColor : .white.opacity(0.8))
+                    .shadow(radius: 2)
+                    .padding(6)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : .clear, lineWidth: 3))
+            .overlay(alignment: .bottomLeading) {
+                Text(photo.title).font(.caption2).lineLimit(1)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
+                    .padding(6)
+            }
+        }
+        .buttonStyle(.plain)
+        .onAppear { session.loadThumb(photo) }
+        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")")
+    }
+}
+
+/// What the camera said, word for word, so a problem can be read (and shared) without guessing.
+private struct CameraDetails: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .navigationTitle("Camera Details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: text, subject: Text("Winnow camera report")) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+}

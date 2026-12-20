@@ -64,6 +64,9 @@ struct PadWelcome: View {
     let lib: Library
     @Binding var picking: Bool
     @State private var problem: String?
+    @State private var fromCamera = false
+    @State private var deleting: URL?
+    @State private var downloads: [URL] = []
 
     var body: some View {
         ScrollView {
@@ -71,13 +74,42 @@ struct PadWelcome: View {
                 Spacer(minLength: 60)
                 Image("Mark").resizable().scaledToFit().frame(width: 120, height: 120)
                 Text("Winnow").font(.largeTitle.weight(.bold))
-                Text("Plug in your card reader, then choose the card. Winnow finds the photos inside it.")
+                Text("Plug in your card reader, then choose the card. Winnow finds the photos inside it. Or take them from your camera over Wi-Fi.")
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
                 Button { picking = true } label: {
                     Label("Open a Card or Folder", systemImage: "sdcard").font(.title3.weight(.semibold))
                         .padding(.horizontal, 22).padding(.vertical, 12)
                 }
                 .buttonStyle(.borderedProminent)
+                Button { fromCamera = true } label: {
+                    Label("From Camera over Wi-Fi", systemImage: "camera").font(.title3.weight(.semibold))
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+
+                if !downloads.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Downloaded from Camera").font(.headline).foregroundStyle(.secondary).padding(.bottom, 8)
+                        ForEach(downloads, id: \.self) { folder in
+                            Button { access.openDownloaded(folder, in: lib) } label: {
+                                HStack {
+                                    Image(systemName: "camera.fill").foregroundStyle(.tint)
+                                    Text(folder.lastPathComponent).foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .contextMenu {
+                                Button("Delete from This iPad…", systemImage: "trash", role: .destructive) { deleting = folder }
+                            }
+                            Divider()
+                        }
+                    }
+                    .frame(maxWidth: 460)
+                    .padding(.top, 20)
+                }
 
                 if !access.recents.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
@@ -106,6 +138,21 @@ struct PadWelcome: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity)
+        }
+        .onAppear { downloads = CameraDownloads.folders() }
+        .onChange(of: fromCamera) { _, open in if !open { downloads = CameraDownloads.folders() } }
+        .fullScreenCover(isPresented: $fromCamera) {
+            CameraView { folder in access.openDownloaded(folder, in: lib) }
+        }
+        .confirmationDialog("Delete the photos downloaded to “\(deleting?.lastPathComponent ?? "")”?",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete from This iPad", role: .destructive) {
+                if let folder = deleting { problem = CameraDownloads.delete(folder) }
+                downloads = CameraDownloads.folders()
+            }
+        } message: {
+            Text("These are the copies Winnow downloaded from the camera, with their labels. The photos on the camera stay. Copies you made to Files stay too. This can't be undone.")
         }
         .alert("Can't open it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK") {}
