@@ -68,3 +68,10 @@ footer a { color: var(--muted); }
 }
 .cards ol li { margin-bottom: .45rem; }
 .cards ol b { color: var(--ink); font-weight: 600; }
+
+/* Privacy page: one readable column */
+.prose { max-width: 44rem; text-align: left; }
+.prose h1 { max-width: none; margin-inline: 0; font-size: clamp(2rem, 4vw, 2.8rem); }
+.prose h2 { margin-top: 2rem; }
+.prose ul { padding-left: 1.2rem; }
+.prose li { margin: .5rem 0; }
