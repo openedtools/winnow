@@ -60,6 +60,10 @@ Download the latest version from the [Releases page](../../../releases). Pick th
 Thumbnails appear almost at once. The folder list on the left works like Finder or Explorer: click any folder
 to look at its photos.
 
+The first time, three short tips appear at the bottom of the window as you go: how to label, how to see only
+your picks, and how to copy them out. Choose **Got it** to move on, or **Skip tips** to hide them. To see them
+again: **Help ▸ Show Tips Again** on a Mac, or the **⋯** menu ▸ **Show tips again** on Windows.
+
 ## 3. Pick your keepers
 
 Click the first photo, then:

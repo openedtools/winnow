@@ -1,0 +1,27 @@
+{
+  "next": [
+    {"name": "three labels teach the first tip",   "step": "label",  "event": "labeled:3",       "expect": "filter"},
+    {"name": "two labels are not enough yet",      "step": "label",  "event": "labeled:2",       "expect": "label"},
+    {"name": "labels after the first tip change nothing", "step": "filter", "event": "labeled:9", "expect": "filter"},
+    {"name": "finding F early skips to copying",   "step": "label",  "event": "showedLabeledOnly", "expect": "copy"},
+    {"name": "F on the filter tip moves on",       "step": "filter", "event": "showedLabeledOnly", "expect": "copy"},
+    {"name": "F on the copy tip changes nothing",  "step": "copy",   "event": "showedLabeledOnly", "expect": "copy"},
+    {"name": "a copy at any point ends the tips",  "step": "label",  "event": "copied",          "expect": "done"},
+    {"name": "a copy on the last tip ends them",   "step": "copy",   "event": "copied",          "expect": "done"},
+    {"name": "Got it moves to the next tip",       "step": "label",  "event": "gotIt",           "expect": "filter"},
+    {"name": "Got it on the last tip ends them",   "step": "copy",   "event": "gotIt",           "expect": "done"},
+    {"name": "Got it when done stays done",        "step": "done",   "event": "gotIt",           "expect": "done"},
+    {"name": "Skip ends them from anywhere",       "step": "filter", "event": "skip",            "expect": "done"},
+    {"name": "Show Tips Again starts over",        "step": "done",   "event": "showAgain",       "expect": "label"},
+    {"name": "nothing happens once done",          "step": "done",   "event": "labeled:5",       "expect": "done"}
+  ],
+  "visible": [
+    {"name": "nothing before a folder has photos", "step": "label",  "hasPhotos": false, "labeled": 0, "expect": null},
+    {"name": "first tip as soon as photos show",   "step": "label",  "hasPhotos": true,  "labeled": 0, "expect": "label"},
+    {"name": "filter tip waits for a label",       "step": "filter", "hasPhotos": true,  "labeled": 0, "expect": null},
+    {"name": "filter tip once something is labeled", "step": "filter", "hasPhotos": true, "labeled": 2, "expect": "filter"},
+    {"name": "copy tip waits for a label",         "step": "copy",   "hasPhotos": true,  "labeled": 0, "expect": null},
+    {"name": "copy tip once something is labeled", "step": "copy",   "hasPhotos": true,  "labeled": 1, "expect": "copy"},
+    {"name": "nothing once done",                  "step": "done",   "hasPhotos": true,  "labeled": 4, "expect": null}
+  ]
+}
