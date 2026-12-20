@@ -1,0 +1,114 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Welcome screen until a folder is open, then the grid; the viewer covers the grid while culling.
+struct RootView: View {
+    @Bindable var lib = Library.shared
+    @State private var access = FolderAccess()
+    @State private var signals = GridSignals()
+    @State private var picking = false
+    @State private var viewing = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            if lib.hasFolder {
+                LibraryView(lib: lib, signals: signals, access: access, viewing: $viewing)
+                // A layer over the grid rather than a full-screen cover: nothing to wait for when it closes,
+                // so the next tap on the grid always counts.
+                if viewing {
+                    Viewer(lib: lib, signals: signals) { viewing = false }
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
+            } else {
+                PadWelcome(access: access, lib: lib, picking: $picking)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: viewing)
+        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast).padding(.bottom, viewing ? 170 : 24) }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { access.open(url, in: lib) }
+        }
+        .onAppear { lib.grid = signals }
+        // The card was pulled while Winnow was in the background: close its photos and say so.
+        .onChange(of: scenePhase) { _, phase in if phase == .active { lib.checkOpenFolderStillExists() } }
+        .onChange(of: lib.folderURL) { _, url in
+            if url == nil { access.close(); viewing = false }
+        }
+        .onChange(of: lib.copyJob == nil) { _, done in if done { access.releaseHeld() } }
+    }
+}
+
+struct ToastBubble: View {
+    let text: String?
+    var body: some View {
+        ZStack {
+            if let text {
+                Text(text)
+                    .font(.callout.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 24)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: text)
+        .allowsHitTesting(false)
+    }
+}
+
+struct PadWelcome: View {
+    let access: FolderAccess
+    let lib: Library
+    @Binding var picking: Bool
+    @State private var problem: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Spacer(minLength: 60)
+                Image("Mark").resizable().scaledToFit().frame(width: 120, height: 120)
+                Text("Winnow").font(.largeTitle.weight(.bold))
+                Text("Plug in your card reader, then choose the card. Winnow finds the photos inside it.")
+                    .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+                Button { picking = true } label: {
+                    Label("Open a Card or Folder", systemImage: "sdcard").font(.title3.weight(.semibold))
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+
+                if !access.recents.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Recent").font(.headline).foregroundStyle(.secondary).padding(.bottom, 8)
+                        ForEach(access.recents) { recent in
+                            Button { problem = access.open(recent, in: lib) } label: {
+                                HStack {
+                                    Image(systemName: "folder.fill").foregroundStyle(.tint)
+                                    Text(recent.name).foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .contextMenu { Button("Remove from Recent", role: .destructive) { access.forget(recent) } }
+                            Divider()
+                        }
+                    }
+                    .frame(maxWidth: 460)
+                    .padding(.top, 20)
+                }
+                Text("Winnow never changes or deletes your photos. Labels go in small sidecar files next to each photo, which the Mac version, Lightroom and Bridge read too.")
+                    .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center).frame(maxWidth: 460)
+                    .padding(.top, 20)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .alert("Can't open it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK") {}
+        } message: { Text(problem ?? "") }
+    }
+}

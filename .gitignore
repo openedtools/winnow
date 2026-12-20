@@ -44,3 +44,5 @@ windows/**/TestResults/
 # release packaging output
 dist/
 !Tests/SharedFixtures/**/*.xmp
+# iPad app: XcodeGen makes the project from ipad/project.yml
+ipad/Winnow.xcodeproj/
