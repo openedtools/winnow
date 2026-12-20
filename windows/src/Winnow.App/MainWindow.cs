@@ -39,6 +39,10 @@ public sealed class MainWindow : Window
     private readonly TextBlock titleText = new(), subtitleText = new();
     private readonly Chip emptySubfolders;       // "Include Subfolders" on the empty-folder screen
     private readonly Chip toTop;                 // floating "back to the top" over the grid
+    private readonly TipGuide tips;
+    private readonly TipCard tipCard;            // the first-run tip that fits now
+    private int lastLabeledCount;
+    private bool lastOnlyLabeled;
     private readonly Slider thumbSlider;
     private readonly StackPanel sliderPanel;
     private readonly Border toolbar;
@@ -154,6 +158,12 @@ public sealed class MainWindow : Window
         toTop.Click += () => gridScroll.ScrollToTop();
         gridScroll.ScrollChanged += (_, _) => UpdateToTop();
 
+        // First-run tips (TipRules decides what each event means).
+        tips = new TipGuide(() => settings.TipStep, v => settings.TipStep = v);
+        tipCard = new TipCard(tips);
+        tips.Changed += () => chrome.Request();
+        lib.PhotosCopied += () => tips.Handle(TipEvent.Copied);
+
         // ── toolbar ──────────────────────────────────────────────────────
         thumbSlider = new Slider
         {
@@ -194,6 +204,7 @@ public sealed class MainWindow : Window
         stage.Children.Add(scanning);
         stage.Children.Add(dropOverlay);
         stage.Children.Add(toTop);
+        stage.Children.Add(tipCard);
         stage.Children.Add(toast);
 
         mainColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -462,6 +473,8 @@ public sealed class MainWindow : Window
         emptyFolder.Visibility = hasFolder && !lib.IsScanning && !hasPhotos ? Visibility.Visible : Visibility.Collapsed;
         noMatches.Visibility = hasFolder && !lib.IsScanning && hasPhotos && lib.VisibleCount == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateToTop();
+        NoteTipEvents();
+        tipCard.Update(hasFolder && !lib.IsScanning && hasPhotos, lib.LabeledCount);
         toast.Visibility = lib.Toast is null ? Visibility.Collapsed : Visibility.Visible;
         toastText.Text = lib.Toast ?? "";
         toastText.Foreground = Theme.White;
@@ -605,7 +618,20 @@ public sealed class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(cache);
         menu.Items.Add(shortcuts);
+        var showTips = new MenuItem { Header = "Show tips again" };
+        showTips.Click += (_, _) => tips.Handle(TipEvent.ShowAgain);
+        menu.Items.Add(showTips);
         menu.IsOpen = true;
+    }
+
+    /// <summary>Passes what changed since the last update to the first-run tips: more labels, or the "only labeled"
+    /// filter turned on.</summary>
+    private void NoteTipEvents()
+    {
+        if (lib.LabeledCount > lastLabeledCount) tips.Handle(TipEvent.Labeled(lib.LabeledCount));
+        if (lib.Filter.OnlyLabeled && !lastOnlyLabeled) tips.Handle(TipEvent.ShowedLabeledOnly);
+        lastLabeledCount = lib.LabeledCount;
+        lastOnlyLabeled = lib.Filter.OnlyLabeled;
     }
 
     /// <summary>Turns "include subfolders" on or off and re-reads the open folder at once, so the grid changes right

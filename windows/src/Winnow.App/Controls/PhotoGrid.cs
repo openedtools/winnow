@@ -418,7 +418,11 @@ public sealed class PhotoGrid : FrameworkElement, IScrollInfo
         data.SetData(DataFormats.FileDrop, files);
         lib.DragIds = ids.ToList();
         if (IsMouseCaptured) ReleaseMouseCapture();
-        try { DragDrop.DoDragDrop(this, data, DragDropEffects.Copy); }
+        try
+        {
+            // Dropped somewhere that took the files (Explorer, an editor): counts as copying them out.
+            if (DragDrop.DoDragDrop(this, data, DragDropEffects.Copy) != DragDropEffects.None) lib.ReportCopied();
+        }
         finally
         {
             lib.DragIds = new List<int>();

@@ -394,6 +394,7 @@ final class GridView: NSView, NSDraggingSource, GridEventSink {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { TipGuide.shared.handle(.copied) }   // dropped somewhere that took the files
         DispatchQueue.main.async { [lib] in lib.dragIDs = [] }       // after the drop handlers have run
     }
 

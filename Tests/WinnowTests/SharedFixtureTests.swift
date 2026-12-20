@@ -59,3 +59,36 @@ final class SharedFixtureTests: TempDirTestCase {
         }
     }
 }
+
+// MARK: - First-run tips
+
+extension SharedFixtureTests {
+    private static func step(_ name: String) -> TipStep {
+        ["label": .label, "filter": .filter, "copy": .copy, "done": .done][name]!
+    }
+
+    private static func event(_ text: String) -> TipEvent {
+        if text.hasPrefix("labeled:") { return .labeled(total: Int(text.dropFirst(8))!) }
+        return ["showedLabeledOnly": .showedLabeledOnly, "copied": .copied, "gotIt": .gotIt,
+                "skip": .skip, "showAgain": .showAgain][text]!
+    }
+
+    func testTipRules() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("SharedFixtures/tips.json"))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let next = try XCTUnwrap(root["next"] as? [[String: Any]])
+        XCTAssertFalse(next.isEmpty)
+        for c in next {
+            let got = TipRules.next(Self.step(c["step"] as! String), Self.event(c["event"] as! String))
+            XCTAssertEqual(got, Self.step(c["expect"] as! String), c["name"] as! String)
+        }
+        let visible = try XCTUnwrap(root["visible"] as? [[String: Any]])
+        for c in visible {
+            let got = TipRules.visible(Self.step(c["step"] as! String), hasPhotos: c["hasPhotos"] as! Bool,
+                                       labeledCount: c["labeled"] as! Int)
+            let want = (c["expect"] as? String).map { ["label": Tip.label, "filter": .filter, "copy": .copy][$0]! }
+            XCTAssertEqual(got, want, c["name"] as! String)
+        }
+    }
+}

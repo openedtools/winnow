@@ -18,6 +18,8 @@ public sealed class Library : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     /// <summary>The visible list was rebuilt (filter, sort, open, delete).</summary>
     public event Action? Reloaded;
+    /// <summary>Photos were copied somewhere: Copy to Folder, a sidebar drop or a drag out (for the first-run tips).</summary>
+    public event Action? PhotosCopied;
     /// <summary>These photos' cells changed (label, thumbnail arrived).</summary>
     public event Action<IReadOnlyCollection<int>>? ItemsChanged;
     /// <summary>Selection/cursor changed for these photos; bool = scroll the cursor into view.</summary>
@@ -707,6 +709,9 @@ public sealed class Library : INotifyPropertyChanged
     public void ToggleColorFilter(ColorLabel label) =>
         SetFilter((Filter with { OnlyLabeled = false, OnlyUnlabeled = false }).ToggleColor(label));
 
+    /// <summary>Tells listeners photos were copied out (the export dialog and drags out call this).</summary>
+    public void ReportCopied() => PhotosCopied?.Invoke();
+
     public void ToggleLabeledOnly()
     {
         var f = Filter with { ColorMask = 0, OnlyUnlabeled = false };
@@ -762,7 +767,11 @@ public sealed class Library : INotifyPropertyChanged
             else if (job.StopReason is { } reason)
                 Flash($"Copy stopped: {reason} {job.Copied + job.Skipped} of {job.Total} safely in {name}, nothing half-written.", 8);
             else if (failed > 0) Flash($"{job.Copied + job.Skipped} safely in {name} · {Format.Plural(failed, "problem")}", 5);
-            else Flash($"Copied {Format.Plural(job.Copied + job.Skipped, "photo")} to {name}" + (job.Skipped > 0 ? $" ({job.Skipped} already there)" : ""), 2.5);
+            else
+            {
+                Flash($"Copied {Format.Plural(job.Copied + job.Skipped, "photo")} to {name}" + (job.Skipped > 0 ? $" ({job.Skipped} already there)" : ""), 2.5);
+                ReportCopied();
+            }
             CopyJob = null;
         });
         return job.StartAsync(chosen, folder, new ExportJob.Options());

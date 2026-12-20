@@ -66,3 +66,5 @@ footer a { color: var(--muted); }
   .split, .split.flip { grid-template-columns: 1fr; }
   .split.flip > div:first-child { order: 0; }
 }
+.cards ol li { margin-bottom: .45rem; }
+.cards ol b { color: var(--ink); font-weight: 600; }

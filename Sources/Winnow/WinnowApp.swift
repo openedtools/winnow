@@ -154,6 +154,15 @@ struct WinnowCommands: Commands {
             Divider()
             Button("Keyboard Shortcuts    ?") { lib.showShortcuts = true }
         }
+
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts") { lib.showShortcuts = true }
+            Button("Show Tips Again") { TipGuide.shared.handle(.showAgain) }
+            Divider()
+            Button("Getting Started Guide") {
+                NSWorkspace.shared.open(URL(string: "https://github.com/openedtools/winnow/blob/main/docs/GETTING-STARTED.md")!)
+            }
+        }
     }
 }
 

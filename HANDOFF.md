@@ -39,6 +39,9 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   card, never one holding unbacked photos.
 
 **Windows**
+- [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
+  fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.
+  *Skip tips* and ⋯ ▸ *Show tips again* work, and the card never takes keyboard focus from the grid.
 - [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a
   clean PC: SmartScreen warns (the app is unsigned), the app starts and opens a folder, and `Winnow.exe` →
   Properties → Details shows version 0.1.1. So far only its checksum has been checked.

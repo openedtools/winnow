@@ -35,6 +35,13 @@ struct ContentView: View {
             return true
         }
         .frame(minWidth: 860, minHeight: 560)
+        // What the first-run tips watch for (TipRules decides what each means).
+        .onChange(of: lib.labeledCount) { old, new in
+            if new > old { TipGuide.shared.handle(.labeled(total: new)) }
+        }
+        .onChange(of: lib.filter.onlyLabeled) { _, on in
+            if on { TipGuide.shared.handle(.showedLabeledOnly) }
+        }
     }
 
     private var mainColumn: some View {
@@ -55,6 +62,7 @@ struct ContentView: View {
                 }
                 if dropTargeted && lib.dragIDs.isEmpty { DropOverlay() }
             }
+            .overlay(alignment: .bottom) { TipOverlay(lib: lib).padding(.bottom, 58) }
             .overlay(alignment: .bottom) { ToastView(text: lib.toast).padding(.bottom, 14) }
             .overlay(alignment: .bottomTrailing) {
                 if lib.hasFolder && lib.viewMode == .grid && lib.gridScrolledDown {
