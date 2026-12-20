@@ -102,7 +102,7 @@ struct PadWelcome: View {
                                 .contentShape(Rectangle())
                             }
                             .contextMenu {
-                                Button("Delete from This iPad…", systemImage: "trash", role: .destructive) { deleting = folder }
+                                Button("Delete from This \(Device.name)…", systemImage: "trash", role: .destructive) { deleting = folder }
                             }
                             Divider()
                         }
@@ -147,7 +147,7 @@ struct PadWelcome: View {
         .confirmationDialog("Delete the photos downloaded to “\(deleting?.lastPathComponent ?? "")”?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
-            Button("Delete from This iPad", role: .destructive) {
+            Button("Delete from This \(Device.name)", role: .destructive) {
                 if let folder = deleting { problem = CameraDownloads.delete(folder) }
                 downloads = CameraDownloads.folders()
             }

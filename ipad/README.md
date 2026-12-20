@@ -1,4 +1,4 @@
-# Winnow for iPad
+# Winnow for iPad and iPhone
 
 The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as is) with screens made for touch:
 
@@ -13,7 +13,7 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
 ## From Camera (Sony, over Wi-Fi)
 
 On the camera, choose *Send to Smartphone ▸ Select on Smartphone* and join the network it shows (`DIRECT-…`) in the
-iPad's Wi-Fi settings. In Winnow, *From Camera over Wi-Fi ▸ Connect* lists what the camera shares, grouped by day.
+iPad's or iPhone's Wi-Fi settings. In Winnow, *From Camera over Wi-Fi ▸ Connect* lists what the camera shares, grouped by day.
 Pick photos, *Download*, and they open like a card: same grid, labels and Copy.
 
 How it works (`Winnow/Camera/`):

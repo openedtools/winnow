@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+/// "iPad" or "iPhone", for wording that names the device.
+enum Device {
+    static var name: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
+}
+
 /// Where photos taken from the camera are kept: one folder per camera and day, inside the app (not shown in Files).
 /// Winnow opens that folder like a card, so the grid, labels and Copy work the same. Copy then puts picks in Files.
 enum CameraDownloads {
@@ -219,33 +224,58 @@ struct CameraView: View {
                         Button("Close") { session.leave(); dismiss() }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        if session.phase == .ready && !session.photos.isEmpty {
-                            Button(session.selected.count == session.photos.count ? "Select None" : "Select All") {
-                                session.selected = session.selected.count == session.photos.count
-                                    ? [] : Set(session.photos.map(\.id))
-                            }
-                            Button {
-                                session.download { folder, failed in
-                                    open(folder)
-                                    dismiss()
-                                    if failed > 0 {
-                                        Library.shared.flash("\(failed) photo\(failed == 1 ? "" : "s") didn't come through. Open From Camera again to retry.")
-                                    }
-                                }
-                            } label: {
-                                Text("Download \(session.selected.count)").fontWeight(.semibold)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(session.selected.isEmpty)
+                        // A phone's bar has no room for these: there, Select All is in the menu and Download is
+                        // a wide button along the bottom.
+                        if canDownload && !compact {
+                            Button(allSelected ? "Select None" : "Select All") { toggleAll() }
+                            downloadButton
                         }
                         Menu {
+                            if canDownload && compact {
+                                Button { toggleAll() } label: {
+                                    Label(allSelected ? "Select None" : "Select All", systemImage: "checkmark.circle")
+                                }
+                            }
                             Button { showingDetails = true } label: { Label("Details", systemImage: "doc.text.magnifyingglass") }
                             if session.phase == .ready { Button { session.connect() } label: { Label("Refresh", systemImage: "arrow.clockwise") } }
                         } label: { Label("More", systemImage: "ellipsis.circle") }
                     }
                 }
+                .safeAreaInset(edge: .bottom) {
+                    if canDownload && compact {
+                        downloadButton.controlSize(.large).frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .background(.bar)
+                    }
+                }
                 .sheet(isPresented: $showingDetails) { CameraDetails(text: session.report) }
         }
+    }
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    private var canDownload: Bool { session.phase == .ready && !session.photos.isEmpty }
+    private var allSelected: Bool { session.selected.count == session.photos.count }
+
+    private func toggleAll() {
+        session.selected = allSelected ? [] : Set(session.photos.map(\.id))
+    }
+
+    private var downloadButton: some View {
+        Button {
+            session.download { folder, failed in
+                open(folder)
+                dismiss()
+                if failed > 0 {
+                    Library.shared.flash("\(failed) photo\(failed == 1 ? "" : "s") didn't come through. Open From Camera again to retry.")
+                }
+            }
+        } label: {
+            Text(session.selected.isEmpty ? "Download" : "Download \(session.selected.count)")
+                .fontWeight(.semibold).frame(maxWidth: compact ? .infinity : nil)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(session.selected.isEmpty)
     }
 
     @ViewBuilder private var content: some View {
@@ -305,8 +335,8 @@ private struct CameraIntro: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Take photos from your camera over Wi-Fi").font(.title2.weight(.bold))
                 step(1, "On the camera, press MENU and choose Wireless ▸ Send to Smartphone ▸ Select on Smartphone. It shows a network name that starts with DIRECT- and a password.")
-                step(2, "On this iPad, open Settings ▸ Wi-Fi and join that network. The iPad says it has no internet; that's fine, the camera is the network.")
-                step(3, "Come back to Winnow and tap Connect. If the iPad asks to find devices on your local network, tap Allow.")
+                step(2, "On this \(Device.name), open Settings ▸ Wi-Fi and join that network. The \(Device.name) says it has no internet; that's fine, the camera is the network.")
+                step(3, "Come back to Winnow and tap Connect. If the \(Device.name) asks to find devices on your local network, tap Allow.")
                 Button(action: connect) {
                     Label("Connect", systemImage: "wifi").font(.title3.weight(.semibold))
                         .padding(.horizontal, 22).padding(.vertical, 10)
@@ -356,7 +386,7 @@ private struct CameraGrid: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.top, 12)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 6)], spacing: 6,
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6,
                       pinnedViews: [.sectionHeaders]) {
                 ForEach(days, id: \.0) { day, photos in
                     Section {

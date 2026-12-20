@@ -240,7 +240,7 @@ struct CopySheet: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button { copyToIPad() } label: {
-                    row("ipad", "To this iPad", "Files ▸ On My iPad ▸ Winnow ▸ \(lib.folderTitle)")
+                    row(Device.name == "iPhone" ? "iphone" : "ipad", "To this \(Device.name)", "Files ▸ On My \(Device.name) ▸ Winnow ▸ \(lib.folderTitle)")
                 }
                 Button { choosing = true } label: {
                     row("folder", "Choose a Folder…", "iCloud Drive, a drive, or anywhere in Files")
