@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 import Observation
 
 enum ViewMode { case grid, loupe }
@@ -117,7 +116,6 @@ final class Library {
     @ObservationIgnored private(set) var selection: Set<Int> = []
     @ObservationIgnored var columns = 1
     @ObservationIgnored weak var grid: GridEventSink?
-    @ObservationIgnored weak var mainWindow: NSWindow?
 
     /// Photos being dragged out of the grid right now (so the sidebar knows what a drop means).
     @ObservationIgnored var dragIDs: [Int] = []
@@ -790,16 +788,6 @@ final class Library {
             if FileManager.default.fileExists(atPath: sidecar.path) { urls.append(sidecar) }
         }
         return urls
-    }
-
-    func revealInFinder() {
-        let urls = targetIDs.map { photos[$0].url }
-        guard !urls.isEmpty else { return }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
-    }
-
-    func openInDefaultApp() {
-        for id in targetIDs.prefix(10) { NSWorkspace.shared.open(photos[id].url) }
     }
 
     // MARK: - Mode

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The eight color classes, bound to the number keys 1–8 (rainbow order).
@@ -22,30 +21,32 @@ enum ColorLabel: Int, CaseIterable, Identifiable, Codable, Hashable {
         }
     }
 
-    var nsColor: NSColor {
+    /// sRGB components, shared by both apps' drawing code.
+    var rgb: (r: Double, g: Double, b: Double) {
         switch self {
-        case .red:    return NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)
-        case .orange: return NSColor(srgbRed: 1.00, green: 0.62, blue: 0.04, alpha: 1)
-        case .yellow: return NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)
-        case .green:  return NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)
-        case .blue:   return NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1)
-        case .purple: return NSColor(srgbRed: 0.75, green: 0.35, blue: 0.95, alpha: 1)
-        case .pink:   return NSColor(srgbRed: 1.00, green: 0.39, blue: 0.51, alpha: 1)
-        case .gray:   return NSColor(srgbRed: 0.60, green: 0.60, blue: 0.62, alpha: 1)
+        case .red:    return (1.00, 0.27, 0.23)
+        case .orange: return (1.00, 0.62, 0.04)
+        case .yellow: return (1.00, 0.84, 0.04)
+        case .green:  return (0.20, 0.78, 0.35)
+        case .blue:   return (0.04, 0.52, 1.00)
+        case .purple: return (0.75, 0.35, 0.95)
+        case .pink:   return (1.00, 0.39, 0.51)
+        case .gray:   return (0.60, 0.60, 0.62)
         }
     }
 
-    var color: Color { Color(nsColor: nsColor) }
+    var color: Color { Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b) }
+
+    /// Text drawn on this color reads better dark than white.
+    var usesDarkText: Bool {
+        switch self {
+        case .yellow, .orange, .green, .gray, .pink: return true
+        default: return false
+        }
+    }
 
     /// Readable text color when drawn on top of this label color.
-    var textColor: NSColor {
-        switch self {
-        case .yellow, .orange, .green, .gray, .pink:
-            return NSColor.black.withAlphaComponent(0.85)
-        default:
-            return NSColor.white
-        }
-    }
+    var textSwiftUIColor: Color { usesDarkText ? Color.black.opacity(0.85) : .white }
 
     var xmpName: String { name }
 

@@ -56,9 +56,16 @@ final class ImagePipeline {
     private let diskDir: URL
 
     private init() {
+        #if os(iOS)
+        // An iPad has far less memory to spare than a Mac, and iOS ends apps that use too much.
+        thumbCache.totalCostLimit = 120 * 1024 * 1024
+        previewCache.totalCostLimit = 160 * 1024 * 1024
+        fullCache.totalCostLimit = 200 * 1024 * 1024
+        #else
         thumbCache.totalCostLimit = 220 * 1024 * 1024
         previewCache.totalCostLimit = 400 * 1024 * 1024
         fullCache.totalCostLimit = 700 * 1024 * 1024
+        #endif
         fullCache.countLimit = 3
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

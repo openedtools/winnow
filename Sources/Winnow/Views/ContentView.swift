@@ -18,7 +18,7 @@ struct ContentView: View {
             mainColumn
         }
         .background(Color(nsColor: Theme.window))
-        .background(WindowAccessor { lib.mainWindow = $0 })
+        .background(WindowAccessor { MainWindow.window = $0 })
         .inspector(isPresented: $inspectorVisible) {
             InspectorView(lib: lib).inspectorColumnWidth(min: 230, ideal: 260, max: 340)
         }

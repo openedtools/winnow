@@ -100,7 +100,7 @@ struct WinnowCommands: Commands {
             Divider()
             Button("Select All") {
                 if Self.isEditingText { Self.sendToResponder(#selector(NSText.selectAll(_:))) }
-                else if lib.mainWindow?.attachedSheet == nil { lib.selectAll() }
+                else if MainWindow.window?.attachedSheet == nil { lib.selectAll() }
             }.keyboardShortcut("a")
             Button("Select None") { lib.deselectAll() }.keyboardShortcut("a", modifiers: [.command, .shift])
         }
@@ -130,14 +130,14 @@ struct WinnowCommands: Commands {
             Button("Delete from Disk…") {
                 // ⌘⌫ must still mean "delete to start of line" while typing in a field.
                 if Self.isEditingText { Self.sendToResponder(#selector(NSResponder.deleteToBeginningOfLine(_:))); return }
-                guard lib.mainWindow?.attachedSheet == nil else { return }
+                guard MainWindow.window?.attachedSheet == nil else { return }
                 DeleteFlow.confirmAndDelete(lib.photosForDeletion, lib: lib)
             }
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(lib.currentPhoto == nil)
             Button("Delete Rejected from Disk…") {
                 if Self.isEditingText { return }
-                guard lib.mainWindow?.attachedSheet == nil else { return }
+                guard MainWindow.window?.attachedSheet == nil else { return }
                 DeleteFlow.confirmAndDeleteRejected(lib: lib)
             }
             .keyboardShortcut(.delete, modifiers: [.command, .shift])
