@@ -33,7 +33,13 @@ final class ImagePipeline {
     static func decodeWorkers(cores: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
         min(12, max(4, cores))
     }
+    #if os(iOS)
+    /// As many pixels as the longest iPad screen has. Five previews (the photo and two either side) then fit in the
+    /// smaller cache below; at 4096 they would push each other out and every swipe would decode again.
+    static let previewPixels = 2800
+    #else
     static let previewPixels = 4096
+    #endif
 
     /// Images and their jobs are keyed by `PhotoStamp.key` (path, size and modified second), not the path alone: a job
     /// still running for card A's DSC00001.ARW must not hand its picture to card B's.
@@ -112,7 +118,7 @@ final class ImagePipeline {
         let key = "p|" + photo.stamp.key
         if let hit = previewCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
-            let image = Self.decode(photo.url, maxPixel: Self.previewPixels, always: false)
+            let image = Self.quickPicture(photo, maxPixel: Self.previewPixels)
             if let image {
                 previewCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
@@ -235,7 +241,8 @@ final class ImagePipeline {
         // One open of the RAW for both the thumbnail and its capture time and size.
         guard let src = CGImageSourceCreateWithURL(photo.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
-        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, Self.thumbOptions(maxPixel: Self.thumbPixels, always: false) as CFDictionary) else { return nil }
+        guard let img = Self.embedded(photo, maxPixel: Self.thumbPixels)
+                ?? CGImageSourceCreateThumbnailAtIndex(src, 0, Self.thumbOptions(maxPixel: Self.thumbPixels, always: false) as CFDictionary) else { return nil }
         var stored: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.82]
         if let props {
             let meta = ExifReader.meta(from: props)
@@ -288,6 +295,22 @@ final class ImagePipeline {
         ]
         options[always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
         return options
+    }
+
+    /// The picture for looking, not for measuring focus: the JPEG inside a RAW, or the photo itself scaled down.
+    private static func quickPicture(_ photo: Photo, maxPixel: Int) -> CGImage? {
+        embedded(photo, maxPixel: maxPixel) ?? decode(photo.url, maxPixel: maxPixel, always: false)
+    }
+
+    /// On iPhone and iPad Winnow finds the JPEG inside the RAW itself, as the Windows app does, instead of trusting
+    /// ImageIO to use it: ImageIO may develop the whole RAW without saying so, which a phone can't do while scrolling.
+    /// The Mac keeps ImageIO, timed there on real cards. nil sends the caller to ImageIO.
+    private static func embedded(_ photo: Photo, maxPixel: Int) -> CGImage? {
+        #if os(iOS)
+        return photo.isRAW ? PhotoRenderer.embeddedPreview(photo.url, maxPixel: maxPixel) : nil
+        #else
+        return nil
+        #endif
     }
 
     /// `always: false` → use the embedded preview when the file has one (fast path for RAW).

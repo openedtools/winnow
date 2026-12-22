@@ -690,7 +690,7 @@ final class Library {
     // MARK: - Copy to a folder (sidebar drops)
 
     /// Copy photos into `folder` (verified, never overwriting, sidecars along) with a progress toast.
-    func copyPhotos(ids: [Int], to folder: URL) {
+    func copyPhotos(ids: [Int], to folder: URL, options: ExportJob.Options = .init()) {
         let chosen = ids.filter { photos.indices.contains($0) }.map { photos[$0] }
         guard !chosen.isEmpty else { return }
         if let running = copyJob, running.state == .running { flash("Still copying — one moment"); return }
@@ -710,11 +710,14 @@ final class Library {
             else {
                 let n = job.copied + job.skipped
                 TipGuide.shared.handle(.copied)
-                self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
+                let what = job.madeJPEGs ? "JPG" : "photo"
+                self.flash("Copied \(n) \(what)\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : "")
+                           + (job.smaller > 0 ? ". \(job.smaller) came out smaller than you picked: this device can't develop that camera's RAW files." : ""),
+                           duration: job.smaller > 0 ? 8 : 2.5)
             }
             self.copyJob = nil
         }
-        job.start(photos: chosen, to: folder, options: ExportJob.Options())
+        job.start(photos: chosen, to: folder, options: options)
     }
 
     // MARK: - Deleting from disk
