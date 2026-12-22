@@ -38,6 +38,12 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **A real card pulled mid-copy and mid-label** (#6, #7) on a physical card, not a disk image. Use a throwaway
   card, never one holding unbacked photos.
 
+**iPhone and iPad**
+- [ ] **Real camera RAWs on a real iPhone** (phone-culling PR): checked in the simulator with made-up DNG files only.
+  With a card of ARWs: thumbnails appear quickly, zooming in turns sharp, a 3000-pixel JPG really is 3000 pixels.
+- [ ] **Copying a few hundred JPGs on a real iPhone**: it stays awake until done, and doesn't run hot or get closed
+  by iOS for using too much memory.
+
 **Windows**
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.

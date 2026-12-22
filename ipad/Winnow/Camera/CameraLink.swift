@@ -29,7 +29,7 @@ enum CameraError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notFound:
-            return "Winnow can't find the camera. On the camera, choose Send to Smartphone, then join the Wi-Fi network it shows (it starts with DIRECT-) in this \(Device.name)'s Settings, and come back."
+            return "Winnow can't find the camera. On the camera, choose Send to Smartphone, then join the Wi-Fi network it shows (it starts with DIRECT-) in this \(ThisDevice.name)'s Settings, and come back."
         case .noContentDirectory:
             return "The camera answered, but it isn't sharing photos right now. On the camera, choose Send to Smartphone ▸ Select on Smartphone."
         case .badAnswer(let what):
@@ -88,7 +88,7 @@ final class CameraLink {
         #endif
         if let gateway = Self.wifiRouterGuess(), !hosts.contains(gateway) { hosts.append(gateway) }
         if !hosts.contains("10.0.0.1") { hosts.append("10.0.0.1") }
-        note("\(Device.name) Wi-Fi address: \(Self.wifiAddress() ?? "none")")
+        note("\(ThisDevice.name) Wi-Fi address: \(Self.wifiAddress() ?? "none")")
 
         for host in hosts {
             for path in Self.descriptionPaths {

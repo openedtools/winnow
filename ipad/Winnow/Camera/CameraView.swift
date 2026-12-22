@@ -1,11 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// "iPad" or "iPhone", for wording that names the device.
-enum Device {
-    static var name: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
-}
-
 /// Where photos taken from the camera are kept: one folder per camera and day, inside the app (not shown in Files).
 /// Winnow opens that folder like a card, so the grid, labels and Copy work the same. Copy then puts picks in Files.
 enum CameraDownloads {
@@ -335,8 +330,8 @@ private struct CameraIntro: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Take photos from your camera over Wi-Fi").font(.title2.weight(.bold))
                 step(1, "On the camera, press MENU and choose Wireless ▸ Send to Smartphone ▸ Select on Smartphone. It shows a network name that starts with DIRECT- and a password.")
-                step(2, "On this \(Device.name), open Settings ▸ Wi-Fi and join that network. The \(Device.name) says it has no internet; that's fine, the camera is the network.")
-                step(3, "Come back to Winnow and tap Connect. If the \(Device.name) asks to find devices on your local network, tap Allow.")
+                step(2, "On this \(ThisDevice.name), open Settings ▸ Wi-Fi and join that network. The \(ThisDevice.name) says it has no internet; that's fine, the camera is the network.")
+                step(3, "Come back to Winnow and tap Connect. If the \(ThisDevice.name) asks to find devices on your local network, tap Allow.")
                 Button(action: connect) {
                     Label("Connect", systemImage: "wifi").font(.title3.weight(.semibold))
                         .padding(.horizontal, 22).padding(.vertical, 10)
