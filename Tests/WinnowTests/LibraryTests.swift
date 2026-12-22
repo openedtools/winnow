@@ -54,6 +54,15 @@ final class LibraryTests: TempDirTestCase {
 
     // MARK: labeling
 
+    func testClosingAFolderForgetsUndo() {
+        let lib = makeLibrary(count: 2)
+        lib.setLabel(.red); lib.setLabel(.blue); lib.undo()
+        lib.closeFolder()
+        XCTAssertFalse(lib.canUndo); XCTAssertFalse(lib.canRedo)
+        lib.undo(); lib.redo()          // used to crash: the photos those steps name are gone
+        XCTAssertTrue(lib.photos.isEmpty)
+    }
+
     func testPressingTheSameLabelTwiceClearsIt() {
         let lib = makeLibrary()
         lib.setLabel(.red); XCTAssertEqual(lib.photos[0].label, .red)

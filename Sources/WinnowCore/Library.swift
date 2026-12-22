@@ -208,6 +208,7 @@ final class Library {
         gridScrolledDown = false
         pipeline.resetForNewFolder()
         photos = []
+        culling.forgetUndo()
         folderURL = nil
         filter = PhotoFilter()
         viewMode = .grid
