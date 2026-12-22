@@ -50,6 +50,33 @@ public class JpegScannerTests
         Assert.NotNull(range);
         Assert.Equal((byte)'I', jpeg[range!.Value.Start]);
     }
+
+    /// <summary>Two buffers made of nothing but false starts, one hiding each start inside the last one's segment.
+    /// The scan runs on its own task, so a slow one fails the test instead of hanging the run.</summary>
+    [Theory]
+    [InlineData(new byte[] { 0xFF, 0xD8 })]
+    [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04 })]
+    public async Task AFileFullOfFalseStartsIsGivenUpOnQuickly(byte[] pattern)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "winnow-" + Guid.NewGuid().ToString("N") + ".ARW");
+        try
+        {
+            File.WriteAllBytes(path, Enumerable.Repeat(pattern, 2_000_000 / pattern.Length).SelectMany(b => b).ToArray());
+            var extract = Task.Run(() => RawPreview.Extract(path));
+            Assert.Same(extract, await Task.WhenAny(extract, Task.Delay(TimeSpan.FromSeconds(20))));
+            Assert.Null(await extract);
+        }
+        finally { try { File.Delete(path); } catch { } }
+    }
+
+    /// <summary>A JPEG cut short right before the real preview must not swallow it.</summary>
+    [Fact]
+    public void AStartInsideAnUnfinishedJpegEndsIt()
+    {
+        var file = Fake.Concat(new byte[] { 0xFF, 0xD8 }, Fake.Jpeg(1616, 1080));
+        Assert.Equal(JpegScanner.Status.Invalid, JpegScanner.Probe(file, 0, out _));
+        Assert.Equal(1616 * 1080L, Assert.Single(JpegScanner.Scan(file, out _)).Area);
+    }
 }
 
 public class ExifReaderTests : TempDirTests
