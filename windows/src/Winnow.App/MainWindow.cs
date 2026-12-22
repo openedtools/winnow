@@ -553,7 +553,7 @@ public sealed class MainWindow : Window
         catch (Exception e) { lib.Flash($"Couldn't open that folder: {e.Message}", 5); }
     }
 
-    private void ShowExport() => ExportDialog.Run(this, lib);
+    private void ShowExport() => ExportDialog.Run(this, lib, settings);
 
     private void DeleteSelection()
     {

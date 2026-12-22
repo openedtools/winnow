@@ -56,6 +56,23 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **Everything from PRs #6 to #13** is unit-tested and compile-checked on a Mac only. On a PC: Copy to Folder
   (including a read-only photo, a full drive and a pulled card), pulling and reinserting a card while it is open
   (also under another drive letter), the thumbnail `.meta` files beside the cache, and a large folder's scan time.
+- [ ] **Copy to Folder as JPG** (windows-jpeg-copy PR): which picture is used, its size, the capture details and the
+  copy rules are unit-tested with a stand-in for the picture work; `Imaging/JpegRenderer.cs` and the dialog are only
+  compile-checked. On a PC, with copies of real photos:
+  - *RAW files* / *JPG* and the five sizes look right in the dialog, fit at 100% and 150% scaling, and are remembered
+    the next time and after a restart.
+  - Portrait photos (EXIF rotation 6 and 8), mirrored ones (2, 4, 5, 7) and upside down (3) come out upright, once.
+  - The long side has exactly the pixels asked for, and a 3:2 RAW's preview loses its thin black bars.
+  - Explorer ▸ Properties ▸ Details shows the date taken, camera, lens, exposure and place.
+  - Colors match the original for sRGB, for Adobe RGB set in the camera (no profile inside), and for a file with an
+    embedded profile such as Display P3.
+  - HEIC (with the HEIF extension), PNG and 16-bit TIFF photos convert; a portrait HEIC is not turned twice.
+  - Running the same copy twice says *already there* for every photo. This needs the Windows encoder to give the same
+    bytes each time.
+  - A few hundred large photos: time, memory, and *Stop*. A pulled card and a full drive stop with one reason.
+  - Afterwards it never offers to delete anything from the card.
+  - Choosing the originals' own folder through a mapped or `subst` drive letter is not recognized as the same folder.
+    Nothing is overwritten, but the JPGs would land beside the RAWs.
 - [ ] **Change-time cache key** is Mac only: on Windows, a metadata edit that keeps the modified time and size
   (exiftool -P) keeps the old cached capture time until Clear Cache.
 
@@ -94,7 +111,8 @@ against `main`. History only grows. The maintainer merges.
 
 ## Known gaps (not bugs)
 
-- Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW.
+- Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW. *Copy as JPG* uses the
+  camera's paired JPEG or that preview, so a RAW without a big enough one comes out smaller; the result says how many.
 - On Windows, a RAW with no usable embedded JPEG shows a grey placeholder unless Microsoft's *Raw Image Extension*
   is installed; HEIC needs the *HEIF Image Extensions*.
 - Windows is dark theme only, with no installer. Neither app is signed or notarized yet.
