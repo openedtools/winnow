@@ -32,7 +32,7 @@ final class JpegScannerTests: XCTestCase {
         let file = FakeRaw.concat(FakeRaw.junk(300), FakeRaw.jpeg(width: 200, height: 100), FakeRaw.junk(50), big, FakeRaw.junk(80))
         let (found, truncated) = file.withUnsafeBytes { JpegScanner.scan($0) }
         XCTAssertFalse(truncated)
-        XCTAssertEqual(found.map(\.area), [200 * 100, 4000 * 3000])   // the nested 160x120 is not listed
+        XCTAssertEqual(found.map { Int($0.area) }, [200 * 100, 4000 * 3000])   // the nested 160x120 is not listed
     }
 
     func testFindsTheExifBlockOfAJpeg() {
