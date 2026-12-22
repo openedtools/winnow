@@ -31,6 +31,12 @@ if [ -n "${WINNOW_VERSION:-}" ]; then
 fi
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-# Ad-hoc signature: enough to run on the Mac that built it. See README for notarized distribution.
-codesign --force --deep --sign - "$APP"
+# WINNOW_SIGN_IDENTITY names a Developer ID certificate, for a download that opens without a warning
+# (scripts/notarize-release.sh sets it). Without one, an ad-hoc signature is enough to run on the Mac that built it.
+# Both turn on the hardened runtime, which notarizing requires, so every build behaves like the released one.
+if [ -n "${WINNOW_SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$WINNOW_SIGN_IDENTITY" "$APP"
+else
+    codesign --force --options runtime --sign - "$APP"
+fi
 echo "✓ Built $APP"

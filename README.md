@@ -19,13 +19,11 @@ your keepers and copy them out, step by step.
 ## Download
 
 Each [release](../../releases) has a **macOS** download (macOS 14 or later, Apple Silicon and Intel) and a **Windows**
-download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET). Neither is signed or notarized yet,
-so the first launch asks you to confirm:
+download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET).
 
-- **macOS:** unzip, drag **Winnow** to Applications, open it, then go to **System Settings → Privacy & Security** and
-  click **Open Anyway**. (On macOS 14 right-click → Open also works.)
-- **Windows:** unzip and run `Winnow\Winnow.exe`. If SmartScreen says "Windows protected your PC", click
-  **More info → Run anyway**.
+- **macOS:** unzip, drag **Winnow** to Applications and open it. It is signed and notarized by Apple.
+- **Windows:** unzip and run `Winnow\Winnow.exe`. It isn't code-signed yet, so if SmartScreen says
+  "Windows protected your PC", click **More info → Run anyway**.
 
 ## Features
 
@@ -102,9 +100,8 @@ it is a Swift package.
 open build/Winnow.app
 ```
 
-Because the app is ad-hoc signed rather than notarized, macOS blocks the first launch of a downloaded copy:
-use **System Settings → Privacy & Security → Open Anyway** (on macOS 14, right-click → Open also works).
-A copy you build yourself on the same Mac opens normally.
+A copy you build yourself opens normally on the same Mac. The downloads on the releases page are signed and notarized;
+see [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 Run the tests:
 

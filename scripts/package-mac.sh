@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds a universal (Apple Silicon + Intel) Winnow.app and zips it for download.
 #   ./scripts/package-mac.sh 0.1.0     → dist/Winnow-0.1.0-macOS.zip
-# The app is ad-hoc signed, not notarized (see README: first launch needs "Open Anyway").
+# Ad-hoc signed unless WINNOW_SIGN_IDENTITY is set; scripts/notarize-release.sh makes the public download.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
