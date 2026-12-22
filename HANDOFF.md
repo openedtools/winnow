@@ -47,6 +47,8 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **Save to Photos and Share with real camera RAWs** (phone-share PR): Photos took a made-up DNG in the simulator.
   Try ARWs, a message, AirDrop, and the share sheet on an iPad.
 - [ ] **The light tap felt when marking** (phone-select PR): the simulator can't vibrate. Try it on an iPhone.
+- [ ] **Looking at camera photos large before choosing** (camera-viewer PR): checked against a stand-in camera only.
+  On a real one: how fast the large picture arrives while swiping, and what *Smaller, faster* really brings.
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**

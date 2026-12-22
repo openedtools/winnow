@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Network
 
 /// One photo the camera offers over Wi-Fi.
@@ -18,7 +19,14 @@ struct CameraPhoto: Identifiable, Hashable {
 
     /// What a download fetches: the original when the camera offers it, else its biggest preview.
     var best: Rendition? { original ?? preview }
+
+    func rendition(_ size: CameraDownloadSize) -> Rendition? { size == .smaller ? preview ?? original : best }
     var isPreviewOnly: Bool { original == nil && preview != nil }
+}
+
+/// What to bring over: the photo as shot, or the camera's own smaller JPEG, which leaves the big file on the camera.
+enum CameraDownloadSize: String {
+    case full, smaller
 }
 
 enum CameraError: LocalizedError {
@@ -328,6 +336,23 @@ final class CameraLink {
         guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
+    }
+
+    /// One photo at screen size, for looking at before choosing. Nil when it didn't come through.
+    func screenImage(_ rendition: CameraPhoto.Rendition) async -> CGImage? {
+        var request = URLRequest(url: rendition.url)
+        request.timeoutInterval = 30        // it may wait behind the grid's thumbnails
+        guard let (data, response) = try? await session.data(for: request), !Task.isCancelled,
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2400,
+            ] as CFDictionary)
+        }.value
     }
 
     /// Tells the camera the session is over, so it can leave sending mode cleanly. Best effort: some modes answer 404.

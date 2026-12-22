@@ -65,11 +65,20 @@ final class CameraSession {
     var cameraName = ""
     var logText = ""
     var thumbs: [String: UIImage] = [:]
+    /// The photo open large, over the grid.
+    var viewing: String?
+    /// Screen-size pictures near the one being viewed, and the ones that didn't come through.
+    var screens: [String: CGImage] = [:]
+    var screenFailed: Set<String> = []
+    var size = CameraDownloadSize(rawValue: UserDefaults.standard.string(forKey: "cameraDownloadSize") ?? "") ?? .full {
+        didSet { UserDefaults.standard.set(size.rawValue, forKey: "cameraDownloadSize") }
+    }
 
     @ObservationIgnored private let link = CameraLink()
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var left = false
     @ObservationIgnored private var thumbRequests: Set<String> = []
+    @ObservationIgnored private var screenJobs: [String: Task<Void, Never>] = [:]
 
     init() {
         link.onLog = { [weak self] line in
@@ -79,6 +88,19 @@ final class CameraSession {
 
     var previewOnlyCount: Int { photos.filter(\.isPreviewOnly).count }
     var selectedPhotos: [CameraPhoto] { photos.filter { selected.contains($0.id) } }
+    /// Only worth asking when the camera offers both sizes of something.
+    var offersSizes: Bool { photos.contains { $0.original != nil && $0.preview != nil } }
+
+    /// "48 MB", or nil when the camera doesn't say how big every chosen photo is.
+    func downloadSize(_ size: CameraDownloadSize) -> String? {
+        let sizes = selectedPhotos.compactMap { $0.rendition(size) }.map(\.size)
+        guard !sizes.isEmpty, !sizes.contains(nil) else { return nil }
+        return sizes.compactMap { $0 }.reduce(0, +).formatted(.byteCount(style: .file))
+    }
+
+    func toggle(_ id: String) {
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
 
     func connect() {
         job?.cancel()
@@ -93,6 +115,7 @@ final class CameraSession {
                 } }
                 photos = found
                 selected = []
+                closeViewer()
                 phase = .ready
             } catch is CancellationError {
                 phase = .intro
@@ -115,13 +138,45 @@ final class CameraSession {
         }
     }
 
+    /// Fetches the photo on screen first, then the next two and the one before. Pictures further away are let go, and
+    /// their requests stopped, so swiping fast never waits behind photos already passed.
+    func loadScreens(around id: String) {
+        guard let here = photos.firstIndex(where: { $0.id == id }) else { return }
+        let wanted = [here, here + 1, here - 1, here + 2].filter(photos.indices.contains).map { photos[$0] }
+        let near = Set(wanted.map(\.id))
+        for (id, job) in screenJobs where !near.contains(id) { job.cancel(); screenJobs[id] = nil }
+        for id in screens.keys where !near.contains(id) { screens[id] = nil }
+        screenFailed.formIntersection(near)
+        for photo in wanted where screens[photo.id] == nil && screenJobs[photo.id] == nil {
+            loadThumb(photo)
+            guard let rendition = photo.rendition(.smaller) else { screenFailed.insert(photo.id); continue }
+            screenFailed.remove(photo.id)
+            screenJobs[photo.id] = Task {
+                let image = await link.screenImage(rendition)
+                if Task.isCancelled { return }
+                screenJobs[photo.id] = nil
+                if let image { screens[photo.id] = image } else { screenFailed.insert(photo.id) }
+            }
+        }
+    }
+
+    func closeViewer() {
+        viewing = nil
+        screenJobs.values.forEach { $0.cancel() }
+        screenJobs = [:]
+        screens = [:]
+        screenFailed = []
+    }
+
     /// Downloads the chosen photos into this camera's folder for today, then calls `done` with that folder.
     /// A photo already there with the same name and size is not fetched again; a different photo with the same name
     /// (cameras restart their numbering) gets a new name. Nothing is ever overwritten.
     func download(then done: @escaping (URL, Int) -> Void) {
+        let size = self.size
         let chosen = selectedPhotos.filter { $0.best != nil }
         guard !chosen.isEmpty, let model = link.info?.model else { return }
         let folder = CameraDownloads.folder(model: model)
+        closeViewer()
         phase = .downloading(done: 0, total: chosen.count)
         job = Task {
             let fm = FileManager.default
@@ -132,9 +187,9 @@ final class CameraSession {
             }
             for (n, photo) in chosen.enumerated() {
                 if Task.isCancelled { break }
-                guard let rendition = photo.best else { continue }
+                guard let rendition = photo.rendition(size) else { continue }
                 do {
-                    if let target = Self.target(for: photo, size: rendition.size, in: folder) {
+                    if let target = Self.target(for: photo, rendition, in: folder) {
                         let temp = try await link.download(rendition)
                         // With no size from the camera (RAW previews), only the bytes can tell a repeat.
                         if rendition.size == nil, Self.alreadyHave(temp, like: target, in: folder) {
@@ -165,12 +220,12 @@ final class CameraSession {
     }
 
     /// Where a photo goes, or nil when the very same photo is already there.
-    static func target(for photo: CameraPhoto, size: Int64?, in folder: URL) -> URL? {
+    static func target(for photo: CameraPhoto, _ rendition: CameraPhoto.Rendition, in folder: URL) -> URL? {
         let fm = FileManager.default
         var name = (photo.title as NSString).lastPathComponent
         if name.isEmpty { name = "photo.jpg" }
-        // A RAW shot comes over as its JPEG preview: give it a .JPG name so it isn't mistaken for the RAW.
-        if photo.isPreviewOnly, (name as NSString).pathExtension.lowercased() != "jpg" {
+        // The smaller copy is always a JPEG, also of a RAW: give it a .JPG name so it isn't mistaken for the original.
+        if rendition != photo.original, !["jpg", "jpeg"].contains((name as NSString).pathExtension.lowercased()) {
             name = ((name as NSString).deletingPathExtension) + ".JPG"
         }
         let stem = (name as NSString).deletingPathExtension
@@ -179,7 +234,7 @@ final class CameraSession {
         var n = 2
         while fm.fileExists(atPath: candidate.path) {
             let have = (try? fm.attributesOfItem(atPath: candidate.path)[.size] as? Int64) ?? -1
-            if let size, have == size { return nil }
+            if let size = rendition.size, have == size { return nil }
             candidate = folder.appendingPathComponent("\(stem) \(n).\(ext)")
             n += 1
         }
@@ -204,6 +259,7 @@ final class CameraSession {
     func leave() {
         left = true
         job?.cancel()
+        closeViewer()
         let link = self.link
         Task { await link.finish() }
     }
@@ -233,8 +289,9 @@ struct CameraView: View {
                         // A phone's bar has no room for these: there, Select All is in the menu and Download is
                         // a wide button along the bottom.
                         if canDownload && !compact {
+                            if session.offersSizes { CameraSizeMenu(session: session) }
                             Button(allSelected ? "Select None" : "Select All") { toggleAll() }
-                            downloadButton
+                            downloadButton(wide: false)
                         }
                         Menu {
                             if canDownload && compact {
@@ -249,12 +306,20 @@ struct CameraView: View {
                 }
                 .safeAreaInset(edge: .bottom) {
                     if canDownload && compact {
-                        downloadButton.controlSize(.large).frame(maxWidth: .infinity)
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(.bar)
+                        HStack(spacing: 12) {
+                            if session.offersSizes { CameraSizeMenu(session: session) }
+                            downloadButton(wide: true).controlSize(.large).frame(maxWidth: .infinity)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.bar)
                     }
                 }
                 .sheet(isPresented: $showingDetails) { CameraDetails(text: session.report) }
+        }
+        .accessibilityHidden(session.viewing != nil)
+        // A layer over the grid, not a cover: taps are never lost while one closes.
+        .overlay {
+            if session.viewing != nil { CameraViewer(session: session) { downloadButton(wide: true).controlSize(.large) } }
         }
     }
 
@@ -267,7 +332,7 @@ struct CameraView: View {
         session.selected = allSelected ? [] : Set(session.photos.map(\.id))
     }
 
-    private var downloadButton: some View {
+    private func downloadButton(wide: Bool) -> some View {
         Button {
             session.download { folder, failed in
                 open(folder)
@@ -278,7 +343,7 @@ struct CameraView: View {
             }
         } label: {
             Text(session.selected.isEmpty ? "Download" : "Download \(session.selected.count)")
-                .fontWeight(.semibold).frame(maxWidth: compact ? .infinity : nil)
+                .fontWeight(.semibold).frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(.borderedProminent)
         .disabled(session.selected.isEmpty)
@@ -383,8 +448,24 @@ private struct CameraGrid: View {
         return order.map { ($0, groups[$0]!) }
     }
 
+    @AppStorage("cameraViewerSeen") private var seenViewer = false
+
     var body: some View {
+        ScrollViewReader { scroll in
+            grid
+                // Back from looking at photos large: show where the swiping ended.
+                .onChange(of: session.viewing) { old, new in if let new, old != nil { scroll.scrollTo(new, anchor: .center) } }
+        }
+    }
+
+    private var grid: some View {
         ScrollView {
+            if !seenViewer {
+                Label("Tap a photo to see it large. Tap its circle to choose it.", systemImage: "hand.tap")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 12)
+            }
             if session.previewOnlyCount > 0 {
                 Label("\(session.previewOnlyCount) of these are RAW photos. The camera sends them only as smaller JPEG previews; for the RAW files, use a card reader.",
                       systemImage: "info.circle")
@@ -420,9 +501,10 @@ private struct CameraGrid: View {
     private func tile(_ photo: CameraPhoto) -> some View {
         let on = session.selected.contains(photo.id)
         return Button {
-            if on { session.selected.remove(photo.id) } else { session.selected.insert(photo.id) }
+            seenViewer = true
+            session.viewing = photo.id
         } label: {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack {
                 Color.white.opacity(0.05)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
@@ -433,23 +515,33 @@ private struct CameraGrid: View {
                         }
                     }
                     .clipped()
+            }
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : .clear, lineWidth: 3))
+            .overlay(alignment: .bottomLeading) {
+                Text(photo.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
+                    .padding(6)
+                    .padding(.trailing, 28)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")")
+        .overlay(alignment: .bottomTrailing) {
+            Button { session.toggle(photo.id) } label: {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(on ? Color.accentColor : .white.opacity(0.8))
                     .shadow(radius: 2)
                     .padding(6)
+                    .frame(width: 48, height: 48, alignment: .bottomTrailing)
+                    .contentShape(Rectangle())
             }
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : .clear, lineWidth: 3))
-            .overlay(alignment: .bottomLeading) {
-                Text(photo.title).font(.caption2).lineLimit(1)
-                    .padding(.horizontal, 4).padding(.vertical, 2)
-                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
-                    .padding(6)
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose \(photo.title)")
+            .accessibilityAddTraits(on ? .isSelected : [])
         }
-        .buttonStyle(.plain)
         .onAppear { session.loadThumb(photo) }
-        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")")
     }
 }
 

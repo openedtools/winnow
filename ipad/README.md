@@ -34,7 +34,9 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
 
 On the camera, choose *Send to Smartphone ▸ Select on Smartphone* and join the network it shows (`DIRECT-…`) in the
 iPad's or iPhone's Wi-Fi settings. In Winnow, *From Camera over Wi-Fi ▸ Connect* lists what the camera shares, grouped by day.
-Pick photos, *Download*, and they open like a card: same grid, labels and Copy.
+Tap a photo to see it large and swipe through the rest; *Choose* (or the circle in the grid) picks it. *Full size*
+brings the photo as shot; *Smaller, faster* brings the camera's own ~2 MP JPEG. *Download*, and they open like a
+card: same grid, labels and Copy.
 
 How it works (`Winnow/Camera/`):
 - In that mode the camera is its own Wi-Fi network and a UPnP media server, the kind a smart TV reads from.
@@ -43,6 +45,8 @@ How it works (`Winnow/Camera/`):
   walking into date folders and paging through the list.
 - Each photo comes in several sizes: a thumbnail (for the picker grid), a ~2 MP preview, and the original. Winnow
   downloads the original when the camera offers it, else the largest preview.
+- The large view (`CameraViewer.swift`) shows that ~2 MP preview, never the original. It fetches the photo on screen,
+  the next two and the one before, and stops requests for photos already swiped past.
 - Only unicast: the camera's known address, the Wi-Fi's router address, and one SSDP question sent straight to
   each (no multicast, so no special Apple entitlement). The session refuses cellular data. Nothing goes to the internet.
 - Downloads go to the app's own folder (`Application Support/Camera Downloads/<model> <date>`), written whole and
