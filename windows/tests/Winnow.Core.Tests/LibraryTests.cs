@@ -53,6 +53,17 @@ public class LibraryTests : TempDirTests
     // MARK: labeling
 
     [Fact]
+    public void ClosingAFolderForgetsUndo()
+    {
+        var lib = NewLibrary(2).Lib;
+        lib.SetLabel(ColorLabel.Red); lib.SetLabel(ColorLabel.Blue); lib.Undo();
+        lib.CloseFolder();
+        Assert.False(lib.CanUndo); Assert.False(lib.CanRedo);
+        lib.Undo(); lib.Redo();          // used to throw: the photos those steps name are gone
+        Assert.Empty(lib.Photos);
+    }
+
+    [Fact]
     public void PressingTheSameLabelTwiceClearsIt()
     {
         var lib = NewLibrary(10).Lib;
