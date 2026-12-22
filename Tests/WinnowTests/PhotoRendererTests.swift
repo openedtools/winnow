@@ -187,6 +187,9 @@ final class PhotoRendererTests: TempDirTestCase {
         }
         print("per file: own reader \(ours / Double(files.count) * 1000) ms, ImageIO \(apples / Double(files.count) * 1000) ms")
         let url = try XCTUnwrap(files.first)
+        // Core Image develops on iOS; it must agree with ImageIO, which does on the Mac.
+        let ci = try XCTUnwrap(PhotoRenderer.develop(url, maxPixel: 2000)), io = try XCTUnwrap(ImagePipeline.decode(url, maxPixel: 2000, always: true))
+        XCTAssertEqual(ci.width, io.width, accuracy: 4); XCTAssertEqual(ci.height, io.height, accuracy: 4)
         for edge in [1080, 2048, nil] as [Int?] {
             let t = Date()
             let made = try XCTUnwrap(PhotoRenderer.jpeg(of: Photo(id: 0, url: url, name: "", stem: "", fileSize: 0, modified: Date(), isRAW: true, companions: []), longEdge: edge))

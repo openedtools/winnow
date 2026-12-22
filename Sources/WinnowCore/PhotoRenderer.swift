@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import CoreGraphics
+import CoreImage
 import UniformTypeIdentifiers
 
 /// Pictures made from a photo file: the embedded preview for looking, and a sized JPEG for copying.
@@ -58,6 +59,29 @@ enum PhotoRenderer {
                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
     }
 
+    // MARK: Developed RAW
+
+    /// The photo's own pixels, upright, no larger than `maxPixel`: a RAW is developed, anything else is decoded. Slow.
+    /// On iOS, ImageIO answers a request to develop a RAW with the small JPEG inside it and says nothing, so Core
+    /// Image does it there.
+    static func fullPicture(_ url: URL, isRAW: Bool, maxPixel: Int) -> CGImage? {
+        #if os(iOS)
+        if isRAW { return develop(url, maxPixel: maxPixel) }
+        #endif
+        return ImagePipeline.decode(url, maxPixel: maxPixel, always: true)
+    }
+
+    private static let developer = CIContext(options: [.cacheIntermediates: false])
+
+    static func develop(_ url: URL, maxPixel: Int) -> CGImage? {
+        guard let raw = CIRAWFilter(imageURL: url) else { return nil }
+        let edge = max(raw.nativeSize.width, raw.nativeSize.height)
+        guard edge > 0 else { return nil }
+        raw.scaleFactor = Float(min(1, CGFloat(maxPixel) / edge))
+        guard let picture = raw.outputImage, !picture.extent.isInfinite, !picture.extent.isEmpty else { return nil }
+        return developer.createCGImage(picture, from: picture.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
+    }
+
     // MARK: Sized JPEG
 
     struct Sized {
@@ -74,7 +98,7 @@ enum PhotoRenderer {
     static func jpeg(of photo: Photo, longEdge: Int?) -> Sized? {
         let source = CGImageSourceCreateWithURL(photo.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         let props = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] }
-        let size = props.map { ExifReader.meta(from: $0).size } ?? .zero
+        let size = fullSize(of: photo, props: props)
         let photoEdge = Int(max(size.width, size.height))
         let wanted = min(longEdge ?? .max, photoEdge > 0 ? photoEdge : .max)
 
@@ -83,6 +107,15 @@ enum PhotoRenderer {
         guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, flat, details(from: props) as CFDictionary)
         return CGImageDestinationFinalize(dest) ? Sized(data: out as Data, isSmaller: isSmaller) : nil
+    }
+
+    /// The upright size of the photo itself; zero when unknown. On iOS, ImageIO gives the size of the small JPEG inside
+    /// a RAW as if it were the RAW's, which would make every size asked for look like "already as large as it gets".
+    private static func fullSize(of photo: Photo, props: [String: Any]?) -> CGSize {
+        #if os(iOS)
+        if photo.isRAW { return CIRAWFilter(imageURL: photo.url)?.outputImage?.extent.size ?? .zero }
+        #endif
+        return props.map { ExifReader.meta(from: $0).size } ?? .zero
     }
 
     private static func pixels(of photo: Photo, size: CGSize, wanted: Int) -> (CGImage, isSmaller: Bool)? {
@@ -98,7 +131,10 @@ enum PhotoRenderer {
         let preview = RawPreview.extract(photo.url)
         if let preview, isEnough(max(preview.width, preview.height), wanted),
            let image = picture(preview, maxPixel: cap), let fitted = matching(image, size: size) { return (fitted, false) }
-        if let developed = ImagePipeline.decode(photo.url, maxPixel: cap, always: true) { return (developed, false) }
+        // Measured, never assumed: a decoder that can't develop this RAW may answer with the small preview instead.
+        if let developed = fullPicture(photo.url, isRAW: true, maxPixel: cap) {
+            return (developed, wanted != .max && !isEnough(developed, wanted))
+        }
         return preview.flatMap { picture($0, maxPixel: cap) }.map { ($0, true) }
     }
 

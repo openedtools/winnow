@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The open folder: filter chips on top, the photo grid, and a copy bar while a copy runs.
 struct LibraryView: View {
@@ -7,7 +6,8 @@ struct LibraryView: View {
     let signals: GridSignals
     let access: FolderAccess
     @Binding var viewing: Bool
-    @AppStorage("padThumbSize") private var thumbSize = 170.0
+    @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var copying = false
     @State private var advance = Pref.advanceAfterLabel
 
@@ -26,12 +26,13 @@ struct LibraryView: View {
                         Label("Nothing matches", systemImage: "line.3.horizontal.decrease.circle")
                     } actions: { Button("Show All") { lib.clearFilters() } }
                 } else {
-                    PhotoGrid(lib: lib, signals: signals, size: thumbSize) { id in
+                    PhotoGrid(lib: lib, signals: signals, size: $size) { id in
                         lib.setSelection([id], cursor: id, scroll: false)
                         viewing = true
                     }
                 }
                 if let job = lib.copyJob { CopyBar(job: job) }
+                else if narrow, lib.visibleCount > 0 { PhoneBar(size: $size, count: lib.visibleCount) { copying = true } }
             }
             .navigationTitle(lib.folderTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -54,23 +55,61 @@ struct LibraryView: View {
                         Picker("Sort", selection: Binding(get: { lib.sort }, set: { lib.setSort($0) })) {
                             ForEach(SortKey.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        Picker("Size", selection: $thumbSize) {
-                            Text("Small").tag(120.0); Text("Medium").tag(170.0); Text("Large").tag(260.0)
+                        Picker("Thumbnail Size", selection: $size) {
+                            ForEach(ThumbSize.allCases) { Text($0.name).tag($0) }
                         }
+                        .pickerStyle(.menu)
                         Toggle("Next Photo After Labeling", isOn: Binding(get: { advance }, set: { _ in
                             lib.toggleAdvance(); advance = Pref.advanceAfterLabel
                         }))
                         Toggle("Include Subfolders", isOn: Binding(get: { Pref.includeSubfolders }, set: { _ in lib.toggleSubfolders() }))
                     } label: { Label("Options", systemImage: "ellipsis.circle") }
-                    Button { copying = true } label: {
-                        Label("Copy \(lib.visibleCount)", systemImage: "square.and.arrow.down.on.square")
-                            .labelStyle(.titleAndIcon)
+                    if !narrow {
+                        Button { copying = true } label: {
+                            Label("Copy \(lib.visibleCount)", systemImage: "square.and.arrow.down.on.square")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .disabled(lib.visibleCount == 0 || lib.copyJob != nil)
                     }
-                    .disabled(lib.visibleCount == 0 || lib.copyJob != nil)
                 }
             }
             .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access) }
         }
+    }
+
+    /// An iPhone held upright: the buttons used most go to the bottom, where a thumb reaches.
+    private var narrow: Bool { widthClass == .compact }
+}
+
+/// Thumbnail size and Copy, along the bottom of an iPhone.
+struct PhoneBar: View {
+    @Binding var size: ThumbSize
+    let count: Int
+    let copy: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            step("minus", "Smaller thumbnails", to: size.smaller)
+            Image(systemName: "photo").foregroundStyle(.secondary).accessibilityHidden(true)
+            step("plus", "Larger thumbnails", to: size.larger)
+            Spacer()
+            Button(action: copy) {
+                Label("Copy \(count)…", systemImage: "square.and.arrow.down.on.square")
+                    .font(.body.weight(.semibold)).monospacedDigit()
+                    .padding(.horizontal, 6).frame(minHeight: 30)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func step(_ icon: String, _ name: String, to next: ThumbSize?) -> some View {
+        Button { if let next { withAnimation(.snappy) { size = next } } } label: {
+            Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(next == nil)
+        .accessibilityLabel(name)
     }
 }
 
@@ -124,38 +163,59 @@ struct FilterChips: View {
 struct PhotoGrid: View {
     let lib: Library
     let signals: GridSignals
-    let size: Double
+    @Binding var size: ThumbSize
     let open: (Int) -> Void
+    /// How far the current pinch had gone when it last changed the size.
+    @State private var pinched: CGFloat = 1
+
+    private static let margin: CGFloat = 12
 
     var body: some View {
         let _ = signals.reloads
         let _ = signals.selection
         let ids = lib.visible
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: size), spacing: 10)], spacing: 10) {
-                    ForEach(ids, id: \.self) { id in
-                        ThumbCell(lib: lib, signals: signals, id: id, current: id == lib.cursorID)
-                            .id(id)
-                            .onTapGesture { open(id) }
-                            .accessibilityAddTraits(.isButton)
-                            .contextMenu {
-                                ForEach(ColorLabel.allCases) { label in
-                                    Button { lib.setSelection([id], cursor: id, scroll: false); lib.setLabel(label) } label: {
-                                        Label(label.name, systemImage: "circle.fill")
+        GeometryReader { geo in
+            let count = size.columns(in: geo.size.width)
+            let cell = (geo.size.width - Self.margin * 2 - ThumbSize.gap * CGFloat(count - 1)) / CGFloat(count)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ThumbSize.gap), count: count), spacing: ThumbSize.gap) {
+                        ForEach(ids, id: \.self) { id in
+                            ThumbCell(lib: lib, signals: signals, id: id, current: id == lib.cursorID, width: cell)
+                                .id(id)
+                                .onTapGesture { open(id) }
+                                .accessibilityAddTraits(.isButton)
+                                .contextMenu {
+                                    ForEach(ColorLabel.allCases) { label in
+                                        Button { lib.setSelection([id], cursor: id, scroll: false); lib.setLabel(label) } label: {
+                                            Label(label.name, systemImage: "circle.fill")
+                                        }
                                     }
+                                    Button("Reject", systemImage: "xmark") { lib.setSelection([id], cursor: id, scroll: false); lib.toggleReject() }
                                 }
-                                Button("Reject", systemImage: "xmark") { lib.setSelection([id], cursor: id, scroll: false); lib.toggleReject() }
-                            }
+                        }
                     }
+                    .padding(Self.margin)
                 }
-                .padding(14)
+                .simultaneousGesture(pinch)
+                .onChange(of: signals.scrollTarget) { _, target in
+                    if let target { withAnimation { proxy.scrollTo(target.id, anchor: .center) } }
+                }
+                .onAppear { if let c = lib.cursorID { proxy.scrollTo(c, anchor: .center) } }
             }
-            .onChange(of: signals.scrollTarget) { _, target in
-                if let target { withAnimation { proxy.scrollTo(target.id, anchor: .center) } }
-            }
-            .onAppear { if let c = lib.cursorID { proxy.scrollTo(c, anchor: .center) } }
         }
+    }
+
+    /// Spread two fingers for bigger pictures, close them for more at once. One long pinch can go several steps.
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let change = value.magnification / pinched
+                guard let next = change > 1.3 ? size.larger : change < 1 / 1.3 ? size.smaller : nil else { return }
+                pinched = value.magnification
+                withAnimation(.snappy) { size = next }
+            }
+            .onEnded { _ in pinched = 1 }
     }
 }
 
@@ -164,7 +224,14 @@ struct ThumbCell: View {
     let signals: GridSignals
     let id: Int
     let current: Bool
+    let width: CGFloat
     @State private var image: CGImage?
+    @State private var source: URL?
+    @State private var onScreen = false
+    @Environment(\.displayScale) private var displayScale
+
+    /// Wider than the small cached picture has pixels for, by enough to look soft.
+    private var needsMore: Bool { width * displayScale > CGFloat(ImagePipeline.thumbPixels) * 1.4 }
 
     var body: some View {
         let _ = signals.items
@@ -181,11 +248,28 @@ struct ThumbCell: View {
             .aspectRatio(3 / 2, contentMode: .fit)
             .overlay(alignment: .topTrailing) {
                 if photo?.rejected == true {
-                    Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, .red).padding(6)
+                    Image(systemName: "xmark.circle.fill").font(width > 100 ? .title2 : .body).symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .red).padding(width > 100 ? 6 : 3)
                 }
             }
             .opacity(photo?.rejected == true ? 0.45 : 1)
+            caption(photo)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(current ? Color.white : .clear, lineWidth: 2))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([photo?.name, photo?.label?.name, photo?.rejected == true ? "Rejected" : nil].compactMap { $0 }.joined(separator: ", "))
+        .onAppear { onScreen = true }
+        // Let go of pictures that have scrolled away: a card holds thousands, a phone's memory does not.
+        .onDisappear { onScreen = false; image = nil }
+        .task(id: Wanted(url: photo?.url, more: needsMore)) { await load(photo) }
+    }
+
+    /// The name and stars, or only the label's color once the picture is too small to read a name under.
+    @ViewBuilder private func caption(_ photo: Photo?) -> some View {
+        let color = photo?.label?.color ?? Color.white.opacity(0.07)
+        if width > 100 {
             HStack(spacing: 4) {
                 Text(photo?.name ?? "").font(.caption2.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
@@ -193,17 +277,28 @@ struct ThumbCell: View {
             }
             .padding(.horizontal, 7).padding(.vertical, 5)
             .foregroundStyle(photo?.label?.textSwiftUIColor ?? Color.secondary)
-            .background(photo?.label?.color ?? Color.white.opacity(0.07))
+            .background(color)
+        } else {
+            color.frame(height: 9)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(current ? Color.white : .clear, lineWidth: 2))
-        .contentShape(Rectangle())
-        .task(id: photo?.url) {
-            guard let photo else { return }
-            image = nil
+    }
+
+    private struct Wanted: Equatable { let url: URL?; let more: Bool }
+
+    private func load(_ photo: Photo?) async {
+        guard let photo else { return }
+        if source != photo.url { image = nil; source = photo.url }
+        let small = ImagePipeline.thumbPixels
+        if image == nil {
             ImagePipeline.shared.loadThumbnail(photo, priority: Priority.visible) { img in
-                DispatchQueue.main.async { image = img }
+                DispatchQueue.main.async { if onScreen, source == photo.url, image == nil { image = img } }
             }
+        }
+        // Bigger pictures wait until scrolling settles on them, so a flick never queues decodes nobody will see:
+        // leaving the screen cancels this task during the wait.
+        guard needsMore, (image?.width ?? 0) <= small, (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
+        ImagePipeline.shared.loadPreview(photo, priority: Priority.visible) { img in
+            DispatchQueue.main.async { if onScreen, source == photo.url, let img { image = img } }
         }
     }
 }
@@ -213,73 +308,12 @@ struct CopyBar: View {
     var body: some View {
         HStack(spacing: 14) {
             ProgressView(value: job.progress).frame(maxWidth: 260)
-            Text(job.state == .running ? "Copying \(job.done) of \(job.total)…" : "Finishing…")
-                .font(.callout).monospacedDigit()
-            Spacer()
+            Text(job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
+                .font(.callout).monospacedDigit().lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
             if job.state == .running { Button("Stop", role: .destructive) { job.cancel() } }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
         .background(.bar)
-    }
-}
-
-/// Where the shown photos go. Copies only: the card is never changed.
-struct CopySheet: View {
-    let lib: Library
-    let access: FolderAccess
-    @Environment(\.dismiss) private var dismiss
-    @State private var choosing = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Copy the \(lib.visibleCount) photos shown").font(.title2.weight(.bold))
-                Text(lib.filter.isActive
-                     ? "These are copies: the photos on your card stay as they are. Each photo's sidecar, with its label, goes along."
-                     : "That's every photo. To copy only your picks, tap Labeled or a color at the top first. These are copies: your card stays as it is.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { copyToIPad() } label: {
-                    row("ipad", "To this iPad", "Files ▸ On My iPad ▸ Winnow ▸ \(lib.folderTitle)")
-                }
-                Button { choosing = true } label: {
-                    row("folder", "Choose a Folder…", "iCloud Drive, a drive, or anywhere in Files")
-                }
-                Spacer()
-            }
-            .padding(24)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
-                guard case .success(let url) = result else { return }
-                access.hold(url)
-                start(to: url)
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func row(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.title2).frame(width: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(.primary)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func copyToIPad() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let folder = docs.appendingPathComponent(lib.folderTitle, isDirectory: true)
-        start(to: folder)
-    }
-
-    private func start(to folder: URL) {
-        lib.copyPhotos(ids: lib.visible, to: folder)
-        dismiss()
     }
 }

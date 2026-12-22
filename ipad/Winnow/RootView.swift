@@ -14,6 +14,7 @@ struct RootView: View {
         ZStack {
             if lib.hasFolder {
                 LibraryView(lib: lib, signals: signals, access: access, viewing: $viewing)
+                    .accessibilityHidden(viewing)      // VoiceOver stays on the photo, not the grid underneath
                 // A layer over the grid rather than a full-screen cover: nothing to wait for when it closes,
                 // so the next tap on the grid always counts.
                 if viewing {
@@ -26,7 +27,7 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewing)
-        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast).padding(.bottom, viewing ? 170 : 24) }
+        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast).padding(.bottom, viewing ? 170 : 76) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { access.open(url, in: lib) }
         }
@@ -36,7 +37,11 @@ struct RootView: View {
         .onChange(of: lib.folderURL) { _, url in
             if url == nil { access.close(); viewing = false }
         }
-        .onChange(of: lib.copyJob == nil) { _, done in if done { access.releaseHeld() } }
+        .onChange(of: lib.copyJob == nil) { _, done in
+            if done { access.releaseHeld() }
+            // A locked iPhone pauses the app, and a pulled card then ends the copy: stay awake until it is done.
+            UIApplication.shared.isIdleTimerDisabled = !done
+        }
     }
 }
 

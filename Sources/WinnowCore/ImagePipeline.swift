@@ -145,7 +145,7 @@ final class ImagePipeline {
         let removed = fullScheduler.cancel { $0 != key }
         dropWaiters(removed)
         enqueue(key: key, priority: Priority.current, scheduler: fullScheduler, completion: completion) { [self] in
-            let image = Self.decode(photo.url, maxPixel: 16000, always: true)
+            let image = PhotoRenderer.fullPicture(photo.url, isRAW: photo.isRAW, maxPixel: 16000)
             if let image {
                 fullCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
