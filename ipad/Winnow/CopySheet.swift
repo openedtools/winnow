@@ -62,7 +62,7 @@ struct CopySheet: View {
                 start(to: url)
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.fraction(ThisDevice.isPhone ? 0.64 : 0.76), .large])
     }
 
     private var shown: [Photo] { lib.visible.compactMap { lib.photos.indices.contains($0) ? lib.photos[$0] : nil } }
