@@ -65,6 +65,11 @@ final class CameraSession {
     var cameraName = ""
     var logText = ""
     var thumbs: [String: UIImage] = [:]
+    /// Colors, stars and rejects made on the camera's photos, by photo id. Kept on disk by `saved`.
+    private(set) var marks: [String: MarkState] = [:]
+    var canUndo: Bool { !undoSteps.isEmpty }
+    /// The last mark couldn't be written down, so it would be lost with the app.
+    var markNotSaved = false
     /// The photo open large, over the grid.
     var viewing: String?
     /// Screen-size pictures near the one being viewed, and the ones that didn't come through.
@@ -78,6 +83,9 @@ final class CameraSession {
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var left = false
     @ObservationIgnored private var thumbRequests: Set<String> = []
+    private struct UndoStep { let id: String; let before: CameraMarks.Entry?; let wasSelected: Bool }
+    private var undoSteps: [UndoStep] = []
+    @ObservationIgnored private let saved = CameraMarks()
     @ObservationIgnored private var screenJobs: [String: Task<Void, Never>] = [:]
 
     init() {
@@ -113,8 +121,7 @@ final class CameraSession {
                 let found = try await link.listPhotos { n in Task { @MainActor in
                     if case .listing = self.phase { self.phase = .listing(n) }
                 } }
-                photos = found
-                selected = []
+                take(found)
                 closeViewer()
                 phase = .ready
             } catch is CancellationError {
@@ -135,6 +142,47 @@ final class CameraSession {
             } else {
                 thumbRequests.remove(photo.id)
             }
+        }
+    }
+
+    // MARK: Marking
+
+    private func key(_ photo: CameraPhoto) -> String {
+        CameraMarks.key(model: link.info?.model ?? "", title: photo.title, date: photo.dateText,
+                        size: (photo.original ?? photo.preview)?.size)
+    }
+
+    /// Marks one photo. A color or stars also picks it to download; a reject, or clearing its marks, lets it go.
+    func mark(_ id: String, _ mark: Mark) {
+        guard let photo = photos.first(where: { $0.id == id }) else { return }
+        let key = key(photo), new = saved.marks(key).applying(mark)
+        undoSteps.append(UndoStep(id: id, before: saved[key], wasSelected: selected.contains(id)))
+        markNotSaved = !saved.set(.init(marks: new, pending: true), for: key)
+        marks[id] = new
+        if new.isKeeper { selected.insert(id) } else { selected.remove(id) }
+    }
+
+    /// Takes back the last mark and says which photo it was on.
+    func undo() -> String? {
+        guard let step = undoSteps.popLast(), let photo = photos.first(where: { $0.id == step.id }) else { return nil }
+        markNotSaved = !saved.set(step.before, for: key(photo))
+        marks[step.id] = step.before?.marks
+        if step.wasSelected { selected.insert(step.id) } else { selected.remove(step.id) }
+        return step.id
+    }
+
+    /// The list just arrived, maybe after the Wi-Fi dropped: bring back marks made before, and pick again what was
+    /// picked, plus keepers not downloaded since they were marked. Ids may be new on each connection; keys are not.
+    private func take(_ found: [CameraPhoto]) {
+        let picked = Set(selectedPhotos.map(key))
+        photos = found
+        undoSteps = []
+        marks = [:]
+        selected = []
+        for photo in found {
+            let key = key(photo), entry = saved[key]
+            marks[photo.id] = entry?.marks
+            if picked.contains(key) || entry.map({ $0.pending && $0.marks.isKeeper }) == true { selected.insert(photo.id) }
         }
     }
 
@@ -189,11 +237,13 @@ final class CameraSession {
                 if Task.isCancelled { break }
                 guard let rendition = photo.rendition(size) else { continue }
                 do {
-                    if let target = Self.target(for: photo, rendition, in: folder) {
+                    var (target, isNew) = Self.target(for: photo, rendition, in: folder)
+                    if isNew {
                         let temp = try await link.download(rendition)
                         // With no size from the camera (RAW previews), only the bytes can tell a repeat.
-                        if rendition.size == nil, Self.alreadyHave(temp, like: target, in: folder) {
+                        if rendition.size == nil, let same = Self.alreadyHave(temp, like: target, in: folder) {
                             try? fm.removeItem(at: temp)
+                            (target, isNew) = (same, false)
                         } else {
                             try fm.moveItem(at: temp, to: target)     // fails rather than overwrite
                             if let date = photo.date {
@@ -202,6 +252,10 @@ final class CameraSession {
                         }
                     }
                     got += 1
+                    // The photo is here either way; without its label file, Winnow still has its own record.
+                    do { try saved.carry(key(photo), to: target, isNew: isNew) } catch {
+                        link.note("Marks of \(photo.title) not written: \(error.localizedDescription)")
+                    }
                 } catch {
                     if Task.isCancelled { break }
                     failed += 1
@@ -219,8 +273,8 @@ final class CameraSession {
         }
     }
 
-    /// Where a photo goes, or nil when the very same photo is already there.
-    static func target(for photo: CameraPhoto, _ rendition: CameraPhoto.Rendition, in folder: URL) -> URL? {
+    /// Where a photo goes, and whether it still has to be fetched: the very same photo may already be there.
+    static func target(for photo: CameraPhoto, _ rendition: CameraPhoto.Rendition, in folder: URL) -> (URL, isNew: Bool) {
         let fm = FileManager.default
         var name = (photo.title as NSString).lastPathComponent
         if name.isEmpty { name = "photo.jpg" }
@@ -234,24 +288,24 @@ final class CameraSession {
         var n = 2
         while fm.fileExists(atPath: candidate.path) {
             let have = (try? fm.attributesOfItem(atPath: candidate.path)[.size] as? Int64) ?? -1
-            if let size = rendition.size, have == size { return nil }
+            if let size = rendition.size, have == size { return (candidate, false) }
             candidate = folder.appendingPathComponent("\(stem) \(n).\(ext)")
             n += 1
         }
-        return candidate
+        return (candidate, true)
     }
 
-    /// True when a file with the same name stem (DSC01234.JPG, DSC01234 2.JPG, …) already holds exactly these bytes.
-    static func alreadyHave(_ temp: URL, like target: URL, in folder: URL) -> Bool {
+    /// The file with the same name stem (DSC01234.JPG, DSC01234 2.JPG, …) that already holds exactly these bytes.
+    static func alreadyHave(_ temp: URL, like target: URL, in folder: URL) -> URL? {
         let fm = FileManager.default
         let stem = target.deletingPathExtension().lastPathComponent
         let base = stem.replacingOccurrences(of: #" \d+$"#, with: "", options: .regularExpression)
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.contains { name in
+        return names.first { name in
             let s = (name as NSString).deletingPathExtension
             guard s == base || s.hasPrefix(base + " ") else { return false }
             return fm.contentsEqual(atPath: folder.appendingPathComponent(name).path, andPath: temp.path)
-        }
+        }.map(folder.appendingPathComponent)
     }
 
     func stop() { job?.cancel() }
@@ -461,7 +515,7 @@ private struct CameraGrid: View {
     private var grid: some View {
         ScrollView {
             if !seenViewer {
-                Label("Tap a photo to see it large. Tap its circle to choose it.", systemImage: "hand.tap")
+                Label("Tap a photo to see it large and mark it. Tap a circle to choose without opening.", systemImage: "hand.tap")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.top, 12)
@@ -500,6 +554,7 @@ private struct CameraGrid: View {
 
     private func tile(_ photo: CameraPhoto) -> some View {
         let on = session.selected.contains(photo.id)
+        let marks = session.marks[photo.id] ?? .none
         return Button {
             seenViewer = true
             session.viewing = photo.id
@@ -515,8 +570,10 @@ private struct CameraGrid: View {
                         }
                     }
                     .clipped()
+                    .opacity(marks.rejected ? 0.35 : 1)
             }
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : .clear, lineWidth: 3))
+            .overlay(alignment: .topLeading) { CameraMarkBadge(marks: marks).padding(6) }
             .overlay(alignment: .bottomLeading) {
                 Text(photo.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 4).padding(.vertical, 2)
@@ -526,7 +583,7 @@ private struct CameraGrid: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")")
+        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")\(marks.spoken)")
         .overlay(alignment: .bottomTrailing) {
             Button { session.toggle(photo.id) } label: {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
@@ -542,6 +599,32 @@ private struct CameraGrid: View {
             .accessibilityAddTraits(on ? .isSelected : [])
         }
         .onAppear { session.loadThumb(photo) }
+    }
+}
+
+/// A photo's color, stars or reject, small, in the corner of its thumbnail.
+private struct CameraMarkBadge: View {
+    let marks: MarkState
+    var body: some View {
+        if !marks.isEmpty {
+            HStack(spacing: 4) {
+                if marks.rejected { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
+                if let color = marks.label.flatMap(ColorLabel.init(rawValue:)) {
+                    Circle().fill(color.color).frame(width: 14, height: 14)
+                }
+                if marks.rating > 0 { Text("\(marks.rating)★").fontWeight(.semibold).foregroundStyle(.yellow) }
+            }
+            .font(.caption)
+            .padding(4)
+            .background(.black.opacity(0.6), in: Capsule())
+        }
+    }
+}
+
+private extension MarkState {
+    var spoken: String {
+        [label.flatMap(ColorLabel.init(rawValue:))?.name, rating > 0 ? "\(rating) stars" : nil, rejected ? "rejected" : nil]
+            .compactMap { $0 }.map { ", " + $0 }.joined()
     }
 }
 

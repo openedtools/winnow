@@ -7,6 +7,7 @@ struct CameraPhoto: Identifiable, Hashable {
     let id: String              // the camera's object id
     let title: String           // file name, such as DSC01234.JPG
     let date: Date?
+    let dateText: String?       // the date as the camera wrote it
     let original: Rendition?    // the photo as shot; Sony cameras leave this out for RAW
     let preview: Rendition?     // the largest smaller JPEG (about 2 megapixels)
     let thumbnail: URL?
@@ -292,7 +293,8 @@ final class CameraLink {
         guard cls.contains("imageItem") || original != nil || preview != nil else { return nil }
         let title = item.child("title")?.trimmedText ?? id
         let date = item.child("date").flatMap { parseDate($0.trimmedText) }
-        return CameraPhoto(id: id, title: title, date: date, original: original, preview: preview, thumbnail: thumb)
+        return CameraPhoto(id: id, title: title, date: date, dateText: item.child("date")?.trimmedText,
+                           original: original, preview: preview, thumbnail: thumb)
     }
 
     /// Camera dates are local time, usually with no zone ("2026-12-19T10:01:00"); read those in the iPad's zone.

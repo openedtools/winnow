@@ -288,11 +288,28 @@ struct KeyboardKeys: View {
 /// The eight colors as big buttons with their number key, then reject and stars. Tapping the photo's own color
 /// again clears it, like pressing the same number twice on the Mac.
 struct MarkBar: View {
-    let lib: Library
+    let apply: (Mark) -> Void
     /// The marks to show as on: the photo's, or what several photos have in common.
     let marks: MarkState?
     /// Runs before each mark, to say which photos it is for.
     var prepare: () -> Void = {}
+
+    init(marks: MarkState?, apply: @escaping (Mark) -> Void) {
+        self.marks = marks
+        self.apply = apply
+    }
+
+    init(lib: Library, marks: MarkState?, prepare: @escaping () -> Void = {}) {
+        self.init(marks: marks) { mark in
+            switch mark {
+            case .label(let color): lib.setLabel(color)
+            case .stars(let n): lib.setRating(n)
+            case .reject: lib.toggleReject()
+            }
+        }
+        self.prepare = prepare
+    }
+
     /// A light tap under the finger for each mark, so eyes can stay on the photo.
     @State private var taps = 0
     /// An iPhone on its side has no height to spare, so everything goes in one row.
@@ -318,14 +335,14 @@ struct MarkBar: View {
         .background(.ultraThinMaterial.opacity(0.9))
     }
 
-    private func mark(_ action: () -> Void) { prepare(); action(); taps += 1 }
+    private func mark(_ mark: Mark) { prepare(); apply(mark); taps += 1 }
 
     /// Up to `size` points each, shrinking together so all eight always fit across the screen.
     private func colors(_ size: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach(ColorLabel.allCases) { label in
                 let on = marks?.label == label.rawValue
-                Button { mark { lib.setLabel(label) } } label: {
+                Button { mark(.label(label)) } label: {
                     ZStack {
                         Circle().fill(label.color)
                         Text("\(label.rawValue)").font(.callout.weight(.bold))
@@ -345,7 +362,7 @@ struct MarkBar: View {
     }
 
     private var reject: some View {
-        Button { mark { lib.toggleReject() } } label: {
+        Button { mark(.reject) } label: {
             Label(marks?.rejected == true ? "Rejected" : "Reject", systemImage: "xmark.circle.fill")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(marks?.rejected == true ? Color.red : Color.secondary)
@@ -356,7 +373,7 @@ struct MarkBar: View {
     private func stars(_ size: CGFloat) -> some View {
         HStack(spacing: 4) {
             ForEach(1...5, id: \.self) { n in
-                Button { mark { lib.setRating(n) } } label: {
+                Button { mark(.stars(n)) } label: {
                     Image(systemName: (marks?.rating ?? 0) >= n ? "star.fill" : "star")
                         .font(.title3)
                         .foregroundStyle((marks?.rating ?? 0) >= n ? Color.yellow : Color.secondary)
