@@ -391,7 +391,7 @@ enum JpegScanner {
                 pos = info.end
             } else {
                 if status == .truncated { truncated = true }
-                pos = s + 3
+                pos = s + 2            // not 3: in FF D8 FF D8 FF the next start begins at this one's last byte
             }
         }
         return (found, truncated)

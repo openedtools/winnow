@@ -35,6 +35,12 @@ final class JpegScannerTests: XCTestCase {
         XCTAssertEqual(found.map { Int($0.area) }, [200 * 100, 4000 * 3000])   // the nested 160x120 is not listed
     }
 
+    func testScanFindsAJpegRightAfterAStrayStart() {
+        let file = FakeRaw.concat(Data([0xFF, 0xD8]), FakeRaw.jpeg(width: 200, height: 100))
+        let (found, _) = file.withUnsafeBytes { JpegScanner.scan($0) }
+        XCTAssertEqual(found.map { Int($0.width) }, [200])
+    }
+
     func testFindsTheExifBlockOfAJpeg() {
         let tiff = FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(make: "NIKON CORPORATION", model: "NIKON Z 6"))
         let jpeg = FakeRaw.jpeg(width: 100, height: 100, exifTiff: tiff)
