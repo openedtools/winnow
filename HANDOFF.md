@@ -51,6 +51,8 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   On a real one: how fast the large picture arrives while swiping, and what *Smaller, faster* really brings.
 - [ ] **Marking over Wi-Fi** (camera-marks PR): on a real camera, mark some photos, switch the camera off, reconnect:
   the marks are back. Then download: each file opens with its color and stars.
+- [ ] **Wi-Fi marks on the card** (card-marks PR): mark photos over Wi-Fi, then open the same card in a reader. Winnow
+  should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**

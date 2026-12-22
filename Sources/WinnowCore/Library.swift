@@ -600,6 +600,14 @@ final class Library {
         if p + 1 < visible.count { moveCursor(by: 1) }
     }
 
+    /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
+    /// By file rather than id: deleting photos renumbers them.
+    func addMarks(_ marks: [URL: MarkState]) {
+        let ids = photos.indices.filter { photos[$0].markState.isEmpty && marks[photos[$0].url] != nil }
+        applyMarks(ids) { photo in if let new = marks[photo.url] { photo.markState = new } }
+        flash("Marks added to \(ids.count) photo\(ids.count == 1 ? "" : "s")")
+    }
+
     private func applyMarks(_ ids: [Int], _ mutate: (inout Photo) -> Void) {
         var changes: [MarkChange] = []
         for id in ids {

@@ -50,6 +50,9 @@ How it works (`Winnow/Camera/`):
 - Marks made before a download are kept on the device by `CameraMarks` (`camera-marks.json`), saved at every tap, so a
   dropped connection loses nothing: reconnecting brings them back and picks the keepers not yet downloaded. A
   download gives each file its marks, sidecar included. The card itself is never written to or deleted from.
+- When the same photos are later opened from a card in a reader, Winnow offers to add those marks (`CardMarks.swift`).
+  A pair needs the same file number and the same capture time (within 2 seconds); if the camera gives only a day, the
+  same size to the byte as well. Photos already marked on the card are left alone, and one Undo takes it all back.
 - The large view (`CameraViewer.swift`) shows that ~2 MP preview, never the original. It fetches the photo on screen,
   the next two and the one before, and stops requests for photos already swiped past.
 - Only unicast: the camera's known address, the Wi-Fi's router address, and one SSDP question sent straight to

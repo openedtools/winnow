@@ -13,6 +13,8 @@ struct LibraryView: View {
     @State private var copying = false
     /// Photos picked to label or copy together; nil when not selecting.
     @State private var picks: Picks?
+    /// Marks made over Wi-Fi for photos in this folder, until they are added or turned down.
+    @State private var wifiMarks: [URL: MarkState] = [:]
     private let tips = TipGuide.shared
     @State private var advance = Pref.advanceAfterLabel
 
@@ -36,11 +38,17 @@ struct LibraryView: View {
                         viewing = true
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {        // below the last row, never over it
-                        if picks == nil, let tip = TipRules.visible(tips.step, hasPhotos: lib.hasPhotos, labeledCount: lib.labeledCount) {
+                        if picks == nil, !wifiMarks.isEmpty {
+                            WiFiMarksCard(marks: Array(wifiMarks.values)) {
+                                lib.addMarks(wifiMarks); wifiMarks = [:]
+                            } notNow: { wifiMarks = [:] }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if picks == nil, let tip = TipRules.visible(tips.step, hasPhotos: lib.hasPhotos, labeledCount: lib.labeledCount) {
                             TouchTipCard(tip: tip).transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
                     .animation(.easeOut(duration: 0.2), value: tips.step)
+                    .animation(.easeOut(duration: 0.2), value: wifiMarks.isEmpty)
                 }
                 if let job = lib.copyJob {
                     CopyBar(progress: job.progress, stop: job.state == .running ? { job.cancel() } : nil,
@@ -102,6 +110,7 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: pickedIDs ?? lib.visible) }
+            .task(id: lib.isScanning) { await findWiFiMarks() }
             // A filter can hide picked photos, and re-reading the folder renumbers them all.
             .onChange(of: signals.reloads) { picks?.keep(lib.visible) }
             .onChange(of: lib.isScanning) { picks = nil }
@@ -109,6 +118,15 @@ struct LibraryView: View {
             .onChange(of: lib.labeledCount) { old, new in if new > old { tips.handle(.labeled(total: new)) } }
             .onChange(of: lib.filter) { _, f in if f.onlyLabeled || !f.colors.isEmpty { tips.handle(.showedLabeledOnly) } }
         }
+    }
+
+    /// Downloaded photos already carry their marks, so this is for the card itself (or a copy of it).
+    private func findWiFiMarks() async {
+        wifiMarks = [:]
+        guard !lib.isScanning, lib.hasPhotos, let folder = lib.folderURL, !CameraDownloads.contains(folder) else { return }
+        let photos = lib.photos
+        let found = await Task.detached(priority: .utility) { CameraMarks().found(on: photos) }.value
+        if !Task.isCancelled, lib.folderURL == folder { wifiMarks = found }
     }
 
     /// The picked photos in the order on screen.

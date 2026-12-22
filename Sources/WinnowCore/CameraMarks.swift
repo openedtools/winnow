@@ -63,6 +63,7 @@ final class CameraMarks {
         [model, title, date ?? "", size.map(String.init) ?? ""].joined(separator: "|")
     }
 
+    var all: [String: Entry] { entries }
     subscript(key: String) -> Entry? { entries[key] }
     func marks(_ key: String) -> MarkState { entries[key]?.marks ?? .none }
 
