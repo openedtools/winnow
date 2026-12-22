@@ -20,8 +20,8 @@ For the next person or coding agent picking up Winnow. The ground rules, build a
   time; a faster folder scan; deletes that remove the right photos; an O(log n) job scheduler; and shared test
   cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details. Next
   structural step: issue #14 (one photo identity type, split `Library`).
-- **Releases:** v0.1.0 and v0.1.1 exist as draft releases, unsigned and not notarized. Publishing one is the
-  maintainer's call.
+- **Releases:** the Mac download is signed and notarized on the maintainer's Mac from v0.1.6 on; GitHub builds the
+  Windows one, which is unsigned. Steps are in CONTRIBUTING.md. Publishing is the maintainer's call.
 
 ## Not yet verified
 
@@ -91,7 +91,7 @@ against `main`. History only grows. The maintainer merges.
 - Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW.
 - On Windows, a RAW with no usable embedded JPEG shows a grey placeholder unless Microsoft's *Raw Image Extension*
   is installed; HEIC needs the *HEIF Image Extensions*.
-- Windows is dark theme only, with no installer. Neither app is signed or notarized yet.
+- Windows is dark theme only, with no installer. The Windows app isn't code-signed yet.
 - Windows memory on a big folder: a cold first pass over 3,152 photos settles around 1.6 GB of private bytes,
   0.55 GB with a warm thumbnail cache. Most of it is native memory from RAW preview extraction and large JPEG
   decodes; `GCConserveMemory`, fewer decode threads and a heap cap were measured and none was a clear win.

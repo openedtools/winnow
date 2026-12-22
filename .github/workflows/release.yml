@@ -1,53 +1,27 @@
 name: Release
 
-# Push a tag like v0.1.0 and this builds both apps and attaches them to a DRAFT GitHub release.
-# Nothing is visible to anyone until you press "Publish release" on that draft.
+# Push a tag like v0.1.0 and this tests and builds the Windows app and attaches it to a DRAFT GitHub release.
+# The Mac download is added from the maintainer's Mac, which holds the signing certificate:
 #
 #   git tag v0.1.0 && git push origin v0.1.0
+#   ./scripts/notarize-release.sh 0.1.0       once the draft exists
 #
-# Changes to this file or the packaging scripts run the same builds on a pull request, without releasing.
+# Nothing is visible to anyone until you press "Publish release" on that draft. Don't publish before the Mac
+# download is there: the website's Mac link would break.
+#
+# Changes to this file run the same build on a pull request, without releasing.
 on:
   push:
     tags: ['v*']
   pull_request:
     paths:
       - '.github/workflows/release.yml'
-      - 'scripts/package-mac.sh'
-      - 'scripts/build-app.sh'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Version
-        id: v
-        run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            V="${GITHUB_REF_NAME#v}"
-            [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag '$GITHUB_REF_NAME' must look like v1.2.3"; exit 1; }
-          else
-            V=0.0.0
-          fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-
-      - name: Test
-        run: swift test
-
-      - name: Package (universal, ad-hoc signed)
-        run: ./scripts/package-mac.sh "${{ steps.v.outputs.version }}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-macos
-          path: dist/*.zip
-          if-no-files-found: error
-
   windows:
     runs-on: windows-latest
     steps:
@@ -89,7 +63,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [macos, windows]
+    needs: [windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,12 +77,11 @@ jobs:
         working-directory: dist
         run: sha256sum *.zip > SHA256SUMS.txt
 
-      # Copies under names without a version, so the website's links
-      # (releases/latest/download/Winnow-macOS.zip) always fetch the newest published release.
-      - name: Fixed-name copies for the website
+      # A copy under a name without a version, so the website's link (releases/latest/download/Winnow-Windows-x64.zip)
+      # always fetches the newest published release. The notarizing script does the same for the Mac.
+      - name: Fixed-name copy for the website
         working-directory: dist
         run: |
-          cp Winnow-*-macOS.zip Winnow-macOS.zip
           cp Winnow-*-Windows-x64.zip Winnow-Windows-x64.zip
 
       - name: Draft the release
@@ -119,8 +92,7 @@ jobs:
           ## Install
 
           **macOS** (14 or later, Apple Silicon and Intel): unzip the macOS download and drag **Winnow** to Applications.
-          The app isn't notarized yet, so macOS blocks the first launch: open **System Settings → Privacy & Security**
-          and click **Open Anyway**. (On macOS 14, right-click → Open also works.)
+          Apple has checked it for malware (notarized), so it opens like any other downloaded app.
 
           **Windows** (10 or 11, 64-bit): unzip the Windows download and run `Winnow\Winnow.exe`. There is nothing to
           install. The app isn't code-signed yet, so SmartScreen may say "Windows protected your PC":
@@ -129,4 +101,4 @@ jobs:
           Winnow never modifies or moves your original photos. SHA-256 checksums are in `SHA256SUMS.txt`.
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --draft --title "Winnow ${GITHUB_REF_NAME#v}" --notes-file notes.md
+            --draft --title "Winnow ${GITHUB_REF_NAME#v} (Mac download not added yet)" --notes-file notes.md
