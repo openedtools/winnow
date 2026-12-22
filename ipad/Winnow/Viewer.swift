@@ -10,6 +10,7 @@ struct Viewer: View {
     let outbox: Outbox
     let close: () -> Void
 
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var copying = false
     @State private var image: CGImage?
     @State private var full: CGImage?
@@ -38,7 +39,7 @@ struct Viewer: View {
             VStack(spacing: 0) {
                 topBar(photo)
                 Spacer()
-                MarkBar(lib: lib, photo: photo)
+                MarkBar(lib: lib, marks: photo?.markState)
                     .background { GeometryReader { bar in Color.clear.onChange(of: bar.size.height + bar.safeAreaInsets.bottom, initial: true) { _, h in barHeight = h } } }
             }
         }
@@ -193,14 +194,41 @@ struct Viewer: View {
 
     // MARK: Bars
 
+    /// Undoing marks made on several photos selects them all. Here the next color is for the one on screen only.
+    private func undo() {
+        let here = lib.cursorID
+        lib.undo()
+        // Stay on this photo when it is one of those just undone; otherwise go to the one that was.
+        let stay = here.map { lib.selection.contains($0) } ?? false
+        if let c = stay ? here : lib.cursorID { lib.setSelection([c], cursor: c) }
+    }
+
     private func topBar(_ photo: Photo?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            buttons(photo)
+            // Its line stays when a photo has no details, so the bar never jumps while swiping.
+            if heightClass != .compact {
+                Text(exposure.isEmpty ? " " : exposure).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 58)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.ultraThinMaterial.opacity(0.9))
+        .opacity(scale > 1.01 ? 0 : 1)
+    }
+
+    /// "1/250 s · ƒ/2.8 · ISO 400 · 50 mm"
+    private var exposure: String { lib.currentExif?.summary ?? "" }
+
+    private func buttons(_ photo: Photo?) -> some View {
         HStack(spacing: 14) {
             Button { close() } label: {
                 Image(systemName: "square.grid.2x2").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(photo?.name ?? "").font(.headline).lineLimit(1).truncationMode(.middle)
-                Text(position).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(heightClass == .compact && !exposure.isEmpty ? "\(position)  ·  \(exposure)" : position)
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer()
             Button { copying = true } label: {
@@ -208,15 +236,12 @@ struct Viewer: View {
             }
             .disabled(photo == nil || lib.copyJob != nil || outbox.busy)
             .accessibilityLabel("Copy or share this photo")
-            Button { lib.undo() } label: {
+            Button { undo() } label: {
                 Image(systemName: "arrow.uturn.backward").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
             .disabled(!lib.canUndo)
             .keyboardShortcut("z", modifiers: .command)
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .background(.ultraThinMaterial.opacity(0.9))
-        .opacity(scale > 1.01 ? 0 : 1)
     }
 
     private var position: String {
@@ -264,7 +289,12 @@ struct KeyboardKeys: View {
 /// again clears it, like pressing the same number twice on the Mac.
 struct MarkBar: View {
     let lib: Library
-    let photo: Photo?
+    /// The marks to show as on: the photo's, or what several photos have in common.
+    let marks: MarkState?
+    /// Runs before each mark, to say which photos it is for.
+    var prepare: () -> Void = {}
+    /// A light tap under the finger for each mark, so eyes can stay on the photo.
+    @State private var taps = 0
     /// An iPhone on its side has no height to spare, so everything goes in one row.
     @Environment(\.verticalSizeClass) private var heightClass
 
@@ -282,17 +312,20 @@ struct MarkBar: View {
             }
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.9))
     }
 
+    private func mark(_ action: () -> Void) { prepare(); action(); taps += 1 }
+
     /// Up to `size` points each, shrinking together so all eight always fit across the screen.
     private func colors(_ size: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach(ColorLabel.allCases) { label in
-                let on = photo?.label == label
-                Button { lib.setLabel(label) } label: {
+                let on = marks?.label == label.rawValue
+                Button { mark { lib.setLabel(label) } } label: {
                     ZStack {
                         Circle().fill(label.color)
                         Text("\(label.rawValue)").font(.callout.weight(.bold))
@@ -312,10 +345,10 @@ struct MarkBar: View {
     }
 
     private var reject: some View {
-        Button { lib.toggleReject() } label: {
-            Label(photo?.rejected == true ? "Rejected" : "Reject", systemImage: "xmark.circle.fill")
+        Button { mark { lib.toggleReject() } } label: {
+            Label(marks?.rejected == true ? "Rejected" : "Reject", systemImage: "xmark.circle.fill")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(photo?.rejected == true ? Color.red : Color.secondary)
+                .foregroundStyle(marks?.rejected == true ? Color.red : Color.secondary)
                 .frame(minHeight: 36).contentShape(Rectangle())
         }
     }
@@ -323,10 +356,10 @@ struct MarkBar: View {
     private func stars(_ size: CGFloat) -> some View {
         HStack(spacing: 4) {
             ForEach(1...5, id: \.self) { n in
-                Button { lib.setRating(n) } label: {
-                    Image(systemName: (photo?.rating ?? 0) >= n ? "star.fill" : "star")
+                Button { mark { lib.setRating(n) } } label: {
+                    Image(systemName: (marks?.rating ?? 0) >= n ? "star.fill" : "star")
                         .font(.title3)
-                        .foregroundStyle((photo?.rating ?? 0) >= n ? Color.yellow : Color.secondary)
+                        .foregroundStyle((marks?.rating ?? 0) >= n ? Color.yellow : Color.secondary)
                         .frame(width: size, height: 36).contentShape(Rectangle())
                 }
                 .accessibilityLabel("\(n) star\(n == 1 ? "" : "s")")

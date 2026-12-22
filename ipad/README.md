@@ -6,6 +6,10 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   Picked folders are remembered as bookmarks on the welcome screen.
 - **Cull:** tap a photo, then swipe left and right. Tap a color (or press 1–8 on a keyboard) and Winnow moves to
   the next photo. Pinch or double-tap a spot to check focus there, swipe down or tap the grid button to go back.
+- **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), then a color, stars, reject or
+  Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.
+- **Filter** by labeled, color or stars. The viewer shows shutter speed, aperture, ISO and focal length.
+- **First-run tips:** the Mac's three (`TipGuide`), worded for touch. *Options ▸ Show Tips Again* repeats them.
 - **Labels** go in XMP sidecars next to each photo on the card, so the Mac app, Lightroom and Bridge see them.
 - **From Camera:** take photos straight from a Sony camera over Wi-Fi, no Sony app (see below).
 - **Copy:** filter to your picks, then *Copy*. Choose the RAW files exactly as shot, or a JPG of each at 1080, 2048,

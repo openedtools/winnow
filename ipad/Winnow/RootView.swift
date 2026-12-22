@@ -9,12 +9,14 @@ struct RootView: View {
     @State private var signals = GridSignals()
     @State private var picking = false
     @State private var viewing = false
+    /// Several photos are being picked: the taller bar along the bottom is up.
+    @State private var selecting = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
             if lib.hasFolder {
-                LibraryView(lib: lib, signals: signals, access: access, outbox: outbox, viewing: $viewing)
+                LibraryView(lib: lib, signals: signals, access: access, outbox: outbox, viewing: $viewing, selecting: $selecting)
                     .accessibilityHidden(viewing)      // VoiceOver stays on the photo, not the grid underneath
                 // A layer over the grid rather than a full-screen cover: nothing to wait for when it closes,
                 // so the next tap on the grid always counts.
@@ -28,7 +30,7 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewing)
-        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast ?? (viewing ? outbox.status : nil)).padding(.bottom, viewing ? 170 : 76) }
+        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast ?? (viewing ? outbox.status : nil)).padding(.bottom, viewing ? 170 : selecting ? 190 : 76) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { access.open(url, in: lib) }
         }
@@ -48,7 +50,7 @@ struct RootView: View {
             if phase == .active { lib.checkOpenFolderStillExists() }
         }
         .onChange(of: lib.folderURL) { _, url in
-            if url == nil { access.close(); viewing = false }
+            if url == nil { access.close(); viewing = false; selecting = false }
         }
         .onChange(of: lib.copyJob == nil) { _, done in
             if done { access.releaseHeld() }

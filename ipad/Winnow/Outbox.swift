@@ -60,6 +60,7 @@ final class Outbox {
                 else if files.isEmpty { lib.flash("Those photos couldn't be shared.", duration: 5) }
             case .photosApp:
                 let added = await addToPhotos(files)
+                if added > 0 { TipGuide.shared.handle(.copied) }
                 Self.clear()
                 if stopped { notes.insert("Stopped.", at: 0) }
                 else if added < files.count { notes.append("Photos didn't accept \(files.count - added).") }
@@ -118,7 +119,9 @@ final class Outbox {
 struct ShareSheet: UIViewControllerRepresentable {
     let files: [URL]
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: files, applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, sent, _, _ in if sent { TipGuide.shared.handle(.copied) } }
+        return sheet
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

@@ -23,7 +23,9 @@ struct CopySheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(ids.count == 1 ? shown.first?.name ?? "Copy 1 photo" : "Copy \(ids.count) photos").lineLimit(1).truncationMode(.middle).font(.title2.weight(.bold))
-                        Text(ids.count == 1 ? "Your card stays as it is." : lib.filter.isActive
+                        Text(ids.count == 1 ? "Your card stays as it is."
+                             : ids.count < lib.visibleCount ? "The photos you selected. Your card stays as it is."
+                             : lib.filter.isActive
                              ? "The photos shown now. Your card stays as it is, and each label goes along."
                              : "That's every photo. For only your picks, tap Labeled or a color at the top first. Your card stays as it is.")
                             .foregroundStyle(.secondary)

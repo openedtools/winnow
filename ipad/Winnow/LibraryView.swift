@@ -7,9 +7,13 @@ struct LibraryView: View {
     let access: FolderAccess
     let outbox: Outbox
     @Binding var viewing: Bool
+    @Binding var selecting: Bool
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var copying = false
+    /// Photos picked to label or copy together; nil when not selecting.
+    @State private var picks: Picks?
+    private let tips = TipGuide.shared
     @State private var advance = Pref.advanceAfterLabel
 
     var body: some View {
@@ -27,26 +31,36 @@ struct LibraryView: View {
                         Label("Nothing matches", systemImage: "line.3.horizontal.decrease.circle")
                     } actions: { Button("Show All") { lib.clearFilters() } }
                 } else {
-                    PhotoGrid(lib: lib, signals: signals, size: $size, covered: viewing) { id in
+                    PhotoGrid(lib: lib, signals: signals, size: $size, picks: $picks, covered: viewing) { id in
                         lib.setSelection([id], cursor: id, scroll: false)
                         viewing = true
                     }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {        // below the last row, never over it
+                        if picks == nil, let tip = TipRules.visible(tips.step, hasPhotos: lib.hasPhotos, labeledCount: lib.labeledCount) {
+                            TouchTipCard(tip: tip).transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: tips.step)
                 }
                 if let job = lib.copyJob {
                     CopyBar(progress: job.progress, stop: job.state == .running ? { job.cancel() } : nil,
                             text: job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
                 } else if let status = outbox.status { CopyBar(progress: outbox.progress, stop: { outbox.stop() }, text: status) }
-                else if narrow, lib.visibleCount > 0 { PhoneBar(size: $size, count: lib.visibleCount, busy: outbox.busy) { copying = true } }
+                else if picks != nil { pickBar }
+                else if narrow, lib.visibleCount > 0 {
+                    PhoneBar(size: $size, count: lib.visibleCount, busy: outbox.busy, select: { picks = Picks() }) { copying = true }
+                }
             }
             .navigationTitle(lib.folderTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { lib.closeFolder() } label: { Label("Close", systemImage: "chevron.backward") }
+                    if picks != nil { Button("Done") { picks = nil }.fontWeight(.semibold) }
+                    else { Button { lib.closeFolder() } label: { Label("Close", systemImage: "chevron.backward") } }
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
-                        Text(lib.folderTitle).font(.headline)
+                        Text(picks.map { $0.ids.isEmpty ? "Tap photos to select" : "\($0.ids.count) selected" } ?? lib.folderTitle).font(.headline)
                         Text("\(lib.totalCount) photos" + (lib.labeledCount > 0 ? " · \(lib.labeledCount) labeled" : ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -55,6 +69,14 @@ struct LibraryView: View {
                     Button { lib.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                         .disabled(!lib.canUndo)
                         .keyboardShortcut("z", modifiers: .command)
+                    if let picked = picks {
+                        let all = picked.ids.count == lib.visibleCount
+                        Button(all ? "None" : "All") { picks?.set(all ? [] : lib.visible) }
+                            .accessibilityLabel(all ? "Select none" : "Select all")
+                    } else {
+                    if !narrow {
+                        Button("Select") { picks = Picks() }.disabled(lib.visibleCount == 0)
+                    }
                     Menu {
                         Picker("Sort", selection: Binding(get: { lib.sort }, set: { lib.setSort($0) })) {
                             ForEach(SortKey.allCases) { Text($0.rawValue).tag($0) }
@@ -67,6 +89,7 @@ struct LibraryView: View {
                             lib.toggleAdvance(); advance = Pref.advanceAfterLabel
                         }))
                         Toggle("Include Subfolders", isOn: Binding(get: { Pref.includeSubfolders }, set: { _ in lib.toggleSubfolders() }))
+                        Button("Show Tips Again") { tips.handle(.showAgain) }
                     } label: { Label("Options", systemImage: "ellipsis.circle") }
                     if !narrow {
                         Button { copying = true } label: {
@@ -75,9 +98,41 @@ struct LibraryView: View {
                         }
                         .disabled(lib.visibleCount == 0 || lib.copyJob != nil || outbox.busy)
                     }
+                    }
                 }
             }
-            .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: lib.visible) }
+            .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: pickedIDs ?? lib.visible) }
+            // A filter can hide picked photos, and re-reading the folder renumbers them all.
+            .onChange(of: signals.reloads) { picks?.keep(lib.visible) }
+            .onChange(of: lib.isScanning) { picks = nil }
+            .onChange(of: picks == nil) { _, none in selecting = !none }
+            .onChange(of: lib.labeledCount) { old, new in if new > old { tips.handle(.labeled(total: new)) } }
+            .onChange(of: lib.filter) { _, f in if f.onlyLabeled || !f.colors.isEmpty { tips.handle(.showedLabeledOnly) } }
+        }
+    }
+
+    /// The picked photos in the order on screen.
+    private var pickedIDs: [Int]? { picks.map { p in lib.visible.filter(p.ids.contains) } }
+
+    /// Colors, reject and stars for every picked photo at once, and Copy.
+    private var pickBar: some View {
+        let _ = lib.revision
+        let ids = pickedIDs ?? []
+        return VStack(spacing: 0) {
+            MarkBar(lib: lib, marks: .shared(by: ids.map { lib.photos[$0].markState })) {
+                lib.setSelection(Set(ids), cursor: ids.first, scroll: false)
+            }
+            .disabled(ids.isEmpty)
+            .opacity(ids.isEmpty ? 0.4 : 1)
+            Button { copying = true } label: {
+                Label(ids.isEmpty ? "Copy or Share…" : "Copy or Share \(ids.count)…", systemImage: "square.and.arrow.down.on.square")
+                    .font(.body.weight(.semibold)).monospacedDigit().frame(maxWidth: 420, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(ids.isEmpty || outbox.busy)
+            .padding(.horizontal, 14).padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .background(.ultraThinMaterial.opacity(0.9))
         }
     }
 
@@ -90,6 +145,7 @@ struct PhoneBar: View {
     @Binding var size: ThumbSize
     let count: Int
     let busy: Bool
+    let select: () -> Void
     let copy: () -> Void
 
     var body: some View {
@@ -98,6 +154,7 @@ struct PhoneBar: View {
             Image(systemName: "photo").foregroundStyle(.secondary).accessibilityHidden(true)
             step("plus", "Larger thumbnails", to: size.larger)
             Spacer()
+            Button("Select", action: select).frame(minWidth: 44, minHeight: 44).padding(.trailing, 6)
             Button(action: copy) {
                 Label("Copy \(count)…", systemImage: "square.and.arrow.down.on.square")
                     .font(.body.weight(.semibold)).monospacedDigit()
@@ -129,6 +186,17 @@ struct FilterChips: View {
                 chip("All \(lib.totalCount)", on: !lib.filter.isActive) { lib.clearFilters() }
                 chip("Labeled \(lib.labeledCount)", on: lib.filter.onlyLabeled) { lib.toggleLabeledOnly() }
                 chip("Unlabeled \(lib.unlabeledCount)", on: lib.filter.onlyUnlabeled) { lib.toggleUnlabeledOnly() }
+                Menu {
+                    Picker("Stars", selection: Binding(get: { lib.filter.minRating }, set: { stars($0) })) {
+                        Text("Any").tag(0)
+                        ForEach(Array((1...5).reversed()), id: \.self) { n in
+                            Text(String(repeating: "★", count: n) + (n < 5 ? " and up" : "")).tag(n)
+                        }
+                    }
+                } label: {
+                    chipFace(lib.filter.minRating == 0 ? "Stars" : lib.filter.minRating == 5 ? "5★" : "\(lib.filter.minRating)★ and up", on: lib.filter.minRating > 0)
+                }
+                .accessibilityLabel("Filter by stars")
                 Divider().frame(height: 22)
                 ForEach(ColorLabel.allCases) { label in
                     let n = lib.labelCounts[label] ?? 0
@@ -156,13 +224,20 @@ struct FilterChips: View {
     }
 
     private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold)).monospacedDigit()
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(on ? Color.accentColor : Color.white.opacity(0.06), in: Capsule())
-                .foregroundStyle(on ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
+        Button(action: action) { chipFace(title, on: on) }.buttonStyle(.plain)
+    }
+
+    private func chipFace(_ title: String, on: Bool) -> some View {
+        Text(title).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(on ? Color.accentColor : Color.white.opacity(0.06), in: Capsule())
+            .foregroundStyle(on ? Color.white : Color.primary)
+    }
+
+    private func stars(_ n: Int) {
+        var f = lib.filter
+        f.minRating = n
+        lib.setFilter(f)
     }
 }
 
@@ -170,6 +245,7 @@ struct PhotoGrid: View {
     let lib: Library
     let signals: GridSignals
     @Binding var size: ThumbSize
+    @Binding var picks: Picks?
     /// The viewer is on top: it owns the preview queue, so cells ask for big pictures again once it closes.
     let covered: Bool
     let open: (Int) -> Void
@@ -189,17 +265,23 @@ struct PhotoGrid: View {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ThumbSize.gap), count: count), spacing: ThumbSize.gap) {
                         ForEach(ids, id: \.self) { id in
-                            ThumbCell(lib: lib, signals: signals, id: id, current: id == lib.cursorID, width: cell, covered: covered)
+                            ThumbCell(lib: lib, signals: signals, id: id, current: picks == nil && id == lib.cursorID, picked: picks.map { $0.ids.contains(id) },
+                                      width: cell, covered: covered)
                                 .id(id)
-                                .onTapGesture { open(id) }
+                                .onTapGesture { if picks != nil { picks?.toggle(id) } else { open(id) } }
                                 .accessibilityAddTraits(.isButton)
                                 .contextMenu {
-                                    ForEach(ColorLabel.allCases) { label in
-                                        Button { lib.setSelection([id], cursor: id, scroll: false); lib.setLabel(label) } label: {
-                                            Label(label.name, systemImage: "circle.fill")
+                                    if picks != nil {
+                                        Button("Select to Here", systemImage: "arrow.left.and.right") { picks?.extend(to: id, in: lib.visible) }
+                                    } else {
+                                        Button("Select", systemImage: "checkmark.circle") { picks = Picks(id) }
+                                        ForEach(ColorLabel.allCases) { label in
+                                            Button { lib.setSelection([id], cursor: id, scroll: false); lib.setLabel(label) } label: {
+                                                Label(label.name, systemImage: "circle.fill")
+                                            }
                                         }
+                                        Button("Reject", systemImage: "xmark") { lib.setSelection([id], cursor: id, scroll: false); lib.toggleReject() }
                                     }
-                                    Button("Reject", systemImage: "xmark") { lib.setSelection([id], cursor: id, scroll: false); lib.toggleReject() }
                                 }
                         }
                     }
@@ -232,6 +314,8 @@ struct ThumbCell: View {
     let signals: GridSignals
     let id: Int
     let current: Bool
+    /// nil when not selecting.
+    let picked: Bool?
     let width: CGFloat
     let covered: Bool
     @State private var image: CGImage?
@@ -262,13 +346,21 @@ struct ThumbCell: View {
                 }
             }
             .opacity(photo?.rejected == true ? 0.45 : 1)
+            .overlay(alignment: .topLeading) {
+                if let picked {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(width > 100 ? .title2 : .body)
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, picked ? Color.accentColor : .clear)
+                        .shadow(radius: 2).padding(width > 100 ? 6 : 3)
+                }
+            }
             caption(photo)
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(current ? Color.white : .clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(picked == true ? Color.accentColor : current ? Color.white : .clear, lineWidth: picked == true ? 3 : 2))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([photo?.name, photo?.label?.name, photo?.rejected == true ? "Rejected" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
         .onAppear { onScreen = true }
         // Let go of pictures that have scrolled away: a card holds thousands, a phone's memory does not.
         .onDisappear { onScreen = false; image = nil }
