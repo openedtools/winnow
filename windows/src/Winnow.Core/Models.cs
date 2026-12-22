@@ -158,6 +158,13 @@ public readonly record struct PhotoFilter(
 
     public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected || FileType is not null;
 
+    /// <summary>Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.</summary>
+    public bool OffersDeleteShown => OnlyUnlabeled && MinRating == 0;
+
+    /// <summary>The star filter in words: "Any Stars", "★★★ and up", "★★★★★".</summary>
+    public static string StarsTitle(int rating) =>
+        rating <= 0 ? "Any Stars" : new string('★', rating) + (rating < 5 ? " and up" : "");
+
     /// <summary>A photo's type as the filter sees it: its extension in capitals ("ARW", "JPG").</summary>
     public static string TypeOf(Photo p) => FileKinds.Ext(p.Path).ToUpperInvariant();
 

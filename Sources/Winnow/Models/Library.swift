@@ -33,6 +33,14 @@ struct PhotoFilter: Equatable {
         !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || fileType != nil
     }
 
+    /// Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.
+    var offersDeleteShown: Bool { onlyUnlabeled && minRating == 0 }
+
+    /// The star filter in words: "Any Stars", "★★★ and up", "★★★★★".
+    static func starsTitle(_ rating: Int) -> String {
+        rating <= 0 ? "Any Stars" : String(repeating: "★", count: rating) + (rating < 5 ? " and up" : "")
+    }
+
     /// A photo's type as the filter sees it: its extension in capitals.
     static func typeOf(_ p: Photo) -> String { p.url.pathExtension.uppercased() }
 

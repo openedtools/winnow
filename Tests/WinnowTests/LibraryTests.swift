@@ -441,6 +441,30 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertNil(lib.filter.fileType)
     }
 
+    func testTheStarFilterShowsThatManyAndUp() {
+        let lib = library((0..<6).map { i in var p = sized(i, "\(i).ARW", 1, raw: true); p.rating = i; return p })
+        var f = lib.filter; f.minRating = 4; lib.setFilter(f)
+        XCTAssertEqual(lib.visible, [4, 5])
+        XCTAssertTrue(lib.filter.isActive)
+
+        lib.setSelection([4], cursor: 4)
+        lib.setRating(1)
+        XCTAssertEqual(lib.visible, [5], "a photo rated lower leaves the view")
+
+        lib.clearFilters()
+        XCTAssertEqual(lib.visibleCount, 6)
+        XCTAssertEqual([0, 3, 5].map(PhotoFilter.starsTitle), ["Any Stars", "★★★ and up", "★★★★★"])
+    }
+
+    func testStarredPhotosAreNeverOfferedForDeletionTogether() {
+        var f = PhotoFilter()
+        XCTAssertFalse(f.offersDeleteShown)
+        f.onlyUnlabeled = true
+        XCTAssertTrue(f.offersDeleteShown)
+        f.minRating = 1
+        XCTAssertFalse(f.offersDeleteShown)
+    }
+
     func testTheTypeFilterCombinesWithTheOtherFilters() {
         var rejected = sized(1, "b.ARW", 1, raw: true); rejected.rejected = true
         let lib = library([sized(0, "a.ARW", 1, raw: true), rejected, sized(2, "c.JPG", 1, raw: false)])

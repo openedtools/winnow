@@ -199,6 +199,7 @@ struct FilterBar: View {
 
             // Worth showing only when there is a choice to make (or one is already made).
             if lib.typeCounts.count > 1 || lib.filter.fileType != nil { typeMenu }
+            if lib.filter.minRating > 0 || lib.photos.contains(where: { $0.rating > 0 }) { starsMenu }
 
             Spacer()
 
@@ -207,7 +208,7 @@ struct FilterBar: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
 
-            if lib.filter.onlyUnlabeled && lib.visibleCount > 0 {
+            if lib.filter.offersDeleteShown && lib.visibleCount > 0 {
                 deleteChip("Delete \(lib.visibleCount)…", help: "Delete every photo shown here from disk (asks first)") {
                     DeleteFlow.confirmAndDelete(lib.visible.map { lib.photos[$0] }, lib: lib,
                                                 reason: "These are the photos you didn’t label.")
@@ -275,6 +276,31 @@ struct FilterBar: View {
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(type != nil ? Color.accentColor.opacity(0.22) : Color.clear))
         .foregroundStyle(type != nil ? Color.accentColor : .secondary)
         .help("Show only one file type")
+    }
+
+    private var starsMenu: some View {
+        let stars = lib.filter.minRating
+        return Menu {
+            starsItem(0)
+            Divider()
+            ForEach(Array((1...5).reversed()), id: \.self) { starsItem($0) }
+        } label: {
+            Text(PhotoFilter.starsTitle(stars)).font(.system(size: 12, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(stars > 0 ? Color.accentColor.opacity(0.22) : Color.clear))
+        .foregroundStyle(stars > 0 ? Color.accentColor : .secondary)
+        .help("Show only photos with at least this many stars")
+    }
+
+    private func starsItem(_ stars: Int) -> some View {
+        Button {
+            var f = lib.filter; f.minRating = stars; lib.setFilter(f)
+        } label: {
+            if lib.filter.minRating == stars { Label(PhotoFilter.starsTitle(stars), systemImage: "checkmark") } else { Text(PhotoFilter.starsTitle(stars)) }
+        }
     }
 
     private func typeItem(_ title: String, type: String?) -> some View {
