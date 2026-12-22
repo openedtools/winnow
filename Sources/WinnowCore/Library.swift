@@ -120,6 +120,7 @@ final class Library {
     private let sidecars: SidecarWriter
     private let pipeline: ImagePipeline
     private let culling: Culling
+    private let presence: FolderPresence
 
     /// The app uses the shared stores; a test passes its own. The library takes over `sidecars.onError`, so a writer
     /// belongs to one library.
@@ -128,6 +129,7 @@ final class Library {
         self.sidecars = sidecars
         self.pipeline = pipeline
         culling = Culling(marks: marks, sidecars: sidecars)
+        presence = FolderPresence(marks: marks, sidecars: sidecars)
         sidecars.onError = { [weak self] message in
             // Writes failing because the card was just pulled: the "card removed" notice says it better.
             guard let self, self.pulledFolder == nil || self.hasFolder else { return }
@@ -162,7 +164,7 @@ final class Library {
     /// - Parameter deepFallback: if the folder holds no photos itself, look inside its subfolders
     ///   (right for a card root or DCIM; wrong for browsing Home, so the sidebar turns it off).
     func open(_ url: URL, selecting fileName: String? = nil, deepFallback: Bool = true) {
-        pulledFolder = nil; pulledStamp = nil
+        presence.stopWaiting()
         self.deepFallback = deepFallback
         isScanning = true
         folderURL = url
@@ -215,90 +217,55 @@ final class Library {
         setSelection([], cursor: nil, scroll: false)
     }
 
+    // MARK: - Folders and cards that go away
+
     /// If the open folder was moved, renamed or deleted outside Winnow (or its card was pulled), close it and say why,
     /// instead of leaving photos on screen that no longer exist. Returns true if it closed.
     @discardableResult
     func closeFolderIfGone() -> Bool {
-        guard let url = folderURL, !FileManager.default.fileExists(atPath: url.path) else { return false }
-        closeBecauseGone(url)
+        guard let url = folderURL, FolderPresence.isMissing(url) else { return false }
+        close(url, because: .missing)
         return true
     }
 
-    /// The check the app runs each time it comes back to the front. The disk is asked off the main thread — a dropped
-    /// network share or a sleeping drive can take seconds to answer — and a folder opened in the meantime is left alone.
+    /// The check the app runs each time it comes back to the front. The disk is asked off the main thread, and a
+    /// folder opened in the meantime is left alone.
     func checkOpenFolderStillExists() {
         guard let url = folderURL else { return }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard !FileManager.default.fileExists(atPath: url.path) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.folderURL == url else { return }
-                self.closeBecauseGone(url)
-            }
+        presence.check(url) { [weak self] in
+            guard let self, self.folderURL == url else { return }
+            self.close(url, because: .missing)
         }
     }
-
-    // MARK: - Cards pulled and put back
-
-    /// The folder closed because its card was removed, and the photo the cursor was on. Opened again when the same
-    /// card comes back, unless another folder was opened in the meantime.
-    private(set) var pulledFolder: URL?
-    private(set) var pulledCursorName: String?
-    /// One photo from the pulled folder, to recognise the card when something mounts at the same path: many cards
-    /// are all named "Untitled" and hold the same file names.
-    private(set) var pulledStamp: PhotoStamp?
 
     /// A card or drive went away (ejected or pulled). Closes the open folder at once if it was on it, instead of
     /// leaving photos on screen whose labels can no longer be written. The labels are already in Winnow's own record.
     func volumeDidUnmount(_ volume: URL) {
-        guard let url = folderURL, Self.isInside(url, volume) else { return }
-        let cursorName = cursorID.flatMap { photos.indices.contains($0) ? photos[$0].name : nil }
-        let reference = cursorID.flatMap { photos.indices.contains($0) ? photos[$0] : nil } ?? photos.first
-        marks.flush()
-        sidecars.flush()                            // anything still queued fails now and is kept for the card's return
-        closeFolder()
-        pulledFolder = url
-        pulledCursorName = cursorName
-        pulledStamp = reference?.stamp
-        flash("“\(volume.lastPathComponent)” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", duration: 8)
+        guard let url = folderURL, FolderPresence.isInside(url, volume) else { return }
+        close(url, because: .volumeRemoved(volume))
     }
 
-    /// A card or drive appeared. Finishes label writes that the pull interrupted, and if it is the card whose photos
-    /// were closed, opens them again where you were. The card is checked by one of its photos (same size and modified
-    /// time), not just its name. The disk work runs off the main thread, and the folder reopens only after the label
-    /// writes finished, so the scan reads the new sidecars. `done` runs on the main queue at the end.
+    /// A card or drive appeared. Label writes that a pull interrupted are finished, and if it is the card whose photos
+    /// were closed, they open again where you were, unless another folder was opened in the meantime. `done` runs on
+    /// the main queue at the end.
     func volumeDidMount(_ volume: URL, done: (() -> Void)? = nil) {
-        let target = pulledFolder, stamp = pulledStamp
-        DispatchQueue.global(qos: .userInitiated).async { [sidecars] in
-            sidecars.retryFailed(under: volume)
-            // The same place on this volume: itself, or rebased when the card came back under a new name.
-            var reopen: URL?
-            if let target, let stamp {
-                if Self.isInside(target, volume), stamp.isPresent {
-                    reopen = target
-                } else if let moved = stamp.onVolume(volume), moved.isPresent,
-                          let relative = PhotoStamp.pathOnVolume(target.path + "/") {
-                    reopen = volume.appendingPathComponent(relative, isDirectory: true)
-                }
-            }
-            if let place = reopen, !FileManager.default.fileExists(atPath: place.path) { reopen = nil }
-            DispatchQueue.main.async { [weak self] in
-                defer { done?() }
-                guard let self, let url = reopen, self.pulledFolder == target, self.folderURL == nil else { return }
-                self.open(url, selecting: self.pulledCursorName)
-                self.flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
-            }
+        presence.volumeReturned(volume) { [weak self] place in
+            defer { done?() }
+            guard let self, let place, self.folderURL == nil else { return }
+            self.open(place, selecting: self.pulledCursorName)
+            self.flash("“\(volume.lastPathComponent)” is back, so its photos are open again.", duration: 4)
         }
     }
 
-    static func isInside(_ url: URL, _ volume: URL) -> Bool {
-        let path = url.standardizedFileURL.path, root = volume.standardizedFileURL.path
-        return path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
-    }
+    /// The folder closed because its card was removed, and the photo the cursor was on.
+    var pulledFolder: URL? { presence.pulledFolder }
+    var pulledCursorName: String? { presence.pulledCursorName }
 
-    private func closeBecauseGone(_ url: URL) {
-        let name = url.lastPathComponent
+    /// The one way a folder closes that the user didn't ask to close.
+    private func close(_ url: URL, because reason: FolderPresence.Departure) {
+        let notice = presence.willClose(url, because: reason, cursor: currentPhoto, first: photos.first)
         closeFolder()
-        flash("“\(name)” was moved or deleted outside Winnow, so it was closed.", duration: 5)
+        flash(notice.text, duration: notice.duration)
     }
 
     private func finishOpen(_ found: [Photo], selecting fileName: String?) {

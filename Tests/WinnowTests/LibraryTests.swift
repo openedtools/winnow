@@ -257,9 +257,9 @@ final class LibraryTests: TempDirTestCase {
     }
 
     func testIsInsideDoesNotConfuseSimilarNames() {
-        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
-        XCTAssertTrue(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD"), URL(fileURLWithPath: "/Volumes/CARD/")))
-        XCTAssertFalse(Library.isInside(URL(fileURLWithPath: "/Volumes/CARD2/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+        XCTAssertTrue(FolderPresence.isInside(URL(fileURLWithPath: "/Volumes/CARD/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
+        XCTAssertTrue(FolderPresence.isInside(URL(fileURLWithPath: "/Volumes/CARD"), URL(fileURLWithPath: "/Volumes/CARD/")))
+        XCTAssertFalse(FolderPresence.isInside(URL(fileURLWithPath: "/Volumes/CARD2/DCIM"), URL(fileURLWithPath: "/Volumes/CARD")))
     }
 
     /// Label changes made just before the pull couldn't reach the card. They are written when it comes back,

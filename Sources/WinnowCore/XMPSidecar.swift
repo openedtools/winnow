@@ -227,7 +227,7 @@ final class SidecarWriter {
             var remaining = failed
             for (url, job) in failed {
                 var target = url, stamp = job.photo
-                if !Library.isInside(url, folder) {
+                if !FolderPresence.isInside(url, folder) {
                     guard let moved = job.photo.onVolume(folder), let relative = PhotoStamp.pathOnVolume(url.path) else { continue }
                     let root = folder.standardizedFileURL.path
                     target = URL(fileURLWithPath: (root.hasSuffix("/") ? root : root + "/") + relative)
