@@ -1,11 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What to copy (the RAW files, or a JPG of each at a chosen size) and where it goes.
+/// What to copy (the RAW files, or a JPG of each at a chosen size) and where it goes: Photos, another app, or Files.
 /// Copies only: the card is never changed.
 struct CopySheet: View {
     let lib: Library
     let access: FolderAccess
+    let outbox: Outbox
+    /// The photos to copy: everything shown, or the one being viewed.
+    let ids: [Int]
     @Environment(\.dismiss) private var dismiss
     @State private var choosing = false
     @AppStorage("copyAsJPEG") private var asJPEG = false
@@ -19,8 +22,8 @@ struct CopySheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Copy \(lib.visibleCount) photo\(lib.visibleCount == 1 ? "" : "s")").font(.title2.weight(.bold))
-                        Text(lib.filter.isActive
+                        Text(ids.count == 1 ? shown.first?.name ?? "Copy 1 photo" : "Copy \(ids.count) photos").lineLimit(1).truncationMode(.middle).font(.title2.weight(.bold))
+                        Text(ids.count == 1 ? "Your card stays as it is." : lib.filter.isActive
                              ? "The photos shown now. Your card stays as it is, and each label goes along."
                              : "That's every photo. For only your picks, tap Labeled or a color at the top first. Your card stays as it is.")
                             .foregroundStyle(.secondary)
@@ -44,8 +47,14 @@ struct CopySheet: View {
                     }
 
                     VStack(spacing: 10) {
+                        Button { send(to: .photosApp) } label: {
+                            row("photo.on.rectangle.angled", "Save to Photos", "The Photos app on this \(ThisDevice.name)")
+                        }
+                        Button { send(to: .share) } label: {
+                            row("square.and.arrow.up", "Share…", "Messages, Mail, AirDrop and other apps")
+                        }
                         Button { copyHere() } label: {
-                            row(ThisDevice.symbol, "To this \(ThisDevice.name)", "Files ▸ On My \(ThisDevice.name) ▸ Winnow ▸ \(folderName)")
+                            row(ThisDevice.symbol, "Save to Files", "On My \(ThisDevice.name) ▸ Winnow ▸ \(folderName)")
                         }
                         Button { choosing = true } label: {
                             row("folder", "Choose a Folder…", "iCloud Drive, a drive, or anywhere in Files")
@@ -62,10 +71,10 @@ struct CopySheet: View {
                 start(to: url)
             }
         }
-        .presentationDetents([.fraction(ThisDevice.isPhone ? 0.64 : 0.76), .large])
+        .presentationDetents([.fraction(ThisDevice.isPhone ? 0.86 : 0.9), .large])
     }
 
-    private var shown: [Photo] { lib.visible.compactMap { lib.photos.indices.contains($0) ? lib.photos[$0] : nil } }
+    private var shown: [Photo] { ids.compactMap { lib.photos.indices.contains($0) ? lib.photos[$0] : nil } }
     private var hasRAW: Bool { shown.contains(where: \.isRAW) }
 
     private var detail: String {
@@ -105,10 +114,17 @@ struct CopySheet: View {
         start(to: docs.appendingPathComponent(folderName, isDirectory: true))
     }
 
+    private var format: ExportJob.Format { asJPEG ? .jpeg(longEdge: edge == 0 ? nil : edge) : .originals }
+
+    private func send(to destination: Outbox.Destination) {
+        outbox.send(shown, as: format, to: destination, in: lib)
+        dismiss()
+    }
+
     private func start(to folder: URL) {
         var options = ExportJob.Options()
-        if asJPEG { options.format = .jpeg(longEdge: edge == 0 ? nil : edge) }
-        lib.copyPhotos(ids: lib.visible, to: folder, options: options)
+        options.format = format
+        lib.copyPhotos(ids: ids, to: folder, options: options)
         dismiss()
     }
 }

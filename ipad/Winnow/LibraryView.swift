@@ -5,6 +5,7 @@ struct LibraryView: View {
     @Bindable var lib: Library
     let signals: GridSignals
     let access: FolderAccess
+    let outbox: Outbox
     @Binding var viewing: Bool
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -31,8 +32,11 @@ struct LibraryView: View {
                         viewing = true
                     }
                 }
-                if let job = lib.copyJob { CopyBar(job: job) }
-                else if narrow, lib.visibleCount > 0 { PhoneBar(size: $size, count: lib.visibleCount) { copying = true } }
+                if let job = lib.copyJob {
+                    CopyBar(progress: job.progress, stop: job.state == .running ? { job.cancel() } : nil,
+                            text: job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
+                } else if let status = outbox.status { CopyBar(progress: outbox.progress, stop: { outbox.stop() }, text: status) }
+                else if narrow, lib.visibleCount > 0 { PhoneBar(size: $size, count: lib.visibleCount, busy: outbox.busy) { copying = true } }
             }
             .navigationTitle(lib.folderTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -69,11 +73,11 @@ struct LibraryView: View {
                             Label("Copy \(lib.visibleCount)", systemImage: "square.and.arrow.down.on.square")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .disabled(lib.visibleCount == 0 || lib.copyJob != nil)
+                        .disabled(lib.visibleCount == 0 || lib.copyJob != nil || outbox.busy)
                     }
                 }
             }
-            .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access) }
+            .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: lib.visible) }
         }
     }
 
@@ -85,6 +89,7 @@ struct LibraryView: View {
 struct PhoneBar: View {
     @Binding var size: ThumbSize
     let count: Int
+    let busy: Bool
     let copy: () -> Void
 
     var body: some View {
@@ -99,6 +104,7 @@ struct PhoneBar: View {
                     .padding(.horizontal, 6).frame(minHeight: 30)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(busy)
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(.bar)
@@ -307,14 +313,16 @@ struct ThumbCell: View {
 }
 
 struct CopyBar: View {
-    let job: ExportJob
+    let progress: Double
+    let stop: (() -> Void)?
+    let text: String
     var body: some View {
         HStack(spacing: 14) {
-            ProgressView(value: job.progress).frame(maxWidth: 260)
-            Text(job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
+            ProgressView(value: progress).frame(maxWidth: 260)
+            Text(text)
                 .font(.callout).monospacedDigit().lineLimit(1).fixedSize()
             Spacer(minLength: 0)
-            if job.state == .running { Button("Stop", role: .destructive) { job.cancel() } }
+            if let stop { Button("Stop", role: .destructive, action: stop) }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
         .background(.bar)

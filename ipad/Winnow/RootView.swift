@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @Bindable var lib = Library.shared
     @State private var access = FolderAccess()
+    @State private var outbox = Outbox()
     @State private var signals = GridSignals()
     @State private var picking = false
     @State private var viewing = false
@@ -13,12 +14,12 @@ struct RootView: View {
     var body: some View {
         ZStack {
             if lib.hasFolder {
-                LibraryView(lib: lib, signals: signals, access: access, viewing: $viewing)
+                LibraryView(lib: lib, signals: signals, access: access, outbox: outbox, viewing: $viewing)
                     .accessibilityHidden(viewing)      // VoiceOver stays on the photo, not the grid underneath
                 // A layer over the grid rather than a full-screen cover: nothing to wait for when it closes,
                 // so the next tap on the grid always counts.
                 if viewing {
-                    Viewer(lib: lib, signals: signals) { viewing = false }
+                    Viewer(lib: lib, signals: signals, access: access, outbox: outbox) { viewing = false }
                         .transition(.opacity)
                         .zIndex(1)
                 }
@@ -27,11 +28,20 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewing)
-        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast).padding(.bottom, viewing ? 170 : 76) }
+        .overlay(alignment: .bottom) { ToastBubble(text: lib.toast ?? (viewing ? outbox.status : nil)).padding(.bottom, viewing ? 170 : 76) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { access.open(url, in: lib) }
         }
-        .onAppear { lib.grid = signals }
+        .sheet(item: $outbox.sharing) { ShareSheet(files: $0.files).presentationDetents([.medium, .large]) }
+        .alert("Winnow can't add to Photos", isPresented: $outbox.needsPermission) {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text("In Settings, tap Photos and allow Winnow to add photos. It can't see the ones you already have.")
+        }
+        .onAppear { lib.grid = signals; Outbox.clear() }
         // The card was pulled while Winnow was in the background: close its photos and say so.
         .onChange(of: scenePhase) { _, phase in
             Foreground.shared.set(phase != .background)
@@ -42,9 +52,9 @@ struct RootView: View {
         }
         .onChange(of: lib.copyJob == nil) { _, done in
             if done { access.releaseHeld() }
-            // A locked iPhone pauses the app, and a pulled card then ends the copy: stay awake until it is done.
-            UIApplication.shared.isIdleTimerDisabled = !done
+            StayAwake.set(!done, for: "copy")
         }
+        .onChange(of: outbox.busy) { _, busy in StayAwake.set(busy, for: "outbox") }
     }
 }
 

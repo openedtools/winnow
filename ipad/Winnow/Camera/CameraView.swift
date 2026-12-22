@@ -52,7 +52,14 @@ final class CameraSession {
         case failed(String)
     }
 
-    var phase: Phase = .intro
+    var phase: Phase = .intro {
+        didSet {
+            switch phase {
+            case .looking, .listing, .downloading: StayAwake.set(true, for: "camera")
+            case .intro, .ready, .failed: StayAwake.set(false, for: "camera")
+            }
+        }
+    }
     var photos: [CameraPhoto] = []
     var selected: Set<String> = []
     var cameraName = ""
@@ -61,6 +68,7 @@ final class CameraSession {
 
     @ObservationIgnored private let link = CameraLink()
     @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var left = false
     @ObservationIgnored private var thumbRequests: Set<String> = []
 
     init() {
@@ -117,7 +125,7 @@ final class CameraSession {
         phase = .downloading(done: 0, total: chosen.count)
         job = Task {
             let fm = FileManager.default
-            var failed = 0
+            var failed = 0, got = 0
             do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
                 phase = .failed("Winnow couldn't make a folder for the photos: \(error.localizedDescription)")
                 return
@@ -138,6 +146,7 @@ final class CameraSession {
                             }
                         }
                     }
+                    got += 1
                 } catch {
                     if Task.isCancelled { break }
                     failed += 1
@@ -146,8 +155,9 @@ final class CameraSession {
                 phase = .downloading(done: n + 1, total: chosen.count)
             }
             await link.finish()
-            let got = chosen.count - failed
             phase = .ready
+            // Closed, not stopped: don't pull the person into the folder they walked away from.
+            if left { return }
             if got > 0 { done(folder, failed) } else if !Task.isCancelled {
                 phase = .failed("None of the photos came through. Check the camera is still in Send to Smartphone and on the same Wi-Fi, then try again.")
             }
@@ -192,6 +202,7 @@ final class CameraSession {
     func stop() { job?.cancel() }
 
     func leave() {
+        left = true
         job?.cancel()
         let link = self.link
         Task { await link.finish() }

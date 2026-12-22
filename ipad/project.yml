@@ -44,6 +44,8 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
+        # Save to Photos: adding only, so iOS never offers Winnow the library itself
+        NSPhotoLibraryAddUsageDescription: Winnow adds the photos you choose to your library. It can't see the ones already there.
         # From Camera: plain HTTP to the camera on its own Wi-Fi (an address, so App Transport Security allows it with
         # local networking on). Unicast only, so no multicast entitlement or Bonjour list is needed.
         NSLocalNetworkUsageDescription: Winnow talks to your camera on its own Wi-Fi to copy photos from it. Nothing goes to the internet.

@@ -44,6 +44,10 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **Copying a few hundred JPGs on a real iPhone**: it stays awake until done, and doesn't run hot or get closed
   by iOS for using too much memory.
 
+- [ ] **Save to Photos and Share with real camera RAWs** (phone-share PR): Photos took a made-up DNG in the simulator.
+  Try ARWs, a message, AirDrop, and the share sheet on an iPad.
+- [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
+
 **Windows**
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.

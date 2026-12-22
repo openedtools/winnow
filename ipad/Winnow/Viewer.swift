@@ -6,8 +6,11 @@ import SwiftUI
 struct Viewer: View {
     @Bindable var lib: Library
     let signals: GridSignals
+    let access: FolderAccess
+    let outbox: Outbox
     let close: () -> Void
 
+    @State private var copying = false
     @State private var image: CGImage?
     @State private var full: CGImage?
     private enum Detail { case notAsked, loading, unavailable }
@@ -19,6 +22,12 @@ struct Viewer: View {
     @State private var offset: CGSize = .zero
     @State private var baseOffset: CGSize = .zero
     @State private var swipe: CGSize = .zero
+    @State private var viewSize: CGSize = .zero
+    /// The color buttons stay up while zoomed and cover this much of the bottom.
+    @State private var barHeight: CGFloat = 0
+    @State private var pinching = false
+    /// How far the finger had moved when a pinch let go: a drag carries on from there instead of jumping.
+    @State private var dragSkip: CGSize?
 
     var body: some View {
         let _ = lib.revision
@@ -30,6 +39,7 @@ struct Viewer: View {
                 topBar(photo)
                 Spacer()
                 MarkBar(lib: lib, photo: photo)
+                    .background { GeometryReader { bar in Color.clear.onChange(of: bar.size.height + bar.safeAreaInsets.bottom, initial: true) { _, h in barHeight = h } } }
             }
         }
         .overlay(alignment: .top) {
@@ -46,7 +56,10 @@ struct Viewer: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: detail)
-        .background { KeyboardKeys(lib: lib, close: close, zoom: toggleZoom) }
+        .background { KeyboardKeys(lib: lib, close: close, zoom: { toggleZoom() }) }
+        .sheet(isPresented: $copying) {
+            if let id = lib.cursorID { CopySheet(lib: lib, access: access, outbox: outbox, ids: [id]) }
+        }
         .task(id: photo?.url) { load(photo) }
         .statusBarHidden()
     }
@@ -71,25 +84,40 @@ struct Viewer: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
-            .gesture(drag(geo.size))
+            .gesture(drag)
             .simultaneousGesture(magnify)
-            .onTapGesture(count: 2) { toggleZoom() }
+            .onTapGesture(count: 2) { spot in toggleZoom(at: spot) }
+            .onChange(of: geo.size, initial: true) { _, size in
+                viewSize = size
+                offset = clamped(offset); baseOffset = offset
+            }
         }
         .ignoresSafeArea()
     }
 
-    private func drag(_ size: CGSize) -> some Gesture {
+    /// Never past the photo's own edges.
+    private func clamped(_ wanted: CGSize) -> CGSize {
+        guard let shown = full ?? image else { return .zero }
+        let fitted = ZoomMath.fitted(CGSize(width: shown.width, height: shown.height), in: viewSize)
+        return ZoomMath.clamped(wanted, scale: scale, fitted: fitted, view: viewSize, covered: barHeight)
+    }
+
+    private var drag: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
+                if pinching { dragSkip = value.translation; return }
                 if scale > 1.01 {
-                    offset = CGSize(width: baseOffset.width + value.translation.width,
-                                    height: baseOffset.height + value.translation.height)
-                } else {
+                    let skip = dragSkip ?? .zero
+                    offset = clamped(CGSize(width: baseOffset.width + value.translation.width - skip.width,
+                                            height: baseOffset.height + value.translation.height - skip.height))
+                } else if dragSkip == nil {
                     swipe = value.translation
                 }
             }
             .onEnded { value in
-                if scale > 1.01 { baseOffset = offset; return }
+                let pinched = pinching || dragSkip != nil          // two fingers never turn the page
+                dragSkip = nil
+                if scale > 1.01 || pinched { baseOffset = offset; return }
                 let t = value.translation, flick = value.predictedEndTranslation
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) { swipe = .zero }
                 if t.height > 140 || flick.height > 400, abs(t.height) > abs(t.width) { close(); return }
@@ -101,18 +129,27 @@ struct Viewer: View {
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                if !pinching { pinching = true; swipe = .zero; baseOffset = offset }
                 scale = min(max(baseScale * value.magnification, 1), 8)
+                offset = clamped(ZoomMath.offset(zoomingAt: value.startLocation, from: baseScale, baseOffset, to: scale, view: viewSize))
                 if scale > 1.3 { loadFull() }
             }
             .onEnded { _ in
-                baseScale = scale
+                pinching = false
+                baseScale = scale; baseOffset = offset
                 if scale <= 1.01 { resetZoom() }
             }
     }
 
-    private func toggleZoom() {
+    /// Zooms in on `spot` (the middle when a key asked), so an eye that was double-tapped stays under the finger.
+    private func toggleZoom(at spot: CGPoint? = nil) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            if scale > 1.01 { resetZoom() } else { scale = 3; baseScale = 3; loadFull() }
+            if scale > 1.01 { resetZoom(); return }
+            let middle = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+            scale = 3; baseScale = 3
+            offset = clamped(ZoomMath.offset(zoomingAt: spot ?? middle, from: 1, .zero, to: 3, view: viewSize))
+            baseOffset = offset
+            loadFull()
         }
     }
 
@@ -166,6 +203,11 @@ struct Viewer: View {
                 Text(position).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
+            Button { copying = true } label: {
+                Image(systemName: "square.and.arrow.up").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+            }
+            .disabled(photo == nil || lib.copyJob != nil || outbox.busy)
+            .accessibilityLabel("Copy or share this photo")
             Button { lib.undo() } label: {
                 Image(systemName: "arrow.uturn.backward").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
