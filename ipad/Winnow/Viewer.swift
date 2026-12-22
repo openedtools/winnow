@@ -10,8 +10,10 @@ struct Viewer: View {
 
     @State private var image: CGImage?
     @State private var full: CGImage?
-    /// Zoomed in on the quick picture while the real pixels are still being made.
-    @State private var sharpening = false
+    private enum Detail { case notAsked, loading, unavailable }
+    /// The real pixels, needed once zoomed in on the quick picture.
+    @State private var detail = Detail.notAsked
+    @State private var unreadable = false
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -31,8 +33,11 @@ struct Viewer: View {
             }
         }
         .overlay(alignment: .top) {
-            if sharpening {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading full detail…").font(.callout.weight(.medium)) }
+            if detail != .notAsked, scale > 1.01 {
+                HStack(spacing: 8) {
+                    if detail == .loading { ProgressView().controlSize(.small) }
+                    Text(detail == .loading ? "Loading full detail…" : "Full detail isn't available for this photo").font(.callout.weight(.medium))
+                }
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.thickMaterial, in: Capsule())
                     .padding(.top, 12)
@@ -40,7 +45,7 @@ struct Viewer: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: sharpening)
+        .animation(.easeOut(duration: 0.15), value: detail)
         .background { KeyboardKeys(lib: lib, close: close, zoom: toggleZoom) }
         .task(id: photo?.url) { load(photo) }
         .statusBarHidden()
@@ -57,6 +62,9 @@ struct Viewer: View {
                         .scaledToFit()
                         .scaleEffect(scale)
                         .offset(x: offset.width + swipe.width, y: offset.height + max(0, swipe.height))
+                } else if unreadable {
+                    ContentUnavailableView("This photo can't be opened", systemImage: "exclamationmark.triangle",
+                                           description: Text("The file may be damaged, or the card was removed."))
                 } else {
                     ProgressView()
                 }
@@ -115,13 +123,20 @@ struct Viewer: View {
     private func load(_ photo: Photo?) {
         resetZoom()
         full = nil
-        sharpening = false
+        detail = .notAsked
+        unreadable = false
         guard let photo else { image = nil; return }
         // The right photo at once, soft for a moment if only its small picture is ready. With neither, the old picture
         // stays until the new one arrives, so swiping never flashes black.
-        if let ready = ImagePipeline.shared.cachedPreview(photo) ?? ImagePipeline.shared.cachedThumbnail(photo) { image = ready }
+        let ready = ImagePipeline.shared.cachedPreview(photo) ?? ImagePipeline.shared.cachedThumbnail(photo)
+        if let ready { image = ready }
         ImagePipeline.shared.loadPreview(photo, priority: Priority.current) { img in
-            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url, let img { image = img } }
+            DispatchQueue.main.async {
+                guard lib.currentPhoto?.url == photo.url else { return }
+                if let img { image = img }
+                // Never leave the last photo up under this one's name: it would get this one's label.
+                else if ready == nil { image = nil; unreadable = true }
+            }
         }
         let near = lib.neighborIDs(radius: 2).filter(lib.photos.indices.contains)
         // Swiping fast leaves photos behind: their decodes must not hold up the one on screen.
@@ -132,10 +147,10 @@ struct Viewer: View {
     }
 
     private func loadFull() {
-        guard full == nil, !sharpening, let photo = lib.currentPhoto else { return }
-        sharpening = true
+        guard full == nil, detail == .notAsked, let photo = lib.currentPhoto else { return }
+        detail = .loading
         ImagePipeline.shared.loadFull(photo) { img in
-            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url { full = img; sharpening = false } }
+            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url { full = img; detail = img == nil ? .unavailable : .notAsked } }
         }
     }
 

@@ -77,8 +77,14 @@ final class ExportJob {
             Self.removeLeftoverPartials(in: destination)
 
             var stop: String?
+            // New JPEGs never go among the originals, not even beside another chosen photo's: next to a RAW of the same
+            // name, one would look like the camera's own.
+            if options.format != .originals,
+               Set(photos.map { $0.url.deletingLastPathComponent() }).contains(where: { Self.sameFile($0, destination) }) {
+                stop = "“\(Self.folderName(destination))” is where the originals already are. Choose a different folder."
+            }
             for photo in photos {
-                if cancelFlag { break }
+                if cancelFlag || stop != nil { break }
                 DispatchQueue.main.async { self.currentName = photo.name }
 
                 var sources = [photo.url]
@@ -173,10 +179,6 @@ final class ExportJob {
 
     /// A JPEG of `photo` in `folder`, under the photo's name and with its file date, so both sort alike.
     static func makeJPEG(of photo: Photo, longEdge: Int?, into folder: URL, onSmaller: () -> Void = {}) -> CopyResult {
-        // A new kind of file never goes among the originals: next to its RAW it would look like the camera's own JPEG.
-        if sameFile(photo.url.deletingLastPathComponent(), folder) {
-            return .stop("“\(folderName(folder))” is where the originals already are. Choose a different folder.")
-        }
         guard let made = PhotoRenderer.jpeg(of: photo, longEdge: longEdge) else {
             return sourceGone(photo.url, folder: folder) ?? .failed("a JPG couldn't be made from this photo")
         }

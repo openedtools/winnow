@@ -87,6 +87,27 @@ final class RawPreviewTests: TempDirTestCase {
         XCTAssertEqual(result.orientation, 1)
     }
 
+    func testReadsWhichWayIsUpFromACanonCR3() throws {
+        let file = FakeRaw.cr3File(cmt1: FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(make: "Canon", orientation: 8)),
+                                   cmt2: FakeRaw.tiff(ifd0: FakeRaw.cameraExif()), previewJpeg: FakeRaw.jpeg(width: 1620, height: 1080))
+        let url = dir.appendingPathComponent("IMG_0001.CR3")
+        try file.write(to: url)
+        let preview = try XCTUnwrap(RawPreview.extract(url))
+        XCTAssertEqual(preview.orientation, 8)
+        XCTAssertEqual(preview.width, 1620)
+    }
+
+    /// Two files made of nothing but false starts, one of them hiding each start inside the last one's segment.
+    func testAFileFullOfFalseStartsIsGivenUpOnQuickly() throws {
+        for pattern in [[0xFF, 0xD8], [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04]] as [[UInt8]] {
+            let url = dir.appendingPathComponent("BAD.ARW")
+            try Data((0..<(2_000_000 / pattern.count)).flatMap { _ in pattern }).write(to: url)
+            let start = Date()
+            XCTAssertNil(RawPreview.extract(url))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+        }
+    }
+
     func testFindsAPreviewThatSitsBeyondTheFirstMegabyte() throws {
         let big = FakeRaw.jpeg(width: 2400, height: 1600, entropyPadding: 1000)
         let file = FakeRaw.concat(FakeRaw.junk(2_000_000), big, FakeRaw.junk(500_000))

@@ -158,6 +158,28 @@ final class PhotoRendererTests: TempDirTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: card.path), ["DSC00001.ARW"])
     }
 
+    func testRefusesAnotherChosenPhotosFolderToo() throws {
+        let raw = FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(), exif: FakeRaw.cameraExif(), preview: quadrants(1500, 1000))
+        let a = try rawPhoto(raw, name: "100/A.ARW"), b = try rawPhoto(raw, name: "101/B.ARW")
+        let job = ExportJob()
+        var options = ExportJob.Options(); options.format = .jpeg(longEdge: 900)
+        let done = expectation(description: "done"); job.onFinish = { done.fulfill() }
+        job.start(photos: [a, b], to: b.url.deletingLastPathComponent(), options: options)
+        wait(for: [done], timeout: 20)
+        XCTAssertNotNil(job.stopReason)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: b.url.deletingLastPathComponent().path), ["B.ARW"])
+    }
+
+    func testDevelopingWaitsWhileTheAppIsAway() {
+        let front = Foreground(); front.set(false)
+        let came = expectation(description: "came back")
+        var visit = 0
+        DispatchQueue.global().async { visit = front.waitUntilInFront(); came.fulfill() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { front.set(true) }
+        wait(for: [came], timeout: 5)
+        XCTAssertEqual(visit, 1)
+    }
+
     func testUsesTheCamerasOwnJpegAndDoesNotCopyItToo() throws {
         let pair = dir.appendingPathComponent("card/DSC00001.JPG")
         let raw = FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(), exif: FakeRaw.cameraExif(), preview: FakeRaw.jpeg(width: 1616, height: 1080))

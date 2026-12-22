@@ -26,7 +26,7 @@ struct LibraryView: View {
                         Label("Nothing matches", systemImage: "line.3.horizontal.decrease.circle")
                     } actions: { Button("Show All") { lib.clearFilters() } }
                 } else {
-                    PhotoGrid(lib: lib, signals: signals, size: $size) { id in
+                    PhotoGrid(lib: lib, signals: signals, size: $size, covered: viewing) { id in
                         lib.setSelection([id], cursor: id, scroll: false)
                         viewing = true
                     }
@@ -164,6 +164,8 @@ struct PhotoGrid: View {
     let lib: Library
     let signals: GridSignals
     @Binding var size: ThumbSize
+    /// The viewer is on top: it owns the preview queue, so cells ask for big pictures again once it closes.
+    let covered: Bool
     let open: (Int) -> Void
     /// How far the current pinch had gone when it last changed the size.
     @State private var pinched: CGFloat = 1
@@ -181,7 +183,7 @@ struct PhotoGrid: View {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ThumbSize.gap), count: count), spacing: ThumbSize.gap) {
                         ForEach(ids, id: \.self) { id in
-                            ThumbCell(lib: lib, signals: signals, id: id, current: id == lib.cursorID, width: cell)
+                            ThumbCell(lib: lib, signals: signals, id: id, current: id == lib.cursorID, width: cell, covered: covered)
                                 .id(id)
                                 .onTapGesture { open(id) }
                                 .accessibilityAddTraits(.isButton)
@@ -225,13 +227,14 @@ struct ThumbCell: View {
     let id: Int
     let current: Bool
     let width: CGFloat
+    let covered: Bool
     @State private var image: CGImage?
     @State private var source: URL?
     @State private var onScreen = false
     @Environment(\.displayScale) private var displayScale
 
     /// Wider than the small cached picture has pixels for, by enough to look soft.
-    private var needsMore: Bool { width * displayScale > CGFloat(ImagePipeline.thumbPixels) * 1.4 }
+    private var needsMore: Bool { !covered && width * displayScale > CGFloat(ImagePipeline.thumbPixels) * 1.4 }
 
     var body: some View {
         let _ = signals.items

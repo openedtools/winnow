@@ -33,7 +33,10 @@ struct RootView: View {
         }
         .onAppear { lib.grid = signals }
         // The card was pulled while Winnow was in the background: close its photos and say so.
-        .onChange(of: scenePhase) { _, phase in if phase == .active { lib.checkOpenFolderStillExists() } }
+        .onChange(of: scenePhase) { _, phase in
+            Foreground.shared.set(phase != .background)
+            if phase == .active { lib.checkOpenFolderStillExists() }
+        }
         .onChange(of: lib.folderURL) { _, url in
             if url == nil { access.close(); viewing = false }
         }

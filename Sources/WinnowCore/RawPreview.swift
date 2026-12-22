@@ -59,7 +59,7 @@ enum RawPreview {
             }
             guard let chosen = best else { return nil }
 
-            let orientation = tiffOrientation ?? exifOrientation(inJpeg: chosen.bytes) ?? 1
+            let orientation = tiffOrientation ?? cr3Orientation(head) ?? exifOrientation(inJpeg: chosen.bytes) ?? 1
             return Preview(jpeg: chosen.bytes, orientation: orientation, width: chosen.width, height: chosen.height)
         } catch {
             return nil
@@ -245,6 +245,21 @@ enum RawPreview {
         return best
     }
 
+    /// Canon CR3 is not TIFF: it keeps the photo's own tags in a box named CMT1, itself a small TIFF.
+    private static func cr3Orientation(_ head: Data) -> Int? {
+        let name = Data("CMT1".utf8)
+        var from = head.startIndex
+        while let hit = head.range(of: name, in: from..<head.endIndex) {
+            let start = hit.upperBound - head.startIndex
+            if let size = readUInt32BE(head, at: start - 8), size >= 16,
+               let found = TiffReader(bytes: head, start: start, end: min(start - 8 + Int(size), head.count))?.readOrientation() {
+                return found
+            }
+            from = hit.upperBound
+        }
+        return nil
+    }
+
     /// Reads tag 0x0112 from a JPEG's own EXIF APP1 block when the outer container isn't TIFF.
     private static func exifOrientation(inJpeg jpeg: Data) -> Int? {
         let range = jpeg.withUnsafeBytes { buf in
@@ -280,10 +295,17 @@ enum JpegScanner {
     /// Only baseline / extended / progressive Huffman JPEGs count: the lossless-JPEG (SOF3...) blocks that hold
     /// compressed RAW data on Canon and DNG files are rejected, as are arithmetic-coded streams.
     static func probe(_ b: UnsafeRawBufferPointer, start: Int) -> (Status, Info?) {
+        var reached = start
+        return probe(b, start: start, reached: &reached)
+    }
+
+    /// `reached` is how far the walk got, so `scan` can tell when a file is wasting its time.
+    private static func probe(_ b: UnsafeRawBufferPointer, start: Int, reached: inout Int) -> (Status, Info?) {
         guard start >= 0, b.count - start >= 2 else { return (.truncated, nil) }
         guard b[start] == 0xFF, b[start + 1] == 0xD8 else { return (.invalid, nil) }
 
         var p = start + 2
+        defer { reached = p }
         var width = 0
         var height = 0
         var sawSof = false
@@ -301,7 +323,8 @@ enum JpegScanner {
                 guard sawSos, width > 0, height > 0 else { return (.invalid, nil) }
                 return (.ok, Info(start: start, end: p, width: width, height: height))
             }
-            if m == 0x00 || m == 0x01 || (0xD0...0xD8).contains(m) { continue }   // standalone markers
+            if m == 0xD8 { return (.invalid, nil) }                    // another JPEG starts: this one never ended
+            if m == 0x00 || m == 0x01 || (0xD0...0xD7).contains(m) { continue }   // standalone markers
 
             guard b.count - p >= 2 else { return (.truncated, nil) }
             let len = (Int(b[p]) << 8) | Int(b[p + 1])
@@ -348,7 +371,10 @@ enum JpegScanner {
         guard let base = b.baseAddress else { return (found, false) }
 
         var pos = 0
-        while b.count - pos >= 3 {
+        // A damaged or hostile file can hold millions of false starts that each lead to the end. Real files stay far
+        // below this limit, and giving up only means no quick preview.
+        var budget = b.count * 16
+        while b.count - pos >= 3, budget > 0 {
             guard let hit = memchr(base.advanced(by: pos), 0xFF, b.count - pos) else { break }
             let s = base.distance(to: UnsafeRawPointer(hit))
             guard b.count - s >= 3 else { break }
@@ -357,7 +383,9 @@ enum JpegScanner {
                 continue
             }
 
-            let (status, info) = probe(b, start: s)
+            var reached = s
+            let (status, info) = probe(b, start: s, reached: &reached)
+            budget -= reached - s
             if status == .ok, let info {
                 found.append(info)
                 pos = info.end

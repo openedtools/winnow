@@ -79,7 +79,13 @@ enum PhotoRenderer {
         guard edge > 0 else { return nil }
         raw.scaleFactor = Float(min(1, CGFloat(maxPixel) / edge))
         guard let picture = raw.outputImage, !picture.extent.isInfinite, !picture.extent.isEmpty else { return nil }
-        return developer.createCGImage(picture, from: picture.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
+        // iOS refuses graphics work from an app that isn't in front, which looks like a RAW that can't be developed.
+        // So wait until it is, and try again if it left halfway.
+        while true {
+            let visit = Foreground.shared.waitUntilInFront()
+            let image = developer.createCGImage(picture, from: picture.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
+            if image != nil || Foreground.shared.waitUntilInFront() == visit { return image }
+        }
     }
 
     // MARK: Sized JPEG
@@ -177,5 +183,27 @@ enum PhotoRenderer {
         tiff[kCGImagePropertyTIFFOrientation as String] = 1
         out[kCGImagePropertyTIFFDictionary] = tiff
         return out
+    }
+}
+
+/// Whether the app is in front. The iPhone and iPad app keeps it up to date; on a Mac it always is.
+final class Foreground {
+    static let shared = Foreground()
+    private let changed = NSCondition()
+    private var inFront = true
+    private var visits = 0
+
+    func set(_ now: Bool) {
+        changed.lock(); defer { changed.unlock() }
+        guard now != inFront else { return }
+        inFront = now
+        if now { visits += 1; changed.broadcast() }
+    }
+
+    /// Blocks a background thread until the app is in front. The number changes each time it has been away.
+    func waitUntilInFront() -> Int {
+        changed.lock(); defer { changed.unlock() }
+        while !inFront { changed.wait() }
+        return visits
     }
 }
