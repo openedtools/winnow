@@ -54,19 +54,19 @@ For anything else (Linux, say), open an issue first so we can agree on the appro
 
 ## Making a release
 
-Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag. It runs both
-test suites, builds a universal macOS app and a self-contained Windows app, and attaches both (plus SHA-256 checksums)
-to a **draft** GitHub release, so nothing is public until you press *Publish release*.
+Push a version tag and [`.github/workflows/release.yml`](.github/workflows/release.yml) tests and builds the Windows app
+and starts a **draft** GitHub release with it. Then, on a Mac with an Apple Developer ID certificate in its keychain,
+`scripts/notarize-release.sh` tests, builds, signs and notarizes the Mac app and adds it to the draft, with SHA-256
+checksums for both. Nothing is public until you press *Publish release*, and that waits until both downloads are there.
 
 ```bash
-# bump <CFBundleShortVersionString> in Resources/Info.plist and <Version> in windows/src/Winnow.App/Winnow.App.csproj
-git tag v0.1.0 && git push origin v0.1.0
+git tag -a v0.1.0 -m "Winnow 0.1.0" && git push origin v0.1.0
+# when the draft exists, with the tag checked out:
+./scripts/notarize-release.sh 0.1.0
 ```
 
-To try the macOS packaging locally: `./scripts/package-mac.sh 0.1.0` (writes `dist/Winnow-0.1.0-macOS.zip`).
-The builds GitHub makes are not notarized or code-signed. With an Apple Developer ID certificate in the keychain,
-`scripts/notarize-release.sh <version>` swaps the draft's Mac download for a notarized one before it is published. It runs
-on the maintainer's Mac so the signing key never goes to GitHub. Windows signing needs its own certificate.
+The Mac part runs on the maintainer's Mac so the signing key never goes to GitHub. To try it without a release, add
+`--check`; to try only the packaging, `./scripts/package-mac.sh 0.1.0`. Windows signing needs its own certificate.
 
 ## License
 

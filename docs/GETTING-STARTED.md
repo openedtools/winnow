@@ -38,9 +38,7 @@ Download the latest version from the [Releases page](../../../releases). Pick th
 
 1. Open the downloaded `Winnow-…-macOS.zip`. You get **Winnow**.
 2. Drag **Winnow** into your **Applications** folder.
-3. Open it. The first time, macOS says it can't check the app, because Winnow is made by a hobbyist and isn't
-   registered with Apple. Close that message, open **System Settings → Privacy & Security**, scroll down, and click
-   **Open Anyway** next to the Winnow message. You only do this once.
+3. Open it. The first time, your Mac says Winnow came from the internet. Click **Open**. You only do this once.
 
 **On Windows** (Windows 10 or 11, 64-bit):
 

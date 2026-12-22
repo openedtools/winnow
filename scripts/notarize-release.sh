@@ -1,7 +1,8 @@
 #!/bin/bash
-# Swaps a draft release's Mac download for one that Apple has notarized, so it opens without a warning.
-#   ./scripts/notarize-release.sh 0.1.6            build, notarize, and replace the files on the DRAFT release
-#   ./scripts/notarize-release.sh 0.1.6 --check    build and notarize only; the release is not touched
+# Adds the Mac download to a draft release: tested, built and signed here, and notarized by Apple so it opens
+# without a warning. GitHub makes the draft with the Windows download when a version tag is pushed.
+#   ./scripts/notarize-release.sh 0.1.6            test, build, notarize, and add the files to the DRAFT release
+#   ./scripts/notarize-release.sh 0.1.6 --check    test, build and notarize only; the release is not touched
 #
 # Runs on the maintainer's Mac, not on GitHub: the signing certificate's key stays in the login keychain, and the
 # App Store Connect key stays in a file outside this public repository (default ~/.config/quire/testflight.env,
@@ -31,6 +32,7 @@ if [ "$CHECK" = 0 ]; then
     [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ] || { echo "$TAG is not a draft release; published files are never replaced." >&2; exit 1; }
 fi
 
+swift test
 WINNOW_SIGN_IDENTITY="$IDENTITY" ./scripts/package-mac.sh "$VERSION"
 APP=build/Winnow.app
 ZIP="dist/Winnow-$VERSION-macOS.zip"
@@ -59,7 +61,7 @@ spctl --assess --type execute --verbose "$TRY/Winnow.app"
 echo "✓ Notarized: $ZIP"
 [ "$CHECK" = 0 ] || exit 0
 
-# Same names as the release workflow uses, with the checksums made again.
+# The names the website links to, with checksums for both platforms.
 FILES="$TRY/files"
 mkdir "$FILES"
 gh release download "$TAG" --dir "$FILES" --pattern "Winnow-$VERSION-Windows-x64.zip"
@@ -67,4 +69,5 @@ cp "$ZIP" "$FILES/"
 (cd "$FILES" && shasum -a 256 "Winnow-$VERSION-Windows-x64.zip" "Winnow-$VERSION-macOS.zip" > SHA256SUMS.txt)
 cp "$ZIP" "$FILES/Winnow-macOS.zip"
 gh release upload "$TAG" --clobber "$FILES/Winnow-$VERSION-macOS.zip" "$FILES/Winnow-macOS.zip" "$FILES/SHA256SUMS.txt"
-echo "✓ $TAG (still a draft) now has the notarized Mac download. Update its install notes, then publish it."
+gh release edit "$TAG" --title "Winnow $VERSION" >/dev/null
+echo "✓ $TAG (still a draft) now has the notarized Mac download. Check it, then publish it."
