@@ -95,8 +95,6 @@ final class Library {
     var currentExif: ExifDetail?
     var showShortcuts = false
     var showExport = false
-    var canUndo = false
-    var canRedo = false
     var unlabeledCount = 0
     /// A drag-to-folder copy that is running (or just finished).
     var copyJob: ExportJob?
@@ -118,13 +116,10 @@ final class Library {
     @ObservationIgnored private var metaFinished = 0
     @ObservationIgnored private var toastWork: DispatchWorkItem?
 
-    private struct MarkChange { let id: Int; let before: MarkState; let after: MarkState }
-    @ObservationIgnored private var undoStack: [[MarkChange]] = []
-    @ObservationIgnored private var redoStack: [[MarkChange]] = []
-
     private let marks: MarkStore
     private let sidecars: SidecarWriter
     private let pipeline: ImagePipeline
+    private let culling: Culling
 
     /// The app uses the shared stores; a test passes its own. The library takes over `sidecars.onError`, so a writer
     /// belongs to one library.
@@ -132,6 +127,7 @@ final class Library {
         self.marks = marks
         self.sidecars = sidecars
         self.pipeline = pipeline
+        culling = Culling(marks: marks, sidecars: sidecars)
         sidecars.onError = { [weak self] message in
             // Writes failing because the card was just pulled: the "card removed" notice says it better.
             guard let self, self.pulledFolder == nil || self.hasFolder else { return }
@@ -308,8 +304,7 @@ final class Library {
     private func finishOpen(_ found: [Photo], selecting fileName: String?) {
         pipeline.resetForNewFolder()
         photos = found
-        undoStack = []; redoStack = []
-        updateUndoFlags()
+        culling.forgetUndo()
         thumbsFinished = 0; thumbsDone = 0
         metaFinished = 0; metaDone = 0
         zoomed = false
@@ -560,40 +555,29 @@ final class Library {
 
     // MARK: - Marking (label / rating / reject) with undo
 
+    var canUndo: Bool { culling.canUndo }
+    var canRedo: Bool { culling.canRedo }
+
     func setLabel(_ label: ColorLabel?, toggle: Bool = true) {
-        let ids = targetIDs
-        guard !ids.isEmpty else { return }
-        let allHave = label != nil && ids.allSatisfy { photos[$0].label == label }
-        let new = (toggle && allHave) ? nil : label
-        let oldPos = cursorID.flatMap { posByID[$0] }
-        applyMarks(ids) { $0.label = new }
-        flash(markMessage(new.map { $0.name } ?? "Label cleared", count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        mark { culling.setLabel(label, toggle: toggle, on: $0, in: &$1) }
     }
 
     func setRating(_ rating: Int, toggle: Bool = true) {
-        let ids = targetIDs
-        guard !ids.isEmpty else { return }
-        let allHave = rating > 0 && ids.allSatisfy { photos[$0].rating == rating && !photos[$0].rejected }
-        let new = (toggle && allHave) ? 0 : rating
-        let oldPos = cursorID.flatMap { posByID[$0] }
-        applyMarks(ids) { $0.rating = new; if new > 0 { $0.rejected = false } }
-        flash(markMessage(new == 0 ? "Rating cleared" : String(repeating: "★", count: new), count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        mark { culling.setRating(rating, toggle: toggle, on: $0, in: &$1) }
     }
 
     func toggleReject() {
-        let ids = targetIDs
-        guard !ids.isEmpty else { return }
-        let allRejected = ids.allSatisfy { photos[$0].rejected }
-        let oldPos = cursorID.flatMap { posByID[$0] }
-        applyMarks(ids) { $0.rejected = !allRejected }
-        flash(markMessage(allRejected ? "Un-rejected" : "Rejected", count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        mark { culling.toggleReject(on: $0, in: &$1) }
     }
 
-    private func markMessage(_ text: String, count: Int) -> String {
-        count > 1 ? "\(text) · \(count) photos" : text
+    private func mark(_ command: (_ ids: [Int], _ photos: inout [Photo]) -> Culling.Result) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return }
+        let oldPos = cursorID.flatMap { posByID[$0] }
+        let result = command(ids, &photos)
+        marksDidChange(result.changed)
+        flash(result.message)
+        advanceIfWanted(from: oldPos, count: ids.count)
     }
 
     private func advanceIfWanted(from oldPos: Int?, count: Int) {
@@ -603,60 +587,24 @@ final class Library {
         if p + 1 < visible.count { moveCursor(by: 1) }
     }
 
-    private func applyMarks(_ ids: [Int], _ mutate: (inout Photo) -> Void) {
-        var changes: [MarkChange] = []
-        for id in ids {
-            let before = photos[id].markState
-            mutate(&photos[id])
-            let after = photos[id].markState
-            if before != after { changes.append(MarkChange(id: id, before: before, after: after)) }
+    func undo() { showReplay(culling.undo(in: &photos)) }
+    func redo() { showReplay(culling.redo(in: &photos)) }
+
+    /// Selects what an undo or redo changed, so it can be seen, unless the filter hides it.
+    private func showReplay(_ result: Culling.Result?) {
+        guard let result else { return }
+        marksDidChange(result.changed)
+        if let first = result.changed.first, posByID[first] != nil {
+            setSelection(Set(result.changed.filter { posByID[$0] != nil }), cursor: first)
         }
-        guard !changes.isEmpty else { return }
-        undoStack.append(changes)
-        if undoStack.count > 500 { undoStack.removeFirst() }
-        redoStack.removeAll()
-        updateUndoFlags()
-        marksDidChange(changes.map(\.id))
+        flash(result.message)
     }
-
-    func undo() {
-        guard let changes = undoStack.popLast() else { return }
-        redoStack.append(changes)
-        replay(changes, forward: false, verb: "Undo")
-    }
-
-    func redo() {
-        guard let changes = redoStack.popLast() else { return }
-        undoStack.append(changes)
-        replay(changes, forward: true, verb: "Redo")
-    }
-
-    private func replay(_ changes: [MarkChange], forward: Bool, verb: String) {
-        for c in changes { photos[c.id].markState = forward ? c.after : c.before }
-        updateUndoFlags()
-        marksDidChange(changes.map(\.id))
-        if let first = changes.first, posByID[first.id] != nil {
-            setSelection(Set(changes.map(\.id).filter { posByID[$0] != nil }), cursor: first.id)
-        }
-        flash("\(verb) · \(changes.count) photo\(changes.count == 1 ? "" : "s")")
-    }
-
-    private func updateUndoFlags() { canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty }
 
     private func marksDidChange(_ ids: [Int]) {
-        for id in ids { persist(id) }
+        guard !ids.isEmpty else { return }
         recount()
         revision += 1
         if filter.isActive { rebuildVisible(preserveCursor: true) } else { grid?.libraryItemsChanged(ids) }
-    }
-
-    private func persist(_ id: Int) {
-        let p = photos[id]
-        marks.set(p.markState, for: p.fingerprint)
-        if Pref.writeSidecars {
-            sidecars.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: p.stamp,
-                                         label: p.label, rating: p.rating, rejected: p.rejected)
-        }
     }
 
     // MARK: - Filters
@@ -741,8 +689,7 @@ final class Library {
         let oldPos = cursorID.flatMap { posByID[$0] } ?? 0
         let survivors = photos.filter { !deleted.contains($0.stamp) }
         photos = survivors.enumerated().map { index, photo in var p = photo; p.id = index; return p }
-        undoStack = []; redoStack = []
-        updateUndoFlags()
+        culling.forgetUndo()
         thumbsFinished = min(thumbsFinished, photos.count); thumbsDone = thumbsFinished
         metaFinished = min(metaFinished, photos.count); metaDone = metaFinished
         selection = []; anchor = nil; cursorID = nil
