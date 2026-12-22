@@ -64,7 +64,9 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 To try the macOS packaging locally: `./scripts/package-mac.sh 0.1.0` (writes `dist/Winnow-0.1.0-macOS.zip`).
-The builds are unsigned and not notarized; signing needs an Apple Developer ID and a Windows code-signing certificate.
+The builds GitHub makes are not notarized or code-signed. With an Apple Developer ID certificate in the keychain,
+`scripts/notarize-release.sh <version>` swaps the draft's Mac download for a notarized one before it is published. It runs
+on the maintainer's Mac so the signing key never goes to GitHub. Windows signing needs its own certificate.
 
 ## License
 
