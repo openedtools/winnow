@@ -205,6 +205,8 @@ final class Library {
         gridScrolledDown = false
         pipeline.resetForNewFolder()
         photos = []
+        undoStack = []; redoStack = []          // undo steps name photos by their place in the list
+        updateUndoFlags()
         folderURL = nil
         filter = PhotoFilter()
         viewMode = .grid

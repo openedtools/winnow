@@ -200,6 +200,8 @@ public sealed class Library : INotifyPropertyChanged
         scanGeneration++;
         pipeline.Reset();
         Photos = new();
+        undoStack.Clear(); redoStack.Clear();   // undo steps name photos by their place in the list
+        UpdateUndoFlags();
         FolderPath = null;
         IsScanning = false;
         Filter = default;
