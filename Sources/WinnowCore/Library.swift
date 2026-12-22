@@ -690,7 +690,7 @@ final class Library {
     // MARK: - Copy to a folder (sidebar drops)
 
     /// Copy photos into `folder` (verified, never overwriting, sidecars along) with a progress toast.
-    func copyPhotos(ids: [Int], to folder: URL) {
+    func copyPhotos(ids: [Int], to folder: URL, options: ExportJob.Options = .init()) {
         let chosen = ids.filter { photos.indices.contains($0) }.map { photos[$0] }
         guard !chosen.isEmpty else { return }
         if let running = copyJob, running.state == .running { flash("Still copying — one moment"); return }
@@ -702,19 +702,22 @@ final class Library {
         job.onFinish = { [weak self, weak job] in
             guard let self, let job else { return }
             let failed = job.failures.count
-            if job.state == .cancelled { self.flash("Copy stopped") }
+            let smaller = job.smaller == 0 ? "" : " \(job.smaller) came out smaller than you picked: this device can't develop that camera's RAW files."
+            if job.state == .cancelled { self.flash("Copy stopped." + smaller, duration: smaller.isEmpty ? 2 : 8) }
             else if let reason = job.stopReason {
-                self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written.", duration: 8)
+                self.flash("Copy stopped: \(reason) \(job.copied + job.skipped) of \(job.total) safely in \(name), nothing half-written." + smaller, duration: 8)
             }
-            else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")", duration: 5) }
+            else if failed > 0 { self.flash("\(job.copied + job.skipped) safely in \(name) · \(failed) problem\(failed == 1 ? "" : "s")" + (smaller.isEmpty ? "" : "." + smaller), duration: smaller.isEmpty ? 5 : 8) }
             else {
                 let n = job.copied + job.skipped
                 TipGuide.shared.handle(.copied)
-                self.flash("Copied \(n) photo\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : ""), duration: 2.5)
+                let what = job.madeJPEGs ? "JPG" : "photo"
+                self.flash("Copied \(n) \(what)\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : "")
+                           + (smaller.isEmpty ? "" : "." + smaller), duration: smaller.isEmpty ? 2.5 : 8)
             }
             self.copyJob = nil
         }
-        job.start(photos: chosen, to: folder, options: ExportJob.Options())
+        job.start(photos: chosen, to: folder, options: options)
     }
 
     // MARK: - Deleting from disk

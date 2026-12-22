@@ -10,6 +10,10 @@ struct Viewer: View {
 
     @State private var image: CGImage?
     @State private var full: CGImage?
+    private enum Detail { case notAsked, loading, unavailable }
+    /// The real pixels, needed once zoomed in on the quick picture.
+    @State private var detail = Detail.notAsked
+    @State private var unreadable = false
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -28,6 +32,20 @@ struct Viewer: View {
                 MarkBar(lib: lib, photo: photo)
             }
         }
+        .overlay(alignment: .top) {
+            if detail != .notAsked, scale > 1.01 {
+                HStack(spacing: 8) {
+                    if detail == .loading { ProgressView().controlSize(.small) }
+                    Text(detail == .loading ? "Loading full detail…" : "Full detail isn't available for this photo").font(.callout.weight(.medium))
+                }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.thickMaterial, in: Capsule())
+                    .padding(.top, 12)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: detail)
         .background { KeyboardKeys(lib: lib, close: close, zoom: toggleZoom) }
         .task(id: photo?.url) { load(photo) }
         .statusBarHidden()
@@ -44,6 +62,9 @@ struct Viewer: View {
                         .scaledToFit()
                         .scaleEffect(scale)
                         .offset(x: offset.width + swipe.width, y: offset.height + max(0, swipe.height))
+                } else if unreadable {
+                    ContentUnavailableView("This photo can't be opened", systemImage: "exclamationmark.triangle",
+                                           description: Text("The file may be damaged, or the card was removed."))
                 } else {
                     ProgressView()
                 }
@@ -102,20 +123,34 @@ struct Viewer: View {
     private func load(_ photo: Photo?) {
         resetZoom()
         full = nil
+        detail = .notAsked
+        unreadable = false
         guard let photo else { image = nil; return }
-        // Keep the old picture until the new one arrives, so swiping never flashes black.
+        // The right photo at once, soft for a moment if only its small picture is ready. With neither, the old picture
+        // stays until the new one arrives, so swiping never flashes black.
+        let ready = ImagePipeline.shared.cachedPreview(photo) ?? ImagePipeline.shared.cachedThumbnail(photo)
+        if let ready { image = ready }
         ImagePipeline.shared.loadPreview(photo, priority: Priority.current) { img in
-            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url { image = img } }
+            DispatchQueue.main.async {
+                guard lib.currentPhoto?.url == photo.url else { return }
+                if let img { image = img }
+                // Never leave the last photo up under this one's name: it would get this one's label.
+                else if ready == nil { image = nil; unreadable = true }
+            }
         }
-        for id in lib.neighborIDs(radius: 2) where lib.photos.indices.contains(id) {
+        let near = lib.neighborIDs(radius: 2).filter(lib.photos.indices.contains)
+        // Swiping fast leaves photos behind: their decodes must not hold up the one on screen.
+        ImagePipeline.shared.cancelPreviews(except: Set(near.map { lib.photos[$0].url.path } + [photo.url.path]))
+        for id in near {
             ImagePipeline.shared.loadPreview(lib.photos[id], priority: Priority.neighbor) { _ in }
         }
     }
 
     private func loadFull() {
-        guard full == nil, let photo = lib.currentPhoto else { return }
+        guard full == nil, detail == .notAsked, let photo = lib.currentPhoto else { return }
+        detail = .loading
         ImagePipeline.shared.loadFull(photo) { img in
-            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url { full = img } }
+            DispatchQueue.main.async { if lib.currentPhoto?.url == photo.url { full = img; detail = img == nil ? .unavailable : .notAsked } }
         }
     }
 
@@ -127,7 +162,7 @@ struct Viewer: View {
                 Image(systemName: "square.grid.2x2").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(photo?.name ?? "").font(.headline)
+                Text(photo?.name ?? "").font(.headline).lineLimit(1).truncationMode(.middle)
                 Text(position).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
@@ -188,47 +223,72 @@ struct KeyboardKeys: View {
 struct MarkBar: View {
     let lib: Library
     let photo: Photo?
+    /// An iPhone on its side has no height to spare, so everything goes in one row.
+    @Environment(\.verticalSizeClass) private var heightClass
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                ForEach(ColorLabel.allCases) { label in
-                    let on = photo?.label == label
-                    Button { lib.setLabel(label) } label: {
-                        ZStack {
-                            Circle().fill(label.color)
-                            Text("\(label.rawValue)").font(.callout.weight(.bold))
-                                .foregroundStyle(label.textSwiftUIColor.opacity(on ? 1 : 0.7))
-                        }
-                        .frame(width: 48, height: 48)
-                        .overlay(Circle().strokeBorder(Color.white, lineWidth: on ? 3 : 0).padding(-5))
-                        .scaleEffect(on ? 1.08 : 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(label.name)
+        Group {
+            if heightClass == .compact {
+                HStack(spacing: 18) { colors(38); reject.labelStyle(.iconOnly); stars(30) }
+                    .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 12) {
+                    colors(48)
+                    HStack(spacing: 22) { reject; stars(36) }
                 }
+                .padding(.top, 14).padding(.bottom, 18)
             }
-            HStack(spacing: 22) {
-                Button { lib.toggleReject() } label: {
-                    Label(photo?.rejected == true ? "Rejected" : "Reject", systemImage: "xmark.circle.fill")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(photo?.rejected == true ? Color.red : Color.secondary)
-                }
-                HStack(spacing: 4) {
-                    ForEach(1...5, id: \.self) { n in
-                        Button { lib.setRating(n) } label: {
-                            Image(systemName: (photo?.rating ?? 0) >= n ? "star.fill" : "star")
-                                .font(.title3)
-                                .foregroundStyle((photo?.rating ?? 0) >= n ? Color.yellow : Color.secondary)
-                                .frame(width: 36, height: 36)
-                        }
-                    }
-                }
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.top, 14).padding(.bottom, 18).padding(.horizontal, 12)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.9))
+    }
+
+    /// Up to `size` points each, shrinking together so all eight always fit across the screen.
+    private func colors(_ size: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(ColorLabel.allCases) { label in
+                let on = photo?.label == label
+                Button { lib.setLabel(label) } label: {
+                    ZStack {
+                        Circle().fill(label.color)
+                        Text("\(label.rawValue)").font(.callout.weight(.bold))
+                            .foregroundStyle(label.textSwiftUIColor.opacity(on ? 1 : 0.7))
+                    }
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: on ? 3 : 0).padding(-4))
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: size)
+                    .padding(.horizontal, 4)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(label.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var reject: some View {
+        Button { lib.toggleReject() } label: {
+            Label(photo?.rejected == true ? "Rejected" : "Reject", systemImage: "xmark.circle.fill")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(photo?.rejected == true ? Color.red : Color.secondary)
+                .frame(minHeight: 36).contentShape(Rectangle())
+        }
+    }
+
+    private func stars(_ size: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            ForEach(1...5, id: \.self) { n in
+                Button { lib.setRating(n) } label: {
+                    Image(systemName: (photo?.rating ?? 0) >= n ? "star.fill" : "star")
+                        .font(.title3)
+                        .foregroundStyle((photo?.rating ?? 0) >= n ? Color.yellow : Color.secondary)
+                        .frame(width: size, height: 36).contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(n) star\(n == 1 ? "" : "s")")
+            }
+        }
     }
 }
