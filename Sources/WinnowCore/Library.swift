@@ -65,15 +65,7 @@ protocol GridEventSink: AnyObject {
 
 @Observable
 final class Library {
-    static let shared: Library = {
-        let library = Library()
-        SidecarWriter.shared.onError = { [weak library] message in
-            // Writes failing because the card was just pulled: the "card removed" notice says it better.
-            guard let library, library.pulledFolder == nil || library.hasFolder else { return }
-            library.flash(message, duration: 6)
-        }
-        return library
-    }()
+    static let shared = Library()
 
     // MARK: Observed state (drives SwiftUI)
     var folderURL: URL?
@@ -130,9 +122,22 @@ final class Library {
     @ObservationIgnored private var undoStack: [[MarkChange]] = []
     @ObservationIgnored private var redoStack: [[MarkChange]] = []
 
-    private let pipeline = ImagePipeline.shared
+    private let marks: MarkStore
+    private let sidecars: SidecarWriter
+    private let pipeline: ImagePipeline
 
-    init() {}
+    /// The app uses the shared stores; a test passes its own. The library takes over `sidecars.onError`, so a writer
+    /// belongs to one library.
+    init(marks: MarkStore = .shared, sidecars: SidecarWriter = .shared, pipeline: ImagePipeline = .shared) {
+        self.marks = marks
+        self.sidecars = sidecars
+        self.pipeline = pipeline
+        sidecars.onError = { [weak self] message in
+            // Writes failing because the card was just pulled: the "card removed" notice says it better.
+            guard let self, self.pulledFolder == nil || self.hasFolder else { return }
+            self.flash(message, duration: 6)
+        }
+    }
 
     var hasFolder: Bool { folderURL != nil }
     var hasPhotos: Bool { !photos.isEmpty }
@@ -170,15 +175,15 @@ final class Library {
         let generation = scanGeneration
         let recursive = Pref.includeSubfolders
         let deepFallback = deepFallback
-        SidecarWriter.shared.resetErrorState()
+        sidecars.resetErrorState()
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [marks, sidecars] in
             // Label writes a pulled card (or a quit) interrupted, for photos in this folder: written before the scan
             // reads the sidecars, so the card's older ones don't win.
-            SidecarWriter.shared.retryFailed(under: url)
-            var found = FolderScanner.scan(url, recursive: recursive)
+            sidecars.retryFailed(under: url)
+            var found = FolderScanner.scan(url, recursive: recursive, marks: marks)
             // A card root or DCIM folder has no photos of its own — look one level deeper.
-            if found.isEmpty && !recursive && deepFallback { found = FolderScanner.scan(url, recursive: true) }
+            if found.isEmpty && !recursive && deepFallback { found = FolderScanner.scan(url, recursive: true, marks: marks) }
             DispatchQueue.main.async {
                 guard generation == self.scanGeneration else { return }
                 self.finishOpen(found, selecting: fileName)
@@ -252,8 +257,8 @@ final class Library {
         guard let url = folderURL, Self.isInside(url, volume) else { return }
         let cursorName = cursorID.flatMap { photos.indices.contains($0) ? photos[$0].name : nil }
         let reference = cursorID.flatMap { photos.indices.contains($0) ? photos[$0] : nil } ?? photos.first
-        MarkStore.shared.flush()
-        SidecarWriter.shared.flush()                // anything still queued fails now and is kept for the card's return
+        marks.flush()
+        sidecars.flush()                            // anything still queued fails now and is kept for the card's return
         closeFolder()
         pulledFolder = url
         pulledCursorName = cursorName
@@ -267,8 +272,8 @@ final class Library {
     /// writes finished, so the scan reads the new sidecars. `done` runs on the main queue at the end.
     func volumeDidMount(_ volume: URL, done: (() -> Void)? = nil) {
         let target = pulledFolder, stamp = pulledStamp
-        DispatchQueue.global(qos: .userInitiated).async {
-            SidecarWriter.shared.retryFailed(under: volume)
+        DispatchQueue.global(qos: .userInitiated).async { [sidecars] in
+            sidecars.retryFailed(under: volume)
             // The same place on this volume: itself, or rebased when the card came back under a new name.
             var reopen: URL?
             if let target, let stamp {
@@ -647,9 +652,9 @@ final class Library {
 
     private func persist(_ id: Int) {
         let p = photos[id]
-        MarkStore.shared.set(p.markState, for: p.fingerprint)
+        marks.set(p.markState, for: p.fingerprint)
         if Pref.writeSidecars {
-            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: p.stamp,
+            sidecars.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: p.stamp,
                                          label: p.label, rating: p.rating, rejected: p.rejected)
         }
     }
@@ -757,7 +762,7 @@ final class Library {
     func delete(_ photos: [Photo], mode: CardCleaner.Mode, completion: ((CardCleaner.Outcome) -> Void)? = nil) {
         guard !photos.isEmpty else { return }
         flash("Deleting \(photos.count) photo\(photos.count == 1 ? "" : "s")…", duration: 30)
-        SidecarWriter.shared.flush()                                   // no half-written sidecars racing the delete
+        sidecars.flush()                                               // no half-written sidecars racing the delete
         CardCleaner.run(photos, mode: mode, progress: { _, _ in }) { [weak self] outcome in
             guard let self else { return }
             // outcome.deleted holds ids of the `photos` passed in, which are fixed; the library's may have moved on.

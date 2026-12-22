@@ -7,7 +7,7 @@ final class LibraryTests: TempDirTestCase {
         Pref.register()
         UserDefaults.standard.set(advance, forKey: "advanceAfterLabel")
         UserDefaults.standard.set(sidecars, forKey: "writeSidecars")
-        let lib = Library()
+        let lib = newLibrary()
         lib.photos = (0..<count).map { photo($0) }
         lib.rebuildVisible(preserveCursor: false)
         lib.setSelection([0], cursor: 0)
@@ -268,14 +268,14 @@ final class LibraryTests: TempDirTestCase {
         let card = dir.appendingPathComponent("CARD", isDirectory: true)
         let photo = card.appendingPathComponent("DCIM/A.ARW"), sidecar = card.appendingPathComponent("DCIM/A.xmp")
         let stamp = PhotoStamp(path: photo.path, size: 100, modifiedSecond: 1_000_000)
-        SidecarWriter.shared.enqueue(sidecar: sidecar, photo: stamp, label: .green, rating: 2, rejected: false)
-        SidecarWriter.shared.flush()                                         // folder missing: the write fails
+        sidecars.enqueue(sidecar: sidecar, photo: stamp, label: .green, rating: 2, rejected: false)
+        sidecars.flush()                                         // folder missing: the write fails
         XCTAssertNil(XMPSidecar.read(sidecar))
 
         try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(count: 100).write(to: photo)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: photo.path)
-        XCTAssertEqual(SidecarWriter.shared.retryFailed(under: card), 0)
+        XCTAssertEqual(sidecars.retryFailed(under: card), 0)
         XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .green)
         XCTAssertEqual(XMPSidecar.read(sidecar)?.rating, 2)
     }
@@ -459,14 +459,14 @@ final class LibraryTests: TempDirTestCase {
     func testDecisionsAreWrittenToSidecarsAndBackToTheLocalStore() throws {
         let lib = makeLibrary(count: 2, sidecars: true)
         lib.setLabel(.purple)
-        SidecarWriter.shared.flush()
+        sidecars.flush()
         let sidecar = XMPSidecar.url(for: lib.photos[0].url)
         XCTAssertEqual(XMPSidecar.read(sidecar)?.label, .purple)
-        XCTAssertEqual(MarkStore.shared.state(for: lib.photos[0].fingerprint)?.label, ColorLabel.purple.rawValue)
+        XCTAssertEqual(marks.state(for: lib.photos[0].fingerprint)?.label, ColorLabel.purple.rawValue)
 
         lib.setLabel(nil, toggle: false)
-        SidecarWriter.shared.flush()
+        sidecars.flush()
         XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
-        XCTAssertNil(MarkStore.shared.state(for: lib.photos[0].fingerprint))
+        XCTAssertNil(marks.state(for: lib.photos[0].fingerprint))
     }
 }

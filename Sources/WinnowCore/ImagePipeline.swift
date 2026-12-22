@@ -61,7 +61,8 @@ final class ImagePipeline {
     private let waitLock = NSLock()
     private let diskDir: URL
 
-    private init() {
+    /// - Parameter directory: where thumbnails are cached; the app's own cache folder unless a test says otherwise.
+    init(directory: URL? = nil) {
         #if os(iOS)
         // An iPad has far less memory to spare than a Mac, and iOS ends apps that use too much.
         thumbCache.totalCostLimit = 120 * 1024 * 1024
@@ -74,8 +75,8 @@ final class ImagePipeline {
         #endif
         fullCache.countLimit = 3
 
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        diskDir = caches.appendingPathComponent("Winnow/thumbs", isDirectory: true)
+        diskDir = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Winnow/thumbs", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
         DispatchQueue.global(qos: .utility).async { [diskDir] in Self.trimDiskCache(diskDir) }
     }

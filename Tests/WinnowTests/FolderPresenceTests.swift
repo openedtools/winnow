@@ -30,7 +30,7 @@ final class FolderPresenceTests: CullingTestCase {
         XCTAssertEqual(sidecars.failedCount, 1)
         XCTAssertEqual(marks.state(for: p.fingerprint)?.rating, 4)
         let saved = try JSONDecoder().decode([String: MarkState].self,
-                                             from: Data(contentsOf: unwrittenFile.deletingLastPathComponent().appendingPathComponent("marks.json")))
+                                             from: Data(contentsOf: records.appendingPathComponent("marks.json")))
         XCTAssertEqual(saved[p.fingerprint]?.label, ColorLabel.red.rawValue, "Winnow's own record is on disk at once")
 
         let relaunched = SidecarWriter(failedFile: unwrittenFile)   // quit and start again
@@ -166,10 +166,7 @@ final class FolderPresenceTests: CullingTestCase {
 
     /// A read-only card gets a notice; a pulled one already has a better one, which the failed write must not replace.
     func testAFailedWriteIsReportedUnlessTheCardWasJustPulled() throws {
-        let lib = reportingLibrary()
-        fill(lib, try shoot(1, in: dcim), folder: dcim)
-        defer { lib.closeFolder() }
-        sidecars.resetErrorState()
+        let lib = library(try shoot(1, in: dcim), folder: dcim)
         lib.setLabel(.red)
         _ = sidecars.failedCount
         try pull()
@@ -186,6 +183,4 @@ final class FolderPresenceTests: CullingTestCase {
         sidecars.retryFailed(under: card)
         XCTAssertEqual(XMPSidecar.read(XMPSidecar.url(for: dcim.appendingPathComponent("IMG_0000.ARW")))?.label, .blue)
     }
-
-    private func reportingLibrary() -> Library { Library.shared }
 }

@@ -5,10 +5,20 @@ import Foundation
 /// Each test gets its own scratch directory, removed afterwards.
 class TempDirTestCase: XCTestCase {
     var dir: URL!
+    /// Winnow's own records for this test alone: marks, unwritten sidecars, cached thumbnails.
+    private(set) var records: URL!
+    private(set) var marks: MarkStore!
+    private(set) var sidecars: SidecarWriter!
+    private var pipeline: ImagePipeline!
+
+    var unwrittenFile: URL { records.appendingPathComponent("unwritten-sidecars.json") }
+
+    func newLibrary() -> Library { Library(marks: marks, sidecars: sidecars, pipeline: pipeline) }
 
     override class func setUp() {
         super.setUp()
-        // Never let tests touch the user's real label database.
+        // Tests use their own stores (below). Should one reach a shared store anyway, it still must never touch the
+        // user's real label database.
         if MarkStore.directoryOverride == nil {
             MarkStore.directoryOverride = FileManager.default.temporaryDirectory
                 .appendingPathComponent("winnow-tests-\(UUID().uuidString)", isDirectory: true)
@@ -18,10 +28,17 @@ class TempDirTestCase: XCTestCase {
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("winnow-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        records = FileManager.default.temporaryDirectory.appendingPathComponent("winnow-records-\(UUID().uuidString)", isDirectory: true)
+        marks = MarkStore(directory: records)
+        sidecars = SidecarWriter(failedFile: unwrittenFile)
+        pipeline = ImagePipeline(directory: records.appendingPathComponent("thumbs", isDirectory: true))
     }
 
     override func tearDownWithError() throws {
+        sidecars.flush(); marks.flush()                 // nothing left to write once the folders are gone
+        pipeline.resetForNewFolder()
         try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.removeItem(at: records)
     }
 
     @discardableResult

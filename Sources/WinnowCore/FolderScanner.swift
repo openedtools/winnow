@@ -3,7 +3,8 @@ import Foundation
 enum FolderScanner {
     /// Lists supported photos in `root`. Blocking — call off the main thread.
     /// RAW+JPEG pairs collapse into one photo (the JPEG becomes a companion).
-    static func scan(_ root: URL, recursive: Bool) -> [Photo] {
+    /// `marks` is Winnow's own record, which fills in what the sidecars don't say.
+    static func scan(_ root: URL, recursive: Bool, marks: MarkStore = .shared) -> [Photo] {
         struct Entry { let url: URL; let size: Int64; let date: Date }
         var entries: [Entry] = []
         var xmps: [String: URL] = [:]            // "dir/stem" or "dir/name.ext" (lowercased) → sidecar
@@ -53,7 +54,7 @@ enum FolderScanner {
         // they're read in parallel; each photo's slot is written by exactly one iteration.
         photos.withUnsafeMutableBufferPointer { buffer in
             DispatchQueue.concurrentPerform(iterations: buffer.count) { i in
-                buffer[i].markState = savedState(for: buffer[i])
+                buffer[i].markState = savedState(for: buffer[i], in: marks)
             }
         }
 
@@ -80,8 +81,8 @@ enum FolderScanner {
     }
 
     /// Decisions: sidecar wins where it has an opinion, local store fills the gaps.
-    private static func savedState(for p: Photo) -> MarkState {
-        var state = MarkStore.shared.state(for: p.fingerprint) ?? MarkState(label: nil, rating: 0, rejected: false)
+    private static func savedState(for p: Photo, in marks: MarkStore) -> MarkState {
+        var state = marks.state(for: p.fingerprint) ?? MarkState(label: nil, rating: 0, rejected: false)
         if let sidecar = p.sidecar, let values = XMPSidecar.read(sidecar) {
             if let label = values.label { state.label = label.rawValue }
             if let rating = values.rating {

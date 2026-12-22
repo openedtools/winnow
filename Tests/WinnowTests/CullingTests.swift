@@ -2,14 +2,8 @@ import XCTest
 import Observation
 @testable import Winnow
 
-/// A library on real files, with the stores its marks go to.
+/// A library on real files.
 class CullingTestCase: RealFilesTestCase {
-    var marks: MarkStore { MarkStore.shared }
-    var sidecars: SidecarWriter { SidecarWriter.shared }
-    var unwrittenFile: URL { MarkStore.directoryOverride!.appendingPathComponent("unwritten-sidecars.json") }
-
-    func newLibrary() -> Library { Library() }
-
     override func setUpWithError() throws {
         try super.setUpWithError()
         Pref.register()
@@ -19,7 +13,6 @@ class CullingTestCase: RealFilesTestCase {
     }
 
     override func tearDownWithError() throws {
-        sidecars.flush()
         UserDefaults.standard.set(false, forKey: "writeSidecars")
         try super.tearDownWithError()
     }
@@ -35,16 +28,12 @@ class CullingTestCase: RealFilesTestCase {
 
     func library(_ photos: [Photo], folder: URL? = nil) -> Library {
         let lib = newLibrary()
-        fill(lib, photos, folder: folder)
-        return lib
-    }
-
-    func fill(_ lib: Library, _ photos: [Photo], folder: URL? = nil) {
         lib.photos = photos
         lib.folderURL = folder ?? dir
         lib.recount()
         lib.rebuildVisible(preserveCursor: false)
         lib.setSelection([0], cursor: 0)
+        return lib
     }
 
     /// Whether SwiftUI, having read these values, would be told of the change.
