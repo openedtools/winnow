@@ -9,6 +9,8 @@ struct ExportSheet: View {
     @State private var subfolder = ""
     @State private var options = ExportJob.Options()
     @State private var exported: [Photo] = []
+    @AppStorage("copyAsJPEG") private var asJPEG = false
+    @AppStorage("copyJPEGEdge") private var edge = ExportJob.JPEGSize.usual
     @Environment(\.dismiss) private var dismiss
 
     enum Scope: String, CaseIterable, Identifiable {
@@ -54,7 +56,25 @@ struct ExportSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                Text("\(photos.count) photo\(photos.count == 1 ? "" : "s") · \(Self.sizeText(photos))")
+                Text("\(photos.count) photo\(photos.count == 1 ? "" : "s")" + (asJPEG ? "" : " · \(Self.sizeText(photos))"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Copy as", selection: $asJPEG) {
+                    Text(photos.contains(where: \.isRAW) ? "RAW files" : "Original files").tag(false)
+                    Text("JPG").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if asJPEG {
+                    Picker("Size", selection: $edge) {
+                        ForEach(ExportJob.JPEGSize.edges, id: \.self) { Text(ExportJob.JPEGSize.title($0)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                Text(asJPEG ? ExportJob.JPEGSize.detail(edge) : "Exactly as shot, for editing later.")
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -77,7 +97,7 @@ struct ExportSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Include XMP sidecars (labels & ratings travel with the files)", isOn: $options.includeSidecars)
-                Toggle("Include paired JPEGs", isOn: $options.includeCompanions)
+                if !asJPEG { Toggle("Include paired JPEGs", isOn: $options.includeCompanions) }
             }
             .toggleStyle(.checkbox)
 
@@ -87,9 +107,10 @@ struct ExportSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Copy \(photos.count) Photo\(photos.count == 1 ? "" : "s")") {
+                Button("\(asJPEG ? "Make" : "Copy") \(photos.count) \(asJPEG ? "JPG" : "Photo")\(photos.count == 1 ? "" : "s")") {
                     guard let folder = finalFolder else { return }
                     options.embedMarks = options.includeSidecars
+                    options.format = asJPEG ? ExportJob.JPEGSize.format(edge) : .originals
                     exported = photos
                     job.onFinish = { [weak job] in guard let job else { return }; if job.copied + job.skipped > 0 { TipGuide.shared.handle(.copied) } }
                     job.start(photos: photos, to: folder, options: options)
@@ -105,7 +126,7 @@ struct ExportSheet: View {
     private var progress: some View {
         VStack(alignment: .leading, spacing: 12) {
             ProgressView(value: job.progress)
-            Text("Copying \(job.done + 1) of \(job.total)  ·  \(job.currentName)")
+            Text("\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done + 1) of \(job.total)  ·  \(job.currentName)")
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             HStack { Spacer(); Button("Stop") { job.cancel() } }
         }
@@ -123,7 +144,11 @@ struct ExportSheet: View {
             if let reason = job.stopReason {
                 Text(reason).fixedSize(horizontal: false, vertical: true)
             }
-            Text("\(job.copied) copied" + (job.skipped > 0 ? " · \(job.skipped) already there" : "") + (job.failures.isEmpty ? "" : " · \(job.failures.count) failed"))
+            Text("\(job.copied) \(job.madeJPEGs ? "made" : "copied")" + (job.skipped > 0 ? " · \(job.skipped) already there" : "") + (job.failures.isEmpty ? "" : " · \(job.failures.count) failed"))
+            if job.smaller > 0 {
+                Text("\(job.smaller) came out smaller than you picked: this Mac can't develop that camera's RAW files, so the picture inside the RAW was used.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if stopped, job.done < job.total {
                 Text("\(job.total - job.done) not copied yet. Every photo in the destination is complete; nothing was left half-written. Run the copy again to finish: photos already there are skipped.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
