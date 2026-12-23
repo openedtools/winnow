@@ -48,6 +48,14 @@ final class FolderAccess {
         return nil
     }
 
+    /// Opens a folder of photos downloaded from the camera. It is inside the app, so it needs no security scope, and it
+    /// is not kept in Recent: the app's own folder moves when the app updates, so the welcome screen lists these
+    /// from disk instead (`CameraDownloads.folders()`).
+    func openDownloaded(_ url: URL, in lib: Library) {
+        close()
+        lib.open(url)
+    }
+
     func forget(_ recent: Recent) {
         recents.removeAll { $0.id == recent.id }
         save()
@@ -70,6 +78,7 @@ final class FolderAccess {
     }
 
     private func remember(_ url: URL) {
+        guard !CameraDownloads.contains(url) else { return }
         guard let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
         recents.removeAll { $0.id == url.path }
         recents.insert(Recent(id: url.path, name: url.lastPathComponent, bookmark: data), at: 0)

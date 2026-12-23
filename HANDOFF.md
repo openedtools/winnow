@@ -44,6 +44,17 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **Copying a few hundred JPGs on a real iPhone**: it stays awake until done, and doesn't run hot or get closed
   by iOS for using too much memory.
 
+- [ ] **Save to Photos and Share with real camera RAWs** (phone-share PR): Photos took a made-up DNG in the simulator.
+  Try ARWs, a message, AirDrop, and the share sheet on an iPad.
+- [ ] **The light tap felt when marking** (phone-select PR): the simulator can't vibrate. Try it on an iPhone.
+- [ ] **Looking at camera photos large before choosing** (camera-viewer PR): checked against a stand-in camera only.
+  On a real one: how fast the large picture arrives while swiping, and what *Smaller, faster* really brings.
+- [ ] **Marking over Wi-Fi** (camera-marks PR): on a real camera, mark some photos, switch the camera off, reconnect:
+  the marks are back. Then download: each file opens with its color and stars.
+- [ ] **Wi-Fi marks on the card** (card-marks PR): mark photos over Wi-Fi, then open the same card in a reader. Winnow
+  should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
+- [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
+
 **Windows**
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.

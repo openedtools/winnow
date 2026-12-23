@@ -562,10 +562,10 @@ final class Library {
         guard !ids.isEmpty else { return }
         let allHave = label != nil && ids.allSatisfy { photos[$0].label == label }
         let new = (toggle && allHave) ? nil : label
-        let oldPos = cursorID.flatMap { posByID[$0] }
+        let marked = cursorID
         applyMarks(ids) { $0.label = new }
         flash(markMessage(new.map { $0.name } ?? "Label cleared", count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        advanceIfWanted(from: marked, count: ids.count)
     }
 
     func setRating(_ rating: Int, toggle: Bool = true) {
@@ -573,31 +573,40 @@ final class Library {
         guard !ids.isEmpty else { return }
         let allHave = rating > 0 && ids.allSatisfy { photos[$0].rating == rating && !photos[$0].rejected }
         let new = (toggle && allHave) ? 0 : rating
-        let oldPos = cursorID.flatMap { posByID[$0] }
+        let marked = cursorID
         applyMarks(ids) { $0.rating = new; if new > 0 { $0.rejected = false } }
         flash(markMessage(new == 0 ? "Rating cleared" : String(repeating: "★", count: new), count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        advanceIfWanted(from: marked, count: ids.count)
     }
 
     func toggleReject() {
         let ids = targetIDs
         guard !ids.isEmpty else { return }
         let allRejected = ids.allSatisfy { photos[$0].rejected }
-        let oldPos = cursorID.flatMap { posByID[$0] }
+        let marked = cursorID
         applyMarks(ids) { $0.rejected = !allRejected }
         flash(markMessage(allRejected ? "Un-rejected" : "Rejected", count: ids.count))
-        advanceIfWanted(from: oldPos, count: ids.count)
+        advanceIfWanted(from: marked, count: ids.count)
     }
 
     private func markMessage(_ text: String, count: Int) -> String {
         count > 1 ? "\(text) · \(count) photos" : text
     }
 
-    private func advanceIfWanted(from oldPos: Int?, count: Int) {
+    private func advanceIfWanted(from marked: Int?, count: Int) {
         guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID else { return }
-        // If a filter just removed this photo, the cursor already landed on the next one.
-        guard let p = posByID[cursor], p == oldPos else { return }
+        // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
+        // position: the next one now sits in the same place.
+        guard cursor == marked, let p = posByID[cursor] else { return }
         if p + 1 < visible.count { moveCursor(by: 1) }
+    }
+
+    /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
+    /// By file rather than id: deleting photos renumbers them.
+    func addMarks(_ marks: [URL: MarkState]) {
+        let ids = photos.indices.filter { photos[$0].markState.isEmpty && marks[photos[$0].url] != nil }
+        applyMarks(ids) { photo in if let new = marks[photo.url] { photo.markState = new } }
+        flash("Marks added to \(ids.count) photo\(ids.count == 1 ? "" : "s")")
     }
 
     private func applyMarks(_ ids: [Int], _ mutate: (inout Photo) -> Void) {

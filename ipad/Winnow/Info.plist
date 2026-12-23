@@ -24,6 +24,15 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Winnow talks to your camera on its own Wi-Fi to copy photos from it. Nothing goes to the internet.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Winnow adds the photos you choose to your library. It can't see the ones already there.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
