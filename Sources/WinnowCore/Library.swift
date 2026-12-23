@@ -87,6 +87,8 @@ final class Library {
     var cursorID: Int?
     /// Bumped whenever the cursor photo's data changes (labels, metadata) so the inspector refreshes.
     var revision = 0
+    /// After a mark, move past the rest of the burst when it is already rejected. On for iPhone and iPad.
+    @ObservationIgnored var skipsRejectedBurst = false
     var labelCounts: [ColorLabel: Int] = [:]
     var labeledCount = 0
     var rejectedCount = 0
@@ -598,7 +600,43 @@ final class Library {
         // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
         // position: the next one now sits in the same place.
         guard cursor == marked, let p = posByID[cursor] else { return }
-        if p + 1 < visible.count { moveCursor(by: 1) }
+        var step = 1
+        if skipsRejectedBurst {
+            let mates = Set(burst(around: cursor))
+            while p + step < visible.count, mates.contains(visible[p + step]), photos[visible[p + step]].rejected { step += 1 }
+        }
+        if p + step < visible.count { moveCursor(by: step) }
+    }
+
+    // MARK: - Bursts
+
+    /// The shots on either side of this one in the list that were taken without a pause, this one included: each
+    /// within a second of the next (cameras write whole seconds). Empty when there are fewer than three.
+    func burst(around id: Int) -> [Int] {
+        guard let here = posByID[id], photos[id].captured != nil else { return [] }
+        func joined(_ a: Int, _ b: Int) -> Bool {
+            guard visible.indices.contains(a), visible.indices.contains(b),
+                  let one = photos[visible[a]].captured, let other = photos[visible[b]].captured else { return false }
+            return abs(one.timeIntervalSince(other)) <= 1
+        }
+        var first = here, last = here
+        while joined(first - 1, first) { first -= 1 }
+        while joined(last, last + 1) { last += 1 }
+        return last - first >= 2 ? Array(visible[first...last]) : []
+    }
+
+    /// The shots `keepFromBurst` would reject: the ones nobody has marked yet.
+    func rejectable(keeping id: Int) -> [Int] {
+        guard photos.indices.contains(id), !photos[id].rejected else { return [] }
+        return burst(around: id).filter { $0 != id && photos[$0].markState.isEmpty }
+    }
+
+    /// Keeps this shot and rejects the rest of its burst, as one step to undo. Shots already marked are left alone.
+    /// Stays on the photo, so it can be given a color next.
+    func keepFromBurst(_ id: Int) {
+        let others = rejectable(keeping: id)
+        guard !others.isEmpty else { return }
+        applyMarks(others) { $0.rejected = true }        // no message: the strip shows it, and would be covered
     }
 
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.

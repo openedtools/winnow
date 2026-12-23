@@ -53,6 +53,8 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   the marks are back. Then download: each file opens with its color and stars.
 - [ ] **Wi-Fi marks on the card** (card-marks PR): mark photos over Wi-Fi, then open the same card in a reader. Winnow
   should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
+- [ ] **Bursts** (bursts PR): on a card with real continuous shooting, each burst is grouped as you remember it, and
+  zooming in then tapping through the strip stays on the same spot and turns sharp quickly enough to compare.
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**
