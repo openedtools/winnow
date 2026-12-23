@@ -26,7 +26,9 @@ final class PhotosSession: NSObject {
     private(set) var counts: [Kind: Int] = [:]
     private(set) var marks: [String: MarkState] = [:]
     /// The place in `assets` of the photo shown large.
-    var viewing: Int?
+    var viewing: Int? { didSet { if let viewing { cursor = viewing } } }
+    /// The place with the white frame in the grid: the last photo looked at, or where the arrow keys went.
+    var cursor: Int?
     var problem: String?
     /// Which delete iOS is being asked about; nil when none is waiting.
     private(set) var waiting: Int?
@@ -63,8 +65,10 @@ final class PhotosSession: NSObject {
     }
 
     func show(_ kind: Kind) {
+        if kind != self.kind { cursor = nil }
         self.kind = kind
         assets = fetch(kind)
+        if let at = cursor, at >= assets.count { cursor = assets.count == 0 ? nil : assets.count - 1 }
         counts[kind] = assets.count
     }
 
@@ -183,11 +187,13 @@ final class PhotosSession: NSObject {
 
     /// The library changed, here or in Photos. The photo being looked at stays; if it left, its neighbor takes over.
     private func refresh() {
-        let here = viewing, id = asset(here)?.localIdentifier
+        let here = viewing ?? cursor, looking = viewing != nil, id = asset(here)?.localIdentifier
         count()
         assets = fetch(kind)
         guard let here else { return }
-        viewing = id.flatMap { index(of: $0) } ?? (assets.count == 0 ? nil : min(here, assets.count - 1))
+        let now = id.flatMap { index(of: $0) } ?? (assets.count == 0 ? nil : min(here, assets.count - 1))
+        cursor = now
+        if looking { viewing = now }
     }
 }
 
@@ -323,12 +329,37 @@ private struct PhotosGrid: View {
                     .padding(.horizontal, 6)
                 }
                 .onChange(of: session.viewing) { old, new in if let new, old != nil { scroll.scrollTo(new, anchor: .center) } }
+                .onChange(of: session.cursor) { _, new in
+                    if let new, session.viewing == nil { withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(new) } }
+                }
             }
+            .background { if session.viewing == nil { keys(columns) } }
             .simultaneousGesture(MagnifyGesture().onEnded { pinch in
                 if pinch.magnification > 1.2, let larger = size.larger { size = larger }
                 if pinch.magnification < 0.8, let smaller = size.smaller { size = smaller }
             })
         }
+    }
+
+    private func keys(_ columns: Int) -> some View {
+        PhotosKeys(mark: mark, move: move,
+                   row: { rows in
+                       guard let at = session.cursor else { move(1); return }
+                       if let to = GridMath.row(from: at, by: rows, columns: columns, count: session.assets.count) { session.cursor = to }
+                   },
+                   toggle: { if session.asset(session.cursor) != nil { session.viewing = session.cursor } },
+                   undo: { if let back = session.undo() { session.cursor = back } })
+    }
+
+    private func move(_ step: Int) {
+        guard session.assets.count > 0 else { return }
+        session.cursor = session.cursor.map { min(max($0 + step, 0), session.assets.count - 1) } ?? 0
+    }
+
+    private func mark(_ mark: Mark) {
+        guard let asset = session.asset(session.cursor) else { return }
+        session.mark(asset, mark)
+        if Pref.advanceAfterLabel { move(1) }
     }
 
     private func tile(_ asset: PHAsset, _ n: Int, _ side: CGFloat) -> some View {
@@ -340,6 +371,7 @@ private struct PhotosGrid: View {
                 .frame(width: side, height: side).clipped()
                 .opacity(marks.rejected ? 0.35 : 1)
                 .overlay(alignment: .topLeading) { MarkBadge(marks: marks).padding(5) }
+                .overlay { if n == session.cursor { Rectangle().strokeBorder(.white, lineWidth: 3) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -431,7 +463,7 @@ private struct PhotosViewer: View {
             }
         }
         .onChange(of: asset?.localIdentifier) { _, _ in zoom = 1; shift = .zero }     // after a delete the place stays, the photo changes
-        .background { keys }
+        .background { PhotosKeys(viewer: true, mark: mark, move: move, row: move, toggle: session.closeViewer) }
     }
 
     private var pages: some View {
@@ -526,17 +558,36 @@ private struct PhotosViewer: View {
         guard step != 0, session.asset(here + step) != nil else { return }
         withAnimation(Self.slide) { session.viewing = here + step }
     }
+}
 
-    private var keys: some View {
+/// A hardware keyboard's keys for this screen, the same ones a card's photos have (`KeyboardKeys`).
+private struct PhotosKeys: View {
+    var viewer = false
+    let mark: (Mark) -> Void
+    let move: (Int) -> Void
+    /// Up and down: a row in the grid, one photo when it is large.
+    let row: (Int) -> Void
+    /// Between the grid and the one photo.
+    let toggle: () -> Void
+    /// The viewer has a button for this, with the same key.
+    var undo: (() -> Void)?
+
+    var body: some View {
         ZStack {
-            ForEach(ColorLabel.allCases) { label in
-                Button("") { mark(.label(label)) }.keyboardShortcut(KeyEquivalent(Character("\(label.rawValue)")), modifiers: [])
-            }
-            Button("") { mark(.reject) }.keyboardShortcut("x", modifiers: [])
-            Button("") { move(1) }.keyboardShortcut(.rightArrow, modifiers: [])
-            Button("") { move(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
-            Button("") { session.closeViewer() }.keyboardShortcut(.escape, modifiers: [])
+            ForEach(ColorLabel.allCases) { label in key(KeyEquivalent(Character("\(label.rawValue)"))) { mark(.label(label)) } }
+            key("x") { mark(.reject) }
+            key(.rightArrow) { move(1) }
+            key(.leftArrow) { move(-1) }
+            key(.downArrow) { row(1) }
+            key(.upArrow) { row(-1) }
+            key(.space, toggle)
+            key(viewer ? .escape : .return, toggle)
+            if let undo { Button("", action: undo).keyboardShortcut("z", modifiers: .command) }
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func key(_ key: KeyEquivalent, _ action: @escaping () -> Void) -> some View {
+        Button("", action: action).keyboardShortcut(key, modifiers: [])
     }
 }
