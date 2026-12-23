@@ -29,6 +29,7 @@ Done when each item is checked on real hardware, with the PR or note that checke
 what is wrong. Add an item when a change can only be compile-checked; remove it once verified.
 
 **macOS**
+- [ ] The *Stars* filter menu: appears once a photo is rated, and picking each choice.
 - [ ] The *Type* filter menu lists the right types and counts in a mixed RAW + JPEG folder.
 - [ ] Picking each *Sort* option from the toolbar menu.
 - [ ] A real drag from the grid resting on a closed sidebar folder springs it open, and resting near the edge
@@ -62,6 +63,7 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a
   clean PC: SmartScreen warns (the app is unsigned), the app starts and opens a folder, and `Winnow.exe` →
   Properties → Details shows version 0.1.1. So far only its checksum has been checked.
+- [ ] **The *Stars* filter menu:** appears once a photo is rated, and picking each choice.
 - [ ] **A real touchpad swipe** in the grid and the loupe. Wheel scaling was checked with injected input only.
 - [ ] **100% display scaling.** Runs so far were at 125% and 150%.
 - [ ] **Everything from PRs #6 to #13** is unit-tested and compile-checked on a Mac only. On a PC: Copy to Folder

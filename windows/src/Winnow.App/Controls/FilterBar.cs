@@ -16,8 +16,8 @@ public sealed class FilterBar : Border
     private readonly Coalescer refresh;
 
     private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), advance = new(), delete = new();
-    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, deleteRejectedLabel;
-    private readonly Chip typeChip = new(), deleteRejected = new();
+    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, starsLabel, deleteRejectedLabel;
+    private readonly Chip typeChip = new(), starsChip = new(), deleteRejected = new();
 
     /// <summary>Delete every rejected photo in the folder (offered whenever there are any).</summary>
     public event Action? DeleteRejectedRequested;
@@ -81,6 +81,17 @@ public sealed class FilterBar : Border
         typeChip.Click += ShowTypeMenu;
         left.Children.Add(typeChip);
 
+        // Stars: at least this many.
+        starsChip.Padding = new Thickness(9, 4, 8, 4);
+        starsChip.Margin = new Thickness(4, 0, 0, 0);
+        starsChip.ActiveFill = Theme.AccentSoft;
+        starsChip.ActiveForeground = Theme.Accent;
+        starsLabel = starsChip.Label(PhotoFilter.StarsTitle(0), 12, FontWeights.SemiBold);
+        starsChip.Row.Children.Add(new TextBlock { Text = "", FontFamily = Chip.IconFont, FontSize = 9, Margin = new Thickness(6, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        starsChip.ToolTip = "Show only photos with at least this many stars";
+        starsChip.Click += ShowStarsMenu;
+        left.Children.Add(starsChip);
+
         showing = new TextBlock { FontSize = 11, Foreground = Theme.Secondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
         right.Children.Add(showing);
 
@@ -141,6 +152,21 @@ public sealed class FilterBar : Border
         menu.IsOpen = true;
     }
 
+    private void ShowStarsMenu()
+    {
+        var menu = new ContextMenu { PlacementTarget = starsChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Add(int stars)
+        {
+            var item = new MenuItem { Header = PhotoFilter.StarsTitle(stars), IsCheckable = true, IsChecked = lib.Filter.MinRating == stars };
+            item.Click += (_, _) => lib.SetFilter(lib.Filter with { MinRating = stars });
+            menu.Items.Add(item);
+        }
+        Add(0);
+        menu.Items.Add(new Separator());
+        for (int stars = 5; stars >= 1; stars--) Add(stars);
+        menu.IsOpen = true;
+    }
+
     private static (Chip, TextBlock) Setup(Chip chip, string title)
     {
         chip.Padding = new Thickness(10, 4, 10, 4);
@@ -185,10 +211,14 @@ public sealed class FilterBar : Border
         // Worth showing only when there is a choice to make (or one is already made).
         typeChip.Visibility = lib.TypeCounts.Count > 1 || filter.FileType is not null ? Visibility.Visible : Visibility.Collapsed;
 
+        starsChip.Active = filter.MinRating > 0;
+        starsLabel.Text = PhotoFilter.StarsTitle(filter.MinRating);
+        starsChip.Visibility = filter.MinRating > 0 || lib.Photos.Any(p => p.Rating > 0) ? Visibility.Visible : Visibility.Collapsed;
+
         showing.Text = filter.IsActive ? $"Showing {lib.VisibleCount} of {lib.TotalCount}" : "";
         showing.Visibility = filter.IsActive ? Visibility.Visible : Visibility.Collapsed;
 
-        delete.Visibility = filter.OnlyUnlabeled && lib.VisibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        delete.Visibility = filter.OffersDeleteShown && lib.VisibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (delete.Row.Children.Count > 1 && delete.Row.Children[1] is TextBlock deleteLabel)
             deleteLabel.Text = $"Delete {lib.VisibleCount}…";
 

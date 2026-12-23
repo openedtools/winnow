@@ -271,6 +271,32 @@ public class LibraryTests : TempDirTests
     }
 
     [Fact]
+    public void TheStarFilterShowsThatManyAndUp()
+    {
+        var lib = NewLibrary(6).Lib;
+        for (int i = 1; i < 6; i++) { lib.SetSelection(new HashSet<int> { i }, i); lib.SetRating(i); }
+        lib.SetFilter(lib.Filter with { MinRating = 4 });
+        Assert.Equal(new[] { 4, 5 }, lib.Visible);
+        Assert.True(lib.Filter.IsActive);
+
+        lib.SetSelection(new HashSet<int> { 4 }, 4);
+        lib.SetRating(1);
+        Assert.Equal(new[] { 5 }, lib.Visible);                   // a photo rated lower leaves the view
+
+        lib.ClearFilters();
+        Assert.Equal(6, lib.VisibleCount);
+        Assert.Equal(new[] { "Any Stars", "★★★ and up", "★★★★★" }, new[] { 0, 3, 5 }.Select(PhotoFilter.StarsTitle));
+    }
+
+    [Fact]
+    public void StarredPhotosAreNeverOfferedForDeletionTogether()
+    {
+        Assert.False(new PhotoFilter().OffersDeleteShown);
+        Assert.True(new PhotoFilter(OnlyUnlabeled: true).OffersDeleteShown);
+        Assert.False(new PhotoFilter(OnlyUnlabeled: true, MinRating: 1).OffersDeleteShown);
+    }
+
+    [Fact]
     public void SelectionSummaryShowsTheFileSizeOrTheTotal()
     {
         var lib = NewLibrary(new[]
