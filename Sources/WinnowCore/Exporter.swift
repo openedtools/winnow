@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// Where one photo's files were copied to: the RAW first, then its JPG.
+struct CopyReceipt {
+    struct File { let original: URL; let copy: URL }
+    let photo: Photo
+    let files: [File]
+}
+
 /// Copies the keepers somewhere else. Always a copy — originals are never moved or deleted.
 /// On APFS, same-volume copies are instant clones; across volumes they stream normally.
 ///
@@ -24,6 +31,8 @@ final class ExportJob {
     var smaller = 0
     /// Set when the whole job had to stop early, e.g. "The card was removed." Photos after that point were not tried.
     var stopReason: String?
+    /// Which file each copied photo landed in, originals only. What `CardCleaner.deleteCopied` checks against.
+    private(set) var receipts: [CopyReceipt] = []
     var currentName = ""
     var destination: URL?
     /// Called on the main queue when the job ends (finished or cancelled).
@@ -79,7 +88,7 @@ final class ExportJob {
     func start(photos: [Photo], to destination: URL, options: Options) {
         self.destination = destination
         state = .running
-        done = 0; copied = 0; skipped = 0; smaller = 0; failures = []; stopReason = nil
+        done = 0; copied = 0; skipped = 0; smaller = 0; failures = []; stopReason = nil; receipts = []
         total = photos.count
         madeJPEGs = options.format != .originals
         cancelFlag = false
@@ -112,6 +121,7 @@ final class ExportJob {
                 var newPrimary: URL?
                 var primarySkipped = false
                 var ok = true
+                var landed: [CopyReceipt.File] = []
                 for (i, src) in sources.enumerated() {
                     let result: CopyResult
                     switch options.format {
@@ -122,8 +132,8 @@ final class ExportJob {
                     }
                     }
                     switch result {
-                    case .copied(let url): if i == 0 { newPrimary = url }
-                    case .skipped(let url): if i == 0 { newPrimary = url; primarySkipped = true }
+                    case .copied(let url): landed.append(.init(original: src, copy: url)); if i == 0 { newPrimary = url }
+                    case .skipped(let url): landed.append(.init(original: src, copy: url)); if i == 0 { newPrimary = url; primarySkipped = true }
                     case .failed(let message): ok = false; DispatchQueue.main.async { self.failures.append("\(src.lastPathComponent): \(message)") }
                     case .stop(let reason): ok = false; stop = reason
                     }
@@ -153,8 +163,12 @@ final class ExportJob {
                     }
                 }
 
+                // A photo whose JPG was left behind is not wholly copied, so it gets no receipt.
+                let whole = ok && options.format == .originals && landed.count == 1 + photo.companions.count
+                let receipt = whole ? CopyReceipt(photo: photo, files: landed) : nil
                 DispatchQueue.main.async {
                     self.done += 1
+                    if let receipt { self.receipts.append(receipt) }
                     if ok { if primarySkipped { self.skipped += 1 } else { self.copied += 1 } }
                 }
                 if stop != nil { break }

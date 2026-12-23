@@ -12,6 +12,7 @@ struct LibraryView: View {
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var copying = false
+    @State private var clearing = false
     /// Photos picked to label or copy together; nil when not selecting.
     @State private var picks: Picks?
     /// Marks made over Wi-Fi for photos in this folder, until they are added or turned down.
@@ -44,12 +45,16 @@ struct LibraryView: View {
                                 lib.addMarks(wifiMarks); wifiMarks = [:]
                             } notNow: { wifiMarks = [:] }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if picks == nil, canDelete, !lib.clearable.isEmpty {
+                            ClearCopiedCard(receipts: lib.clearable, card: lib.folderTitle) { clearing = true } notNow: { lib.copied = nil }
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else if picks == nil, let tip = TipRules.visible(tips.step, hasPhotos: lib.hasPhotos, labeledCount: lib.labeledCount) {
                             TouchTipCard(tip: tip).transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
                     .animation(.easeOut(duration: 0.2), value: tips.step)
                     .animation(.easeOut(duration: 0.2), value: wifiMarks.isEmpty)
+                    .animation(.easeOut(duration: 0.2), value: lib.copied == nil)
                 }
                 if let job = lib.copyJob {
                     CopyBar(progress: job.progress, stop: job.state == .running ? { job.cancel() } : nil,
@@ -116,6 +121,12 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: pickedIDs ?? lib.visible) }
+            .alert("Delete \(photoCount(lib.clearable.count)) from “\(lib.folderTitle)”?", isPresented: $clearing) {
+                Button("Check and Delete", role: .destructive) { clearCopied() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Winnow first reads each photo and its copy from start to end, and deletes only the ones that are exactly the same.\n\nAfter that, the copy in \(copyPlace) is your only one, unless you made another. This can't be undone.")
+            }
             .task(id: lib.isScanning) { await findWiFiMarks() }
             // A filter can hide picked photos, and re-reading the folder renumbers them all.
             .onChange(of: signals.reloads) { picks?.keep(lib.visible) }
@@ -134,6 +145,20 @@ struct LibraryView: View {
         let photos = lib.photos
         let found = await Task.detached(priority: .utility) { CameraMarks().found(on: photos) }.value
         if !Task.isCancelled, lib.folderURL == folder { wifiMarks = found }
+    }
+
+    /// Said in full for "Save to Files": that folder has the card's own name.
+    private var copyPlace: String {
+        guard let folder = lib.copied?.destination else { return "" }
+        let ours = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return folder.deletingLastPathComponent().standardizedFileURL == ours.standardizedFileURL
+            ? "Files ▸ On My \(ThisDevice.name) ▸ Winnow" : "“\(folder.lastPathComponent)”"
+    }
+
+    private func clearCopied() {
+        guard let folder = lib.copied?.destination else { return }
+        access.hold(folder)                 // let go when the copy ended
+        deleter.clear(lib.clearable, in: lib) { access.releaseHeld() }
     }
 
     /// The picked photos in the order on screen.
