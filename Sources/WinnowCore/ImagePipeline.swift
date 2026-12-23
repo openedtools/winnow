@@ -298,10 +298,13 @@ final class ImagePipeline {
         return options
     }
 
-    /// The picture for looking, not for measuring focus: the JPEG inside a RAW, or the photo itself scaled down.
+    /// The picture for looking, not for 100% zoom: the JPEG inside a RAW, or the photo itself scaled down.
     private static func quickPicture(_ photo: Photo, maxPixel: Int) -> CGImage? {
         embedded(photo, maxPixel: maxPixel) ?? decode(photo.url, maxPixel: maxPixel, always: false)
     }
+
+    /// For `FocusCheck`. Not kept: the previews around the photo on screen need that room.
+    static func focusPicture(_ photo: Photo) -> CGImage? { quickPicture(photo, maxPixel: FocusCheck.pixels) }
 
     /// On iPhone and iPad Winnow finds the JPEG inside the RAW itself, as the Windows app does, instead of trusting
     /// ImageIO to use it: ImageIO may develop the whole RAW without saying so, which a phone can't do while scrolling.

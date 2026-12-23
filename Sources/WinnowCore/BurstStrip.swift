@@ -6,14 +6,25 @@ struct BurstStrip: View {
     let lib: Library
     let ids: [Int]
     let current: Int
+    @State private var focus = BurstFocus()
+
+    private var shots: [Photo] { ids.compactMap { lib.photos.indices.contains($0) ? lib.photos[$0] : nil } }
+
+    private func isSharp(_ id: Int) -> Bool { lib.photos.indices.contains(id) && focus.sharp.contains(lib.photos[id].stamp) }
+
+    private var place: String {
+        // Short: on an iPhone it shares the line with the button.
+        "\((ids.firstIndex(of: current) ?? 0) + 1) of \(ids.count)"
+            + (focus.sharp.isEmpty ? " in this burst" : !isSharp(current) ? " · Softer" : focus.sharp.count == 1 ? " · Sharpest" : " · Sharp")
+    }
 
     var body: some View {
         let _ = lib.revision                 // the marks on these shots changed
         let others = lib.rejectable(keeping: current).count
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                Label("\((ids.firstIndex(of: current) ?? 0) + 1) of \(ids.count) in this burst", systemImage: "square.stack.3d.down.right")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                Label(place, systemImage: "square.stack.3d.down.right")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 // Its place stays when there is nothing left to reject, so the strip never jumps.
                 Button("Keep This, Reject \(others)") { lib.keepFromBurst(current) }
@@ -30,7 +41,7 @@ struct BurstStrip: View {
                     LazyHStack(spacing: 6) {
                         ForEach(ids, id: \.self) { id in
                             if lib.photos.indices.contains(id) {
-                                Button { lib.setSelection([id], cursor: id) } label: { BurstThumb(lib: lib, id: id, current: id == current) }
+                                Button { lib.setSelection([id], cursor: id) } label: { BurstThumb(lib: lib, id: id, current: id == current, sharp: isSharp(id)) }
                                     .buttonStyle(.plain)
                             }
                         }
@@ -44,6 +55,7 @@ struct BurstStrip: View {
         .frame(maxWidth: 700)
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.9))
+        .task(id: shots.map(\.stamp)) { await focus.measure(shots) }
     }
 }
 
@@ -51,6 +63,7 @@ private struct BurstThumb: View {
     let lib: Library
     let id: Int
     let current: Bool
+    let sharp: Bool
     @State private var image: CGImage?
 
     var body: some View {
@@ -72,12 +85,18 @@ private struct BurstThumb: View {
                     Text("\(photo.rating)★").font(.caption2.weight(.bold)).foregroundStyle(.yellow).shadow(radius: 2).padding(2)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if sharp, !photo.rejected {
+                    Image(systemName: "viewfinder.circle.fill").font(.caption).symbolRenderingMode(.palette)
+                        .foregroundStyle(.black, .mint).padding(2)
+                }
+            }
             .frame(width: 66, height: 46)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white, lineWidth: current ? 2 : 0))
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([photo.name, photo.label?.name, photo.rejected ? "Rejected" : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel([photo.name, photo.label?.name, photo.rejected ? "Rejected" : nil, sharp ? "Sharp" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
             .task(id: photo.url) {
                 ImagePipeline.shared.loadThumbnail(photo, priority: Priority.visible) { img in
