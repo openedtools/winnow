@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: The iPhone's own photo library gets its own screen, not a folder
+Why: asked for by the owner, to cull the RAW photos already on the phone. Apple gives out photos as library items, not files, so making them look like a folder would mean copying each one out first. The screen reuses the mark bar and the mark rules. Deleting always goes through iOS's own question and lands in Recently Deleted, so unlike a card it can be taken back. Full access is asked for only when this screen is opened; Save to Photos still asks for adding only. No Mac or Windows match: there the Photos library isn't a place Winnow opens.
+
 ## 2026-12-22: A "Bursts" filter that empties as you decide
 Why: the bursts of a shoot are the work, and they were spread among the single photos. The filter shows only bursts still to be decided (more than one shot not rejected, and one of them unmarked); keeping a shot brings up the next burst, and after the last one the filter turns itself off. It never offers "Delete N": those are photos not looked at yet. Chosen by Claude, as a prototype.
 
