@@ -7,7 +7,9 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Winnow",
-            path: "Sources/Winnow"
+            path: "Sources",
+            // WinnowCore is the engine, with no AppKit: the iPad app (ipad/) compiles the same files.
+            sources: ["Winnow", "WinnowCore"]
         ),
         .testTarget(
             name: "WinnowTests",

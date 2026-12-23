@@ -20,6 +20,8 @@ final class ExportJob {
     /// Photos already in the destination from an earlier copy (same name, size and date), left as they were.
     var skipped = 0
     var failures: [String] = []
+    /// JPEGs that came out smaller than asked, because this device can't develop that camera's RAW files.
+    var smaller = 0
     /// Set when the whole job had to stop early, e.g. "The card was removed." Photos after that point were not tried.
     var stopReason: String?
     var currentName = ""
@@ -32,13 +34,24 @@ final class ExportJob {
     var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
 
     /// Every photo is safely in the destination: copied now or already there. Nothing failed, nothing stopped.
-    var allSafe: Bool { state == .finished && stopReason == nil && failures.isEmpty && copied + skipped == total }
+    var allSafe: Bool { state == .finished && stopReason == nil && failures.isEmpty && copied + skipped == total && !madeJPEGs }
+    /// This job made JPEGs, not copies of the originals, so the originals are not backed up by it.
+    private(set) var madeJPEGs = false
 
     struct Options {
         var includeSidecars = true
         var includeCompanions = true
         /// Also stamp the label/rating into an XMP sidecar next to each copy.
         var embedMarks = true
+        var format = Format.originals
+    }
+
+    /// What lands in the destination: the files as shot, or a JPEG of each photo.
+    enum Format: Equatable {
+        case originals
+        /// `longEdge` in pixels; nil for the photo's own size. The paired JPEG stays behind: it would be a second
+        /// picture of the same photo under the same name.
+        case jpeg(longEdge: Int?)
     }
 
     func cancel() { cancelFlag = true }
@@ -46,8 +59,9 @@ final class ExportJob {
     func start(photos: [Photo], to destination: URL, options: Options) {
         self.destination = destination
         state = .running
-        done = 0; copied = 0; skipped = 0; failures = []; stopReason = nil
+        done = 0; copied = 0; skipped = 0; smaller = 0; failures = []; stopReason = nil
         total = photos.count
+        madeJPEGs = options.format != .originals
         cancelFlag = false
 
         DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -63,17 +77,31 @@ final class ExportJob {
             Self.removeLeftoverPartials(in: destination)
 
             var stop: String?
+            // New JPEGs never go among the originals, not even beside another chosen photo's: next to a RAW of the same
+            // name, one would look like the camera's own.
+            if options.format != .originals,
+               Set(photos.map { $0.url.deletingLastPathComponent() }).contains(where: { Self.sameFile($0, destination) }) {
+                stop = "“\(Self.folderName(destination))” is where the originals already are. Choose a different folder."
+            }
             for photo in photos {
-                if cancelFlag { break }
+                if cancelFlag || stop != nil { break }
                 DispatchQueue.main.async { self.currentName = photo.name }
 
                 var sources = [photo.url]
-                if options.includeCompanions { sources += photo.companions }
+                if options.includeCompanions, options.format == .originals { sources += photo.companions }
                 var newPrimary: URL?
                 var primarySkipped = false
                 var ok = true
                 for (i, src) in sources.enumerated() {
-                    switch Self.copy(src, into: destination) {
+                    let result: CopyResult
+                    switch options.format {
+                    case .originals: result = Self.copy(src, into: destination)
+                    // Each photo's pixels are let go before the next one is opened: a phone can't hold two or three.
+                    case .jpeg(let edge): result = autoreleasepool {
+                        Self.makeJPEG(of: photo, longEdge: edge, into: destination) { DispatchQueue.main.async { self.smaller += 1 } }
+                    }
+                    }
+                    switch result {
                     case .copied(let url): if i == 0 { newPrimary = url }
                     case .skipped(let url): if i == 0 { newPrimary = url; primarySkipped = true }
                     case .failed(let message): ok = false; DispatchQueue.main.async { self.failures.append("\(src.lastPathComponent): \(message)") }
@@ -134,38 +162,68 @@ final class ExportJob {
     static let partialSuffix = ".winnow-partial"
 
     static func copy(_ source: URL, into folder: URL) -> CopyResult {
-        let fm = FileManager.default
         guard let sourceValues = try? source.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else {
             return sourceGone(source, folder: folder) ?? .failed("the original can't be read")
         }
         let size = sourceValues.fileSize ?? -1
         let modified = sourceValues.contentModificationDate
+        return place(source.lastPathComponent, from: source, into: folder, size: size) { target in
+            let v = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced
+            // clocks), so the bytes at both ends must match too.
+            return v?.fileSize == size && sameSecond(v?.contentModificationDate, modified) && sameEnds(source, target, size: size)
+        } write: { partial in
+            try FileManager.default.copyItem(at: source, to: partial)
+        }
+    }
 
+    /// A JPEG of `photo` in `folder`, under the photo's name and with its file date, so both sort alike.
+    static func makeJPEG(of photo: Photo, longEdge: Int?, into folder: URL, onSmaller: () -> Void = {}) -> CopyResult {
+        guard let made = PhotoRenderer.jpeg(of: photo, longEdge: longEdge) else {
+            return sourceGone(photo.url, folder: folder) ?? .failed("a JPG couldn't be made from this photo")
+        }
+        if made.isSmaller {
+            // A card pulled halfway through a photo looks the same as a RAW that can't be developed.
+            if let gone = sourceGone(photo.url, folder: folder) { return gone }
+            onSmaller()
+        }
+        let data = made.data
+        return place(photo.stem + ".jpg", from: photo.url, into: folder, size: data.count) { target in
+            (try? Data(contentsOf: target)) == data
+        } write: { partial in
+            try data.write(to: partial)
+            try? FileManager.default.setAttributes([.modificationDate: photo.modified], ofItemAtPath: partial.path)
+        }
+    }
+
+    /// Puts one file into `folder` as `name`: written under a hidden name, flushed, size-checked, then renamed.
+    /// Never replaces a file. `isSame` says whether a file already under that name is this very one (then it is
+    /// left as it is); any other file keeps its name and this one gets "-1".
+    private static func place(_ name: String, from source: URL, into folder: URL, size: Int,
+                              isSame: (URL) -> Bool, write: (URL) throws -> Void) -> CopyResult {
+        let fm = FileManager.default
+        let wanted = folder.appendingPathComponent(name)
         do {
-            var target = folder.appendingPathComponent(source.lastPathComponent)
+            var target = wanted
             var counter = 1
             while true {
-                // Same name already there. Identical size and date means an earlier copy of this very file: skip it.
-                // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
+                // Same name already there: an earlier copy of this very file is skipped. Anything else (another shoot's
+                // DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
                 if fm.fileExists(atPath: target.path) {
                     // The destination is the card's own folder (or a link to it): "already there" would be the original
                     // itself, and the job would look safe with nothing copied. Stop instead.
                     if Self.sameFile(source, target) {
                         return .stop("“\(folderName(folder))” is where the originals already are. Choose a different folder.")
                     }
-                    let v = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                    // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced
-                    // clocks), so the bytes at both ends must match too.
-                    if v?.fileSize == size, Self.sameSecond(v?.contentModificationDate, modified),
-                       Self.sameEnds(source, target, size: size) { return .skipped(target) }
-                    target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(counter).\(source.pathExtension)")
+                    if isSame(target) { return .skipped(target) }
+                    target = folder.appendingPathComponent("\(wanted.deletingPathExtension().lastPathComponent)-\(counter).\(wanted.pathExtension)")
                     counter += 1
                     continue
                 }
 
                 let partial = partialURL(for: target)
                 do {
-                    try fm.copyItem(at: source, to: partial)
+                    try write(partial)
                 } catch {
                     try? fm.removeItem(at: partial)
                     throw error

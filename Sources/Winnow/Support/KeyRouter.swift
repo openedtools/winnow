@@ -28,7 +28,7 @@ enum KeyRouter {
 
     private static func handle(_ e: NSEvent) -> Bool {
         let lib = Library.shared
-        guard let window = NSApp.keyWindow, window === lib.mainWindow, window.attachedSheet == nil else { return false }
+        guard let window = NSApp.keyWindow, window === MainWindow.window, window.attachedSheet == nil else { return false }
         if let responder = window.firstResponder, responder is NSTextView || responder is NSTextField { return false }
         guard lib.hasPhotos else { return false }
 
