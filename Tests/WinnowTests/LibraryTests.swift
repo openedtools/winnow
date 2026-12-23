@@ -157,6 +157,25 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertEqual(lib.cursorID, 2, "cursor lands on the photo that took its place — nothing skipped")
     }
 
+    /// The next photo slides into the place of the one that left, so it must be the one shown, not the one after.
+    func testAMarkThatHidesThePhotoNeverSkipsTheNextOne() {
+        func check(_ name: String, _ hide: (inout PhotoFilter) -> Void, _ mark: (Library) -> Void) {
+            let lib = makeLibrary(advance: true)
+            lib.photos = (0..<10).map { photo($0, rating: 4) }
+            var f = lib.filter; hide(&f); lib.setFilter(f)
+            lib.click(id: 4, shift: false, command: false)
+            mark(lib)
+            XCTAssertFalse(lib.visible.contains(4), name)
+            XCTAssertEqual(lib.cursorID, 5, name)
+            lib.click(id: 9, shift: false, command: false)
+            mark(lib)
+            XCTAssertEqual(lib.cursorID, 8, "\(name): the last one left, so the one before it")
+        }
+        check("label", { $0.onlyUnlabeled = true }) { $0.setLabel(.red) }
+        check("stars", { $0.minRating = 2 }) { $0.setRating(1) }
+        check("reject", { $0.hideRejected = true }) { $0.toggleReject() }
+    }
+
     func testHideRejected() {
         let lib = makeLibrary()
         lib.click(id: 4, shift: false, command: false); lib.toggleReject()
