@@ -59,9 +59,16 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   the marks are back. Then download: each file opens with its color and stars.
 - [ ] **Wi-Fi marks on the card** (card-marks PR): mark photos over Wi-Fi, then open the same card in a reader. Winnow
   should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
+- [ ] **Bursts** (bursts PR): on a card with real continuous shooting, each burst is grouped as you remember it, and
+  zooming in then tapping through the strip stays on the same spot and turns sharp quickly enough to compare.
+  On the Mac (mac-bursts PR) also try the `K` key and the *Photo* menu item by hand: only the strip, the zoom, keep and
+  undo were checked, in a window drawn off screen.
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**
+- [ ] **Bursts** (win-bursts PR): never run, only compiled and unit-tested. On a PC, open a burst in the loupe: the
+  strip shows under the photo, a click changes shots, `K` and the button reject the rest, one Ctrl+Z brings them back.
+  At 100%, drag to a face, then press the arrow keys: the face stays put, also as the sharper copy arrives.
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.
   *Skip tips* and ⋯ ▸ *Show tips again* work, and the card never takes keyboard focus from the grid.

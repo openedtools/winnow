@@ -20,7 +20,7 @@ public sealed class LoupeView : FrameworkElement
     private bool shownZoomed;
     private bool loadingFull;
     private bool unreadable;                    // the preview failed to decode and there is nothing else to show
-    private Vector pan;
+    private Vector pan;                         // as a share of the photo's size, see ZoomPan
     private Point? dragLast;
 
     public LoupeView(Library lib, ImagePipeline pipeline)
@@ -45,9 +45,11 @@ public sealed class LoupeView : FrameworkElement
 
         if (!ReferenceEquals(photo, shown))
         {
+            // From shot to shot of a burst, stay on the same spot so the same eyes can be compared.
+            bool compares = lib.Zoomed && shownZoomed && shown is { } last && lib.CurrentBurst.Any(id => ReferenceEquals(lib.Photos[id], last));
             shown = photo;
             shownZoomed = lib.Zoomed;
-            pan = default;
+            if (!compares) pan = default;
             loadingFull = false;
             imageIsFull = false;
             unreadable = false;
@@ -67,6 +69,9 @@ public sealed class LoupeView : FrameworkElement
         }
         InvalidateVisual();
     }
+
+    /// <summary>Call when the grid takes over: the next zoom starts in the middle again.</summary>
+    public void Leave() => shownZoomed = false;
 
     private void OnPreview(Photo photo, BitmapSource? preview)
     {
@@ -123,12 +128,25 @@ public sealed class LoupeView : FrameworkElement
         double w = img.PixelWidth, h = img.PixelHeight;
         if (!lib.Zoomed) return Theme.AspectFit(w, h, view);
 
-        // 100%: one image pixel per screen pixel.
+        var full = FullSize(img);
+        // Held back only for drawing: a small thumbnail shown first must not lose the spot.
+        double x = ZoomPan.Clamp(pan.X, full.Width, view.Width) * full.Width, y = ZoomPan.Clamp(pan.Y, full.Height, view.Height) * full.Height;
+        return new Rect((view.Width - full.Width) / 2 + x, (view.Height - full.Height) / 2 + y, full.Width, full.Height);
+    }
+
+    /// <summary>At 100%: one image pixel per screen pixel.</summary>
+    private Size FullSize(BitmapSource img)
+    {
         double scale = 1.0 / VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double iw = w * scale, ih = h * scale;
-        double maxX = Math.Max(0, (iw - view.Width) / 2), maxY = Math.Max(0, (ih - view.Height) / 2);
-        pan = new Vector(Math.Clamp(pan.X, -maxX, maxX), Math.Clamp(pan.Y, -maxY, maxY));
-        return new Rect(view.Width / 2 - iw / 2 + pan.X, view.Height / 2 - ih / 2 + pan.Y, iw, ih);
+        return new Size(img.PixelWidth * scale, img.PixelHeight * scale);
+    }
+
+    private void PanBy(Vector distance)
+    {
+        if (image is null) return;
+        var full = FullSize(image);
+        pan = new Vector(ZoomPan.Drag(pan.X, distance.X, full.Width, ActualWidth), ZoomPan.Drag(pan.Y, distance.Y, full.Height, ActualHeight));
+        InvalidateVisual();
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -231,9 +249,8 @@ public sealed class LoupeView : FrameworkElement
         base.OnMouseMove(e);
         if (dragLast is not { } last) return;
         var p = e.GetPosition(this);
-        pan += p - last;
+        PanBy(p - last);
         dragLast = p;
-        InvalidateVisual();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -249,7 +266,7 @@ public sealed class LoupeView : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
-        if (lib.Zoomed) { pan += new Vector(0, e.Delta); InvalidateVisual(); }
+        if (lib.Zoomed) PanBy(new Vector(0, e.Delta));
         else
         {
             // One notch (Delta 120) is one photo. A touchpad sends many small deltas: add them up so a gentle swipe
