@@ -79,6 +79,7 @@ final class CameraLink {
                     info = found
                     return found
                 } catch let error as URLError {
+                    try Task.checkCancellation()        // a cancelled request also ends as a URLError
                     // Nothing answers at that address: its other paths won't either.
                     note("\(host): \(error.localizedDescription)")
                     break
@@ -87,6 +88,7 @@ final class CameraLink {
                 }
             }
         }
+        try Task.checkCancellation()
         // Ask each address at once where its media server is.
         let locations = await withTaskGroup(of: (String, String?).self) { group in
             for host in hosts { group.addTask { (host, await Self.ssdpLocation(host: host)) } }
@@ -99,6 +101,7 @@ final class CameraLink {
             note("SSDP from \(host) says: \(location)")
             if let url = URL(string: location), let found = try? await describe(url) { info = found; return found }
         }
+        try Task.checkCancellation()
         throw CameraError.notFound
     }
 

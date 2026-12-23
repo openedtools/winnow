@@ -127,7 +127,36 @@ final class CameraCatalogTests: TempDirTestCase {
         } catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    // MARK: Picks
+
+    func testPicksSurviveAListThatWasCutShort() {
+        var picks = CameraPicks()
+        XCTAssertEqual(picks.carry(["a", "b"], into: ["a"], complete: false), ["a"])
+        XCTAssertEqual(picks.carry(["a"], into: ["a", "b", "c"], complete: true), ["a", "b"], "b comes back picked")
+    }
+
+    func testAPhotoGoneFromAFullListIsForgotten() {
+        var picks = CameraPicks()
+        XCTAssertEqual(picks.carry(["a"], into: ["b"], complete: true), [])
+        XCTAssertEqual(picks.carry([], into: ["a", "b"], complete: true), [])
+    }
+
+    func testAPickTakenBackMeanwhileStaysOff() {
+        var picks = CameraPicks()
+        _ = picks.carry(["a", "b"], into: ["a"], complete: false)
+        XCTAssertEqual(picks.carry([], into: ["a", "b"], complete: true), ["b"])
+    }
+
     // MARK: Files
+
+    func testSpaceCountsOnlyWhatIsNotHereYet() throws {
+        _ = try touch("a.JPG", bytes: 10)
+        let photos = [shot("a", size: 10), shot("b", size: 500), shot("c")].map { ($0, $0.original!) }
+        XCTAssertNil(CameraFiles.spaceShort(for: photos, in: dir, free: 600, spare: 100))
+        XCTAssertEqual(CameraFiles.spaceShort(for: photos, in: dir, free: 550, spare: 100), 50)
+        XCTAssertNil(CameraFiles.spaceShort(for: photos, in: dir, free: nil), "unknown space never blocks")
+        XCTAssertNil(CameraFiles.spaceShort(for: [photos[0]], in: dir, free: 0, spare: 100), "nothing new to fetch")
+    }
 
     func testDownloadsNeverOverwriteAndSkipWhatIsHere() throws {
         _ = try touch("a.JPG", bytes: 10)

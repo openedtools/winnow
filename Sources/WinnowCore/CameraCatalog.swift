@@ -171,8 +171,31 @@ struct CameraListing {
     }
 }
 
+/// Which photos stay picked when the list is read again. Works with keys, since the camera may give new ids.
+struct CameraPicks {
+    /// Picked before, but missing from a list that was cut short: they may be back in the next one.
+    private var waiting: Set<String> = []
+
+    /// Returns the photos of the new list to pick.
+    mutating func carry(_ picked: Set<String>, into found: Set<String>, complete: Bool) -> Set<String> {
+        let wanted = picked.union(waiting)
+        waiting = complete ? [] : wanted.subtracting(found)
+        return wanted.intersection(found)
+    }
+}
+
 /// Where downloads go. Nothing is ever overwritten.
 enum CameraFiles {
+    /// How much more room these downloads need, or nil when they fit. Leaves some space spare, doesn't count photos
+    /// already here, and can't count the ones whose size the camera keeps to itself.
+    static func spaceShort(for photos: [(CameraPhoto, CameraPhoto.Rendition)], in folder: URL, free: Int64?,
+                           spare: Int64 = 200_000_000) -> Int64? {
+        guard let free else { return nil }
+        let needed = photos.filter { target(for: $0.0, $0.1, in: folder).isNew }.compactMap(\.1.size).reduce(0, +)
+        guard needed > 0, needed > free - spare else { return nil }
+        return needed - (free - spare)
+    }
+
     /// Where a photo goes, and whether it still has to be fetched: the very same photo may already be there.
     static func target(for photo: CameraPhoto, _ rendition: CameraPhoto.Rendition, in folder: URL) -> (URL, isNew: Bool) {
         let fm = FileManager.default

@@ -17,6 +17,12 @@ enum CameraDownloads {
         return root.appendingPathComponent("\(safe) \(f.string(from: day))", isDirectory: true)
     }
 
+    /// What iOS would make room for if asked, the way the Settings app counts it.
+    static func freeSpace() -> Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        return (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
     static func contains(_ url: URL) -> Bool {
         url.standardizedFileURL.path.contains("/Application Support/Camera Downloads/")
     }
@@ -63,6 +69,8 @@ final class CameraSession {
     var photos: [CameraPhoto] = []
     /// Part of the list didn't come through, so the camera holds more than is shown.
     private(set) var listIncomplete = false
+    /// Why a download didn't happen, to show over the grid. The picks stay, so it can be tried again.
+    var downloadProblem: String?
     var selected: Set<String> = []
     var cameraName = ""
     var logText = ""
@@ -88,6 +96,7 @@ final class CameraSession {
     private struct UndoStep { let id: String; let before: CameraMarks.Entry?; let wasSelected: Bool }
     private var undoSteps: [UndoStep] = []
     @ObservationIgnored private let saved = CameraMarks()
+    @ObservationIgnored private var picks = CameraPicks()
     @ObservationIgnored private var screenJobs: [String: Task<Void, Never>] = [:]
 
     init() {
@@ -118,18 +127,19 @@ final class CameraSession {
         job = Task {
             do {
                 let info = try await link.connect()
+                try Task.checkCancellation()
                 cameraName = info.name
                 phase = .listing(0)
                 let found = try await link.listPhotos { n in Task { @MainActor in
                     if case .listing = self.phase { self.phase = .listing(n) }
                 } }
-                take(found.photos)
+                try Task.checkCancellation()
+                take(found.photos, complete: found.complete)
                 listIncomplete = !found.complete
                 closeViewer()
                 phase = .ready
-            } catch is CancellationError {
-                phase = .intro
             } catch {
+                if Task.isCancelled { return }          // `stop` or a newer `connect` already set the screen
                 phase = .failed(error.localizedDescription)
             }
         }
@@ -176,8 +186,8 @@ final class CameraSession {
 
     /// The list just arrived, maybe after the Wi-Fi dropped: bring back marks made before, and pick again what was
     /// picked, plus keepers not downloaded since they were marked. Ids may be new on each connection; keys are not.
-    private func take(_ found: [CameraPhoto]) {
-        let picked = Set(selectedPhotos.map(key))
+    private func take(_ found: [CameraPhoto], complete: Bool) {
+        let picked = picks.carry(Set(selectedPhotos.map(key)), into: Set(found.map(key)), complete: complete)
         photos = found
         undoSteps = []
         marks = [:]
@@ -227,6 +237,12 @@ final class CameraSession {
         let chosen = selectedPhotos.filter { $0.best != nil }
         guard !chosen.isEmpty, let model = link.info?.model else { return }
         let folder = CameraDownloads.folder(model: model)
+        let renditions = chosen.compactMap { photo in photo.rendition(size).map { (photo, $0) } }
+        if let short = CameraFiles.spaceShort(for: renditions, in: folder, free: CameraDownloads.freeSpace()) {
+            downloadProblem = "This \(ThisDevice.name) needs about \(short.formatted(.byteCount(style: .file))) more free space for these photos. Choose fewer"
+                + (size == .full && offersSizes ? ", or pick the smaller size." : ", or make some room.")
+            return
+        }
         closeViewer()
         phase = .downloading(done: 0, total: chosen.count)
         job = Task {
@@ -275,17 +291,25 @@ final class CameraSession {
                 }
                 phase = .downloading(done: n + 1, total: chosen.count)
             }
-            await link.finish()
+            // Not waited for, and in its own task: after Stop this one can't send anything.
+            Task { await link.finish() }
             phase = .ready
             // Closed, not stopped: don't pull the person into the folder they walked away from.
             if left { return }
             if got > 0 { done(folder, failed) } else if !Task.isCancelled {
-                phase = .failed("None of the photos came through. Check the camera is still in Send to Smartphone and on the same Wi-Fi, then try again.")
+                downloadProblem = "None of the photos came through. Check the camera is still in Send to Smartphone and on the same Wi-Fi, then try again."
             }
         }
     }
 
-    func stop() { job?.cancel() }
+    /// Looking for the camera ends at once; a download first finishes tidying up, then opens what it got.
+    func stop() {
+        job?.cancel()
+        switch phase {
+        case .looking, .listing: phase = .intro
+        default: break
+        }
+    }
 
     func leave() {
         left = true
@@ -346,6 +370,9 @@ struct CameraView: View {
                     }
                 }
                 .sheet(isPresented: $showingDetails) { CameraDetails(text: session.report) }
+                .alert("Nothing downloaded", isPresented: Binding(get: { session.downloadProblem != nil }, set: { if !$0 { session.downloadProblem = nil } })) { } message: {
+                    Text(session.downloadProblem ?? "")
+                }
         }
         .accessibilityHidden(session.viewing != nil)
         // A layer over the grid, not a cover: taps are never lost while one closes.
