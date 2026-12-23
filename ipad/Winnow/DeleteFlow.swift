@@ -45,7 +45,7 @@ final class DeleteFlow {
         let marked = photos.filter { $0.label != nil || $0.rating > 0 }.count
         let bytes = photos.reduce(Int64(0)) { $0 + $1.fileSize }
         var lines: [String] = []
-        if rejects { lines.append("These are all the photos you rejected in this folder, including any a filter hides.") }
+        if rejects { lines.append(one ? "This is the only photo you rejected in this folder." : "These are all the photos you rejected in this folder, including any a filter hides.") }
         if marked > 0 {
             lines.append(one ? "⚠︎ This photo has a color or stars." : "⚠︎ \(marked) of these \(marked == 1 ? "has" : "have") a color or stars.")
         }

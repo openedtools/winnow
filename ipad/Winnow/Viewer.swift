@@ -260,21 +260,23 @@ struct Viewer: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer()
-            Button { if let photo { deleter.ask([photo], in: lib) } } label: {
-                Image(systemName: "trash").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+            HStack(spacing: 2) {
+                Button { if let photo { deleter.ask([photo], in: lib) } } label: {
+                    Image(systemName: "trash").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                }
+                .disabled(photo == nil || !canDelete)
+                .accessibilityLabel("Delete this photo")
+                Button { copying = true } label: {
+                    Image(systemName: "square.and.arrow.up").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                }
+                .disabled(photo == nil || lib.copyJob != nil || outbox.busy)
+                .accessibilityLabel("Copy or share this photo")
+                Button { undo() } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                }
+                .disabled(!lib.canUndo)
+                .keyboardShortcut("z", modifiers: .command)
             }
-            .disabled(photo == nil || !canDelete)
-            .accessibilityLabel("Delete this photo")
-            Button { copying = true } label: {
-                Image(systemName: "square.and.arrow.up").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
-            }
-            .disabled(photo == nil || lib.copyJob != nil || outbox.busy)
-            .accessibilityLabel("Copy or share this photo")
-            Button { undo() } label: {
-                Image(systemName: "arrow.uturn.backward").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
-            }
-            .disabled(!lib.canUndo)
-            .keyboardShortcut("z", modifiers: .command)
         }
     }
 
