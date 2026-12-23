@@ -603,10 +603,10 @@ public sealed class Library : INotifyPropertyChanged
         if (ids.Count == 0) return;
         bool allHave = label is not null && ids.All(i => Photos[i].Label == label);
         ColorLabel? next = toggle && allHave ? null : label;
-        int? oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : null;
+        int? marked = CursorId;
         ApplyMarks(ids, photo => photo.Label = next);
         Flash(MarkMessage(next is { } l ? l.DisplayName() : "Label cleared", ids.Count));
-        AdvanceIfWanted(oldPos, ids.Count);
+        AdvanceIfWanted(marked, ids.Count);
     }
 
     public void SetRating(int rating, bool toggle = true)
@@ -615,10 +615,10 @@ public sealed class Library : INotifyPropertyChanged
         if (ids.Count == 0) return;
         bool allHave = rating > 0 && ids.All(i => Photos[i].Rating == rating && !Photos[i].Rejected);
         int next = toggle && allHave ? 0 : rating;
-        int? oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : null;
+        int? marked = CursorId;
         ApplyMarks(ids, photo => { photo.Rating = next; if (next > 0) photo.Rejected = false; });
         Flash(MarkMessage(next == 0 ? "Rating cleared" : new string('★', next), ids.Count));
-        AdvanceIfWanted(oldPos, ids.Count);
+        AdvanceIfWanted(marked, ids.Count);
     }
 
     public void ToggleReject()
@@ -626,19 +626,20 @@ public sealed class Library : INotifyPropertyChanged
         var ids = TargetIds;
         if (ids.Count == 0) return;
         bool allRejected = ids.All(i => Photos[i].Rejected);
-        int? oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : null;
+        int? marked = CursorId;
         ApplyMarks(ids, photo => photo.Rejected = !allRejected);
         Flash(MarkMessage(allRejected ? "Un-rejected" : "Rejected", ids.Count));
-        AdvanceIfWanted(oldPos, ids.Count);
+        AdvanceIfWanted(marked, ids.Count);
     }
 
     private static string MarkMessage(string text, int count) => count > 1 ? $"{text} · {count} photos" : text;
 
-    private void AdvanceIfWanted(int? oldPos, int count)
+    private void AdvanceIfWanted(int? marked, int count)
     {
         if (!settings.AdvanceAfterLabel || count != 1 || CursorId is not { } cursor) return;
-        // If a filter just removed this photo, the cursor already landed on the next one.
-        if (!posByID.TryGetValue(cursor, out var p) || p != oldPos) return;
+        // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
+        // position: the next one now sits in the same place.
+        if (cursor != marked || !posByID.TryGetValue(cursor, out var p)) return;
         if (p + 1 < visible.Count) MoveCursor(1);
     }
 
