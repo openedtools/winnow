@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: A photo library delete stops waiting after 12 seconds without iOS's question
+Why: on a real iPhone a second batch of 60 got no question and no answer, and the button stayed gray for good. Winnow now says so and gives the button back. iOS can't be told to drop the first request, so its question may still come later, and a second try can bring the same question twice; answering both is safe. The cause inside iOS is not known. The same picture was made in the simulator by freezing iOS's question helper, and by a first delete right after the simulator started, which took about 30 seconds.
+
 ## 2026-12-23: The iPhone's own photo library gets its own screen, not a folder
 Why: asked for by the owner, to cull the RAW photos already on the phone. Apple gives out photos as library items, not files, so making them look like a folder would mean copying each one out first. The screen reuses the mark bar and the mark rules. Deleting always goes through iOS's own question and lands in Recently Deleted, so unlike a card it can be taken back. Full access is asked for only when this screen is opened; Save to Photos still asks for adding only. No Mac or Windows match: there the Photos library isn't a place Winnow opens.
 
