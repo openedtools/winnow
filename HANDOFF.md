@@ -55,6 +55,8 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
   should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
 - [ ] **Bursts** (bursts PR): on a card with real continuous shooting, each burst is grouped as you remember it, and
   zooming in then tapping through the strip stays on the same spot and turns sharp quickly enough to compare.
+  On the Mac (mac-bursts PR) also try the `K` key and the *Photo* menu item by hand: only the strip, the zoom, keep and
+  undo were checked, in a window drawn off screen.
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**
