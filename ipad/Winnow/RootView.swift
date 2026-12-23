@@ -6,6 +6,7 @@ struct RootView: View {
     @Bindable var lib = Library.shared
     @State private var access = FolderAccess()
     @State private var outbox = Outbox()
+    @State private var deleter = DeleteFlow()
     @State private var signals = GridSignals()
     @State private var picking = false
     @State private var viewing = false
@@ -16,12 +17,12 @@ struct RootView: View {
     var body: some View {
         ZStack {
             if lib.hasFolder {
-                LibraryView(lib: lib, signals: signals, access: access, outbox: outbox, viewing: $viewing, selecting: $selecting)
+                LibraryView(lib: lib, signals: signals, access: access, outbox: outbox, deleter: deleter, viewing: $viewing, selecting: $selecting)
                     .accessibilityHidden(viewing)      // VoiceOver stays on the photo, not the grid underneath
                 // A layer over the grid rather than a full-screen cover: nothing to wait for when it closes,
                 // so the next tap on the grid always counts.
                 if viewing {
-                    Viewer(lib: lib, signals: signals, access: access, outbox: outbox) { viewing = false }
+                    Viewer(lib: lib, signals: signals, access: access, outbox: outbox, deleter: deleter) { viewing = false }
                         .transition(.opacity)
                         .zIndex(1)
                 }
@@ -30,6 +31,7 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewing)
+        .modifier(DeleteQuestions(flow: deleter, lib: lib) { noneLeft in if noneLeft { viewing = false } })
         .overlay(alignment: .bottom) { ToastBubble(text: lib.toast ?? (viewing ? outbox.status : nil)).padding(.bottom, viewing ? 170 : selecting ? 190 : 76) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { access.open(url, in: lib) }
@@ -56,6 +58,7 @@ struct RootView: View {
             if done { access.releaseHeld() }
             StayAwake.set(!done, for: "copy")
         }
+        .onChange(of: deleter.busy) { _, busy in StayAwake.set(busy, for: "delete") }
         .onChange(of: outbox.busy) { _, busy in StayAwake.set(busy, for: "outbox") }
     }
 }
@@ -152,7 +155,7 @@ struct PadWelcome: View {
                     .frame(maxWidth: 460)
                     .padding(.top, 20)
                 }
-                Text("Winnow never changes or deletes your photos. Labels go in small sidecar files next to each photo, which the Mac version, Lightroom and Bridge read too.")
+                Text("Winnow never changes your photos, and deletes one only when you ask it to and confirm. Labels go in small sidecar files next to each photo, which the Mac version, Lightroom and Bridge read too.")
                     .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center).frame(maxWidth: 460)
                     .padding(.top, 20)
             }

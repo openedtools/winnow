@@ -8,6 +8,7 @@ struct Viewer: View {
     let signals: GridSignals
     let access: FolderAccess
     let outbox: Outbox
+    let deleter: DeleteFlow
     let close: () -> Void
 
     @Environment(\.verticalSizeClass) private var heightClass
@@ -63,7 +64,7 @@ struct Viewer: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: detail)
-        .background { KeyboardKeys(lib: lib, toggle: close, zoom: { toggleZoom() }) }
+        .background { KeyboardKeys(lib: lib, delete: canDelete ? { deleter.ask($0, in: lib) } : nil, toggle: close, zoom: { toggleZoom() }) }
         .sheet(isPresented: $copying) {
             if let id = lib.cursorID { CopySheet(lib: lib, access: access, outbox: outbox, ids: [id]) }
         }
@@ -259,6 +260,11 @@ struct Viewer: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer()
+            Button { if let photo { deleter.ask([photo], in: lib) } } label: {
+                Image(systemName: "trash").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+            }
+            .disabled(photo == nil || !canDelete)
+            .accessibilityLabel("Delete this photo")
             Button { copying = true } label: {
                 Image(systemName: "square.and.arrow.up").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
@@ -271,6 +277,8 @@ struct Viewer: View {
             .keyboardShortcut("z", modifiers: .command)
         }
     }
+
+    private var canDelete: Bool { lib.copyJob == nil && !outbox.busy && !deleter.busy }
 
     private var position: String {
         guard let c = lib.cursorID, let p = lib.position(of: c) else { return "" }
@@ -342,10 +350,13 @@ private struct PhotoPages: View {
 /// A hardware keyboard's keys, as hidden buttons with shortcuts: these work without the photos holding keyboard
 /// focus, which on iPad would also swallow the first touch. 1–8 label, 0 clears, X rejects, F and U filter.
 /// On one photo, arrows go to the next or the one before, Z zooms, Space or Esc goes back to the grid.
+/// Command-Delete asks to delete the photo, as on the Mac.
 /// In the grid, arrows move the white frame in all four directions, and Space or Return opens that photo.
 struct KeyboardKeys: View {
     let lib: Library
     var inGrid = false
+    /// Asks, then deletes; nil while photos are being copied.
+    var delete: (([Photo]) -> Void)?
     /// Between the grid and the one photo: opens it from the grid, goes back from the photo.
     let toggle: () -> Void
     var zoom: () -> Void = {}
@@ -364,6 +375,7 @@ struct KeyboardKeys: View {
             key(.downArrow) { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }
             key(.upArrow) { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } }
             key(.space, toggle)
+            key(.delete, modifiers: .command) { delete?(lib.photosForDeletion) }
             if inGrid {
                 key(.return, toggle)
             } else {
@@ -376,8 +388,8 @@ struct KeyboardKeys: View {
         .accessibilityHidden(true)
     }
 
-    private func key(_ k: KeyEquivalent, _ action: @escaping () -> Void) -> some View {
-        Button("", action: action).keyboardShortcut(k, modifiers: [])
+    private func key(_ k: KeyEquivalent, modifiers: EventModifiers = [], _ action: @escaping () -> Void) -> some View {
+        Button("", action: action).keyboardShortcut(k, modifiers: modifiers)
     }
 }
 

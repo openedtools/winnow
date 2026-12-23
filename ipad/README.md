@@ -22,6 +22,9 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   the viewer. Winnow asks only to add to Photos, so it never sees the library. The files are made in a temporary
   folder first by the same copy job (`Outbox.swift`), without labels files or a RAW's paired JPG. Saving the same
   photo twice adds it twice: with add-only access Winnow can't tell it is already there.
+- **Delete:** the trash button on one photo, *Select* for several, or *Options ▸ Delete Rejected*. Winnow always asks
+  first (`DeleteFlow.swift`), and a RAW takes its paired JPG and labels file with it. iOS has no Trash on a memory card,
+  so it is for good. Not possible while photos are being copied.
 - **Thumbnail size:** five steps, by pinching the grid or from *Options*; an iPhone also has − and + at the bottom,
   from five photos across to one.
 

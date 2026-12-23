@@ -6,6 +6,7 @@ struct LibraryView: View {
     let signals: GridSignals
     let access: FolderAccess
     let outbox: Outbox
+    let deleter: DeleteFlow
     @Binding var viewing: Bool
     @Binding var selecting: Bool
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
@@ -33,7 +34,7 @@ struct LibraryView: View {
                         Label("Nothing matches", systemImage: "line.3.horizontal.decrease.circle")
                     } actions: { Button("Show All") { lib.clearFilters() } }
                 } else {
-                    PhotoGrid(lib: lib, signals: signals, size: $size, picks: $picks, covered: viewing) { id in
+                    PhotoGrid(lib: lib, signals: signals, size: $size, picks: $picks, covered: viewing, delete: canDelete ? { deleter.ask($0, in: lib) } : nil) { id in
                         lib.setSelection([id], cursor: id, scroll: false)
                         viewing = true
                     }
@@ -98,6 +99,11 @@ struct LibraryView: View {
                         }))
                         Toggle("Include Subfolders", isOn: Binding(get: { Pref.includeSubfolders }, set: { _ in lib.toggleSubfolders() }))
                         Button("Show Tips Again") { tips.handle(.showAgain) }
+                        if lib.rejectedCount > 0 {
+                            Divider()
+                            Button("Delete \(lib.rejectedCount) Rejected…", systemImage: "trash", role: .destructive) { deleter.askRejected(in: lib) }
+                                .disabled(!canDelete)
+                        }
                     } label: { Label("Options", systemImage: "ellipsis.circle") }
                     if !narrow {
                         Button { copying = true } label: {
@@ -114,6 +120,7 @@ struct LibraryView: View {
             // A filter can hide picked photos, and re-reading the folder renumbers them all.
             .onChange(of: signals.reloads) { picks?.keep(lib.visible) }
             .onChange(of: lib.isScanning) { picks = nil }
+            .onChange(of: deleter.busy) { picks = nil }          // deleting renumbers the photos
             .onChange(of: picks == nil) { _, none in selecting = !none }
             .onChange(of: lib.labeledCount) { old, new in if new > old { tips.handle(.labeled(total: new)) } }
             .onChange(of: lib.filter) { _, f in if f.onlyLabeled || !f.colors.isEmpty { tips.handle(.showedLabeledOnly) } }
@@ -142,17 +149,27 @@ struct LibraryView: View {
             }
             .disabled(ids.isEmpty)
             .opacity(ids.isEmpty ? 0.4 : 1)
-            Button { copying = true } label: {
-                Label(ids.isEmpty ? "Copy or Share…" : "Copy or Share \(ids.count)…", systemImage: "square.and.arrow.down.on.square")
-                    .font(.body.weight(.semibold)).monospacedDigit().frame(maxWidth: 420, minHeight: 32)
+            HStack(spacing: 10) {
+                Button(role: .destructive) { deleter.ask(ids.map { lib.photos[$0] }, in: lib) } label: {
+                    Label("Delete…", systemImage: "trash").font(.body.weight(.semibold)).frame(minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+                .disabled(ids.isEmpty || !canDelete)
+                Button { copying = true } label: {
+                    Label(ids.isEmpty ? "Copy or Share…" : "Copy or Share \(ids.count)…", systemImage: "square.and.arrow.down.on.square")
+                        .font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 420, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(ids.isEmpty || outbox.busy)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(ids.isEmpty || outbox.busy)
             .padding(.horizontal, 14).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
             .background(.ultraThinMaterial.opacity(0.9))
         }
     }
+
+    /// Never while photos are being copied: a copy must not lose its originals halfway.
+    private var canDelete: Bool { lib.copyJob == nil && !outbox.busy && !deleter.busy }
 
     /// An iPhone held upright: the buttons used most go to the bottom, where a thumb reaches.
     private var narrow: Bool { widthClass == .compact }
@@ -266,6 +283,8 @@ struct PhotoGrid: View {
     @Binding var picks: Picks?
     /// The viewer is on top: it owns the preview queue, so cells ask for big pictures again once it closes.
     let covered: Bool
+    /// Asks, then deletes; nil while photos are being copied.
+    let delete: (([Photo]) -> Void)?
     let open: (Int) -> Void
     /// How far the current pinch had gone when it last changed the size.
     @State private var pinched: CGFloat = 1
@@ -300,6 +319,9 @@ struct PhotoGrid: View {
                                             }
                                         }
                                         Button("Reject", systemImage: "xmark") { lib.setSelection([id], cursor: id, scroll: false); lib.toggleReject() }
+                                        Divider()
+                                        Button("Delete…", systemImage: "trash", role: .destructive) { if lib.photos.indices.contains(id) { delete?([lib.photos[id]]) } }
+                                            .disabled(delete == nil)
                                     }
                                 }
                         }
@@ -317,7 +339,7 @@ struct PhotoGrid: View {
                 .onChange(of: count, initial: true) { lib.columns = count }        // what up and down arrows move by
                 .background {
                     if !covered, picks == nil {
-                        KeyboardKeys(lib: lib, inGrid: true) { if let c = lib.cursorID { open(c) } }
+                        KeyboardKeys(lib: lib, inGrid: true, delete: delete) { if let c = lib.cursorID { open(c) } }
                     }
                 }
             }
