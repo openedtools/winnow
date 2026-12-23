@@ -6,6 +6,9 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   Picked folders are remembered as bookmarks on the welcome screen.
 - **Cull:** tap a photo, then swipe left and right. Tap a color (or press 1–8 on a keyboard) and Winnow moves to
   the next photo. Pinch or double-tap a spot to check focus there, swipe down or tap the grid button to go back.
+- **Bursts:** three or more shots taken within a second of each other show as a strip under the photo. Tap one to see
+  it; zoomed in, the same spot stays on screen, to compare focus. *Keep This, Reject N* rejects the others that have
+  no marks yet (one Undo), and the next color you give moves past them. Not on an iPhone on its side: no room.
 - **Keyboard:** left and right arrows move between photos, on one photo and in the grid, where up and down move by a
   row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X rejects,
   Z zooms, F and U filter.

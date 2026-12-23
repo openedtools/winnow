@@ -11,14 +11,17 @@ final class Culling {
     struct Result {
         let changed: [Int]
         let message: String
+        /// The shot that was kept, when this rejected the rest of its burst.
+        var kept: Int?
     }
 
     private(set) var canUndo = false
     private(set) var canRedo = false
 
     private struct Change { let id: Int; let before: MarkState; let after: MarkState }
-    @ObservationIgnored private var undoStack: [[Change]] = []
-    @ObservationIgnored private var redoStack: [[Change]] = []
+    private struct Step { let changes: [Change]; let kept: Int? }
+    @ObservationIgnored private var undoStack: [Step] = []
+    @ObservationIgnored private var redoStack: [Step] = []
     private let marks: MarkStore
     private let sidecars: SidecarWriter
 
@@ -51,13 +54,18 @@ final class Culling {
         return apply(allRejected ? "Un-rejected" : "Rejected", to: ids, in: &photos) { $0.rejected = !allRejected }
     }
 
+    /// Rejects the other shots of a burst, as one step to undo that leads back to the one kept.
+    func keep(_ id: Int, rejecting others: [Int], in photos: inout [Photo]) -> Result {
+        apply("Rejected", to: others, keeping: id, in: &photos) { $0.rejected = true }
+    }
+
     /// Marks made somewhere else, by file, as one step to undo.
     func add(_ new: [URL: MarkState], to ids: [Int], in photos: inout [Photo]) -> Result {
         let changed = apply("", to: ids, in: &photos) { photo in if let marks = new[photo.url] { photo.markState = marks } }.changed
         return Result(changed: changed, message: "Marks added to \(ids.count) photo\(ids.count == 1 ? "" : "s")")
     }
 
-    private func apply(_ text: String, to ids: [Int], in photos: inout [Photo], _ mutate: (inout Photo) -> Void) -> Result {
+    private func apply(_ text: String, to ids: [Int], keeping kept: Int? = nil, in photos: inout [Photo], _ mutate: (inout Photo) -> Void) -> Result {
         var changes: [Change] = []
         for id in ids {
             let before = photos[id].markState
@@ -66,36 +74,37 @@ final class Culling {
             if before != after { changes.append(Change(id: id, before: before, after: after)) }
         }
         if !changes.isEmpty {
-            undoStack.append(changes)
+            undoStack.append(Step(changes: changes, kept: kept))
             if undoStack.count > 500 { undoStack.removeFirst() }
             redoStack.removeAll()
             updateFlags()
             save(changes, of: photos)
         }
-        return Result(changed: changes.map(\.id), message: ids.count > 1 ? "\(text) · \(ids.count) photos" : text)
+        return Result(changed: changes.map(\.id), message: ids.count > 1 ? "\(text) · \(ids.count) photos" : text, kept: kept)
     }
 
     // MARK: - Undo
 
     /// Takes back the last change, or returns nil when there is none.
     func undo(in photos: inout [Photo]) -> Result? {
-        guard let changes = undoStack.popLast() else { return nil }
-        redoStack.append(changes)
-        for c in changes { photos[c.id].markState = c.before }
-        return replayed(changes, "Undo", photos)
+        guard let step = undoStack.popLast() else { return nil }
+        redoStack.append(step)
+        for c in step.changes { photos[c.id].markState = c.before }
+        return replayed(step, "Undo", photos)
     }
 
     func redo(in photos: inout [Photo]) -> Result? {
-        guard let changes = redoStack.popLast() else { return nil }
-        undoStack.append(changes)
-        for c in changes { photos[c.id].markState = c.after }
-        return replayed(changes, "Redo", photos)
+        guard let step = redoStack.popLast() else { return nil }
+        undoStack.append(step)
+        for c in step.changes { photos[c.id].markState = c.after }
+        return replayed(step, "Redo", photos)
     }
 
-    private func replayed(_ changes: [Change], _ verb: String, _ photos: [Photo]) -> Result {
+    private func replayed(_ step: Step, _ verb: String, _ photos: [Photo]) -> Result {
+        let changes = step.changes
         updateFlags()
         save(changes, of: photos)
-        return Result(changed: changes.map(\.id), message: "\(verb) · \(changes.count) photo\(changes.count == 1 ? "" : "s")")
+        return Result(changed: changes.map(\.id), message: "\(verb) · \(changes.count) photo\(changes.count == 1 ? "" : "s")", kept: step.kept)
     }
 
     /// Call when the list is replaced or renumbered: undo steps name photos by their place in it.

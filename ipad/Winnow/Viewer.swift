@@ -16,6 +16,8 @@ struct Viewer: View {
     /// The photo on screen and the two on each side of it, by path: a swipe always has the next one ready to show.
     @State private var pictures: [URL: CGImage] = [:]
     @State private var full: CGImage?
+    /// The photo `load` last ran for.
+    @State private var shown: URL?
     private enum Detail { case notAsked, loading, unavailable }
     /// The real pixels, needed once zoomed in on the quick picture.
     @State private var detail = Detail.notAsked
@@ -45,7 +47,11 @@ struct Viewer: View {
             VStack(spacing: 0) {
                 topBar(photo)
                 Spacer()
-                MarkBar(lib: lib, marks: photo?.markState)
+                VStack(spacing: 0) {
+                    // An iPhone on its side has no height to spare for it.
+                    if heightClass != .compact, let id = lib.cursorID, !burst.isEmpty { BurstStrip(lib: lib, ids: burst, current: id) }
+                    MarkBar(lib: lib, marks: photo?.markState)
+                }
                     .background { GeometryReader { bar in Color.clear.onChange(of: bar.size.height + bar.safeAreaInsets.bottom, initial: true) { _, h in barHeight = h } } }
             }
             .animation(nil, value: photo?.url)       // only the photos slide; the name and marks just change
@@ -71,6 +77,9 @@ struct Viewer: View {
         .onChange(of: photo?.url, initial: true) { load(photo) }
         .statusBarHidden()
     }
+
+    /// The shots taken with this one. Capture times arrive while the folder loads, so this follows `metaDone`.
+    private var burst: [Int] { lib.currentBurst }
 
     // MARK: The picture
 
@@ -181,7 +190,10 @@ struct Viewer: View {
     }
 
     private func load(_ photo: Photo?) {
-        resetZoom()
+        // Going through a burst zoomed in stays on the same spot, to compare the same eyes shot by shot.
+        let compares = scale > 1.01 && burst.contains { lib.photos[$0].url == shown }
+        if !compares { resetZoom() }
+        shown = photo?.url
         full = nil
         detail = .notAsked
         guard let photo else { pictures = [:]; return }
@@ -206,6 +218,7 @@ struct Viewer: View {
                 }
             }
         }
+        if scale > 1.3 { loadFull() }
     }
 
     /// Still on screen or one of its neighbors, now that its picture has arrived.
@@ -352,7 +365,7 @@ private struct PhotoPages: View {
 /// A hardware keyboard's keys, as hidden buttons with shortcuts: these work without the photos holding keyboard
 /// focus, which on iPad would also swallow the first touch. 1–8 label, 0 clears, X rejects, F and U filter.
 /// On one photo, arrows go to the next or the one before, Z zooms, Space or Esc goes back to the grid.
-/// Command-Delete asks to delete the photo, as on the Mac.
+/// K keeps this shot of a burst and rejects the rest (on the strip's button). Command-Delete asks to delete the photo, as on the Mac.
 /// In the grid, arrows move the white frame in all four directions, and Space or Return opens that photo.
 struct KeyboardKeys: View {
     let lib: Library

@@ -62,8 +62,7 @@ struct ContentView: View {
                 }
                 if dropTargeted && lib.dragIDs.isEmpty { DropOverlay() }
             }
-            .overlay(alignment: .bottom) { TipOverlay(lib: lib).padding(.bottom, 58) }
-            .overlay(alignment: .bottom) { ToastView(text: lib.toast).padding(.bottom, 14) }
+            .overlay(alignment: .bottom) { BottomMessages(lib: lib) }
             .overlay(alignment: .bottomTrailing) {
                 if lib.hasFolder && lib.viewMode == .grid && lib.gridScrolledDown {
                     BackToTopButton { lib.scrollGridToTop() }.padding(.trailing, 22).padding(.bottom, 16)
@@ -77,16 +76,35 @@ struct ContentView: View {
     }
 }
 
+/// Tips and short messages, above the burst strip when it is there.
+private struct BottomMessages: View {
+    let lib: Library
+
+    var body: some View {
+        let lift: CGFloat = lib.viewMode == .loupe && !lib.currentBurst.isEmpty ? BurstStrip.height : 0
+        ZStack(alignment: .bottom) {
+            TipOverlay(lib: lib).padding(.bottom, 58 + lift)
+            ToastView(text: lib.toast).padding(.bottom, 14 + lift)
+        }
+    }
+}
+
 // MARK: - Loupe stage (image + overlays)
 
 struct LoupeStage: View {
     @Bindable var lib: Library
 
     var body: some View {
-        ZStack {
-            LoupeRep(cursorID: lib.cursorID, zoomed: lib.zoomed, revision: lib.revision)
-            if let photo = lib.currentPhoto {
-                LoupeHUD(lib: lib, photo: photo)
+        let burst = lib.currentBurst
+        VStack(spacing: 0) {
+            ZStack {
+                LoupeRep(cursorID: lib.cursorID, zoomed: lib.zoomed, revision: lib.revision)
+                if let photo = lib.currentPhoto {
+                    LoupeHUD(lib: lib, photo: photo)
+                }
+            }
+            if let id = lib.cursorID, !burst.isEmpty {
+                BurstStrip(lib: lib, ids: burst, current: id).background(Color(nsColor: Theme.window))
             }
         }
     }
