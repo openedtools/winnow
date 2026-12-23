@@ -20,7 +20,8 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   (`photos-marks.json`), since Photos has no place for them. *Delete N Rejected* and the trash button go through iOS's
   own question, into Recently Deleted. RAW comes from the album iOS keeps (`smartAlbumRAW`): asking each photo for its
   file types is slow in a big library. A RAW and JPG shot together are one photo there, and go together.
-  Arrows, Space, Return, Esc, 1–8, X and ⌘Z work here as they do on a card.
+  Arrows, Space, Return, Esc, 1–8, X, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
+  spot from photo to photo, as on the Mac.
 - **Copy:** filter to your picks, then *Copy*. Choose the RAW files exactly as shot, or a JPG of each at 1080, 2048,
   3000 or 4096 pixels on the long side, or full size. They go to the device (Files ▸ On My iPhone or iPad ▸ Winnow)
   or any folder in Files. JPGs made on the device get their own folder, never beside the originals.

@@ -448,6 +448,9 @@ private struct PhotosViewer: View {
     @State private var shift = CGSize.zero
     @GestureState private var pinch: CGFloat = 1
     @GestureState private var pan = CGSize.zero
+    @State private var viewSize = CGSize.zero
+    /// The next photo keeps the zoom and the spot, as on the Mac: a key went there, to compare the same detail.
+    @State private var comparing = false
 
     private static var slide: Animation { .spring(response: 0.25, dampingFraction: 0.95) }
     private var here: Int { session.viewing ?? 0 }
@@ -462,8 +465,14 @@ private struct PhotosViewer: View {
                 MarkBar(marks: asset.map { session.marks[$0.localIdentifier] ?? .none }) { mark($0) }
             }
         }
-        .onChange(of: asset?.localIdentifier) { _, _ in zoom = 1; shift = .zero }     // after a delete the place stays, the photo changes
-        .background { PhotosKeys(viewer: true, mark: mark, move: move, row: move, toggle: session.closeViewer) }
+        .onChange(of: asset?.localIdentifier) { _, _ in           // after a delete the place stays, the photo changes
+            if comparing { settle(viewSize) } else { zoom = 1; shift = .zero }
+            comparing = false
+        }
+        .background {
+            PhotosKeys(viewer: true, mark: { mark($0, comparing: true) }, move: { move($0, comparing: true) }, row: { move($0, comparing: true) },
+                       toggle: session.closeViewer, zoom: { toggleZoom(at: CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)) })
+        }
     }
 
     private var pages: some View {
@@ -485,15 +494,8 @@ private struct PhotosViewer: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { point in
-                withAnimation(Self.slide) {
-                    if zoom > 1 { zoom = 1; shift = .zero } else {
-                        shift = ZoomMath.offset(zoomingAt: point, from: 1, .zero, to: 4, view: geo.size)
-                        zoom = 4
-                        settle(geo.size)
-                    }
-                }
-            }
+            .onChange(of: geo.size, initial: true) { _, size in viewSize = size; settle(size) }
+            .onTapGesture(count: 2) { toggleZoom(at: $0) }
             .gesture(DragGesture(minimumDistance: 12)
                 .updating($pan) { value, pan, _ in if zoom > 1 { pan = value.translation } }
                 .updating($drag) { value, drag, _ in
@@ -514,6 +516,15 @@ private struct PhotosViewer: View {
         }
         .ignoresSafeArea(edges: .horizontal)
         .clipped()
+    }
+
+    private func toggleZoom(at point: CGPoint) {
+        withAnimation(Self.slide) {
+            if zoom > 1 { zoom = 1; shift = .zero; return }
+            shift = ZoomMath.offset(zoomingAt: point, from: 1, .zero, to: 4, view: viewSize)
+            zoom = 4
+            settle(viewSize)
+        }
     }
 
     /// Keeps a zoomed photo's edges from being dragged into the middle of the screen.
@@ -544,19 +555,21 @@ private struct PhotosViewer: View {
             .accessibilityLabel(label)
     }
 
-    private func mark(_ mark: Mark) {
+    private func mark(_ mark: Mark, comparing: Bool = false) {
         guard let asset else { return }
         session.mark(asset, mark)
-        if Pref.advanceAfterLabel { move(1) }
+        if Pref.advanceAfterLabel { move(1, comparing: comparing) }
     }
 
     private func undo() {
         if let back = session.undo() { withAnimation(Self.slide) { session.viewing = back } }
     }
 
-    private func move(_ step: Int) {
+    private func move(_ step: Int, comparing: Bool = false) {
         guard step != 0, session.asset(here + step) != nil else { return }
-        withAnimation(Self.slide) { session.viewing = here + step }
+        self.comparing = comparing && zoom > 1
+        // Zoomed in, the next photo takes this one's place at once: sliding would lose the spot.
+        withAnimation(self.comparing ? nil : Self.slide) { session.viewing = here + step }
     }
 }
 
@@ -571,6 +584,7 @@ private struct PhotosKeys: View {
     let toggle: () -> Void
     /// The viewer has a button for this, with the same key.
     var undo: (() -> Void)?
+    var zoom: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -582,6 +596,10 @@ private struct PhotosKeys: View {
             key(.upArrow) { row(-1) }
             key(.space, toggle)
             key(viewer ? .escape : .return, toggle)
+            if let zoom { key("z", zoom) }
+            KeyCatcher([UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
+                        UIKeyCommand.inputDownArrow: { row(1) }, UIKeyCommand.inputUpArrow: { row(-1) },
+                        " ": toggle, viewer ? UIKeyCommand.inputEscape : "\r": toggle])
             if let undo { Button("", action: undo).keyboardShortcut("z", modifiers: .command) }
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
