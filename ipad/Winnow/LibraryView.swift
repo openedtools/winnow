@@ -211,7 +211,7 @@ struct PhoneBar: View {
     }
 }
 
-/// All · Labeled · Unlabeled, then one chip per color that is in use.
+/// All · Labeled · Unlabeled · Bursts to decide, then one chip per color that is in use.
 struct FilterChips: View {
     @Bindable var lib: Library
 
@@ -221,6 +221,9 @@ struct FilterChips: View {
                 chip("All \(lib.totalCount)", on: !lib.filter.isActive) { lib.clearFilters() }
                 chip("Labeled \(lib.labeledCount)", on: lib.filter.onlyLabeled) { lib.toggleLabeledOnly() }
                 chip("Unlabeled \(lib.unlabeledCount)", on: lib.filter.onlyUnlabeled) { lib.toggleUnlabeledOnly() }
+                if lib.openBurstCount > 0 || lib.filter.openBursts {
+                    chip("Bursts \(lib.openBurstCount)", on: lib.filter.openBursts) { lib.toggleOpenBursts() }
+                }
                 Menu {
                     Picker("Stars", selection: Binding(get: { lib.filter.minRating }, set: { stars($0) })) {
                         Text("Any").tag(0)

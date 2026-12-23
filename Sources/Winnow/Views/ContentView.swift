@@ -197,6 +197,11 @@ struct FilterBar: View {
             }
             .help("Everything you haven't labeled — the photos to review or clear off the card (U)")
 
+            if lib.openBurstCount > 0 || lib.filter.openBursts {
+                chip(title: "Bursts", count: lib.openBurstCount, active: lib.filter.openBursts) { lib.toggleOpenBursts() }
+                    .help("Bursts you haven't decided yet. Keep a shot (K) and the next burst comes up")
+            }
+
             Divider().frame(height: 16).padding(.horizontal, 2)
 
             ForEach(ColorLabel.allCases) { label in
