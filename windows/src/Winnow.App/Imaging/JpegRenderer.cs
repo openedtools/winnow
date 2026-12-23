@@ -39,7 +39,7 @@ public sealed class JpegRenderer : IJpegRenderer
 
             var profile = Frame(image).ColorContexts?.FirstOrDefault();
             // Windows invents an sRGB profile for a camera's Adobe RGB JPEG, which has none of its own.
-            if (plan.AdobeRgb && image.AsSpan().StartsWith<byte>([0xFF, 0xD8]) && !JpegScanner.HasColorProfile(image)) profile = null;
+            if (plan.AdobeRgb && image.AsSpan().StartsWith<byte>([0xFF, 0xD8]) && !AdobeRgb.HasColorProfile(image)) profile = null;
             var picture = ImageDecoder.Oriented(ToSrgb(decoded, profile), plan.Orientation);
             if (picture.PixelWidth > plan.Width || picture.PixelHeight > plan.Height)
             {

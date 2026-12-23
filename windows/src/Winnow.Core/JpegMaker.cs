@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 namespace Winnow.Core;
 
 /// <summary>What Copy to Folder puts in the destination: the files as shot, or a JPG of each photo.</summary>
@@ -180,6 +181,24 @@ internal static class JpegMaker
 /// <summary>Adobe RGB pixels to sRGB, for camera JPEGs that say they are Adobe RGB but carry no color profile.</summary>
 public static class AdobeRgb
 {
+    /// <summary>A color profile is really inside this JPEG. Windows makes one up (sRGB) for an Adobe RGB photo that only
+    /// says so in its EXIF, so its answer can't be trusted.</summary>
+    public static bool HasColorProfile(ReadOnlySpan<byte> b)
+    {
+        int p = 2;
+        while (p + 4 <= b.Length && b[p] == 0xFF)
+        {
+            byte m = b[p + 1];
+            if (m == 0xFF) { p++; continue; }
+            if (m is 0xDA or 0xD9) return false;                    // the picture itself: profiles come before it
+            int len = BinaryPrimitives.ReadUInt16BigEndian(b.Slice(p + 2, 2));
+            if (len < 2) return false;
+            if (m == 0xE2 && b.Slice(p + 4).StartsWith("ICC_PROFILE\0"u8)) return true;
+            p += 2 + len;
+        }
+        return false;
+    }
+
     private const int Steps = 16_383;
     private static readonly double[] ToLight = Enumerable.Range(0, 256).Select(i => Math.Pow(i / 255.0, 563 / 256.0)).ToArray();
     private static readonly byte[] FromLight = Enumerable.Range(0, Steps + 1).Select(i =>

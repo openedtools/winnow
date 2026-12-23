@@ -465,8 +465,8 @@ public class JpegCopyTests : TempDirTests
     {
         var plain = Fake.Jpeg(60, 40, exifTiff: Fake.Tiff(Fake.CameraIfd0(), Fake.CameraExif()));
         byte[] icc = [0xFF, 0xE2, 0, 18, .. "ICC_PROFILE\0"u8, 1, 1, 0, 0];
-        Assert.False(JpegScanner.HasColorProfile(plain));
-        Assert.True(JpegScanner.HasColorProfile([.. plain[..2], .. icc, .. plain[2..]]));
-        Assert.False(JpegScanner.HasColorProfile([0xFF, 0xD8, 0xFF]));
+        Assert.False(AdobeRgb.HasColorProfile(plain));
+        Assert.True(AdobeRgb.HasColorProfile([.. plain[..2], .. icc, .. plain[2..]]));
+        Assert.False(AdobeRgb.HasColorProfile([0xFF, 0xD8, 0xFF]));
     }
 }
