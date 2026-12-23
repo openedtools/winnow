@@ -14,6 +14,9 @@ namespace Winnow.App.Controls;
 public sealed class BurstStrip : Border
 {
     public const double StripHeight = 104;
+    /// <summary>Shots shown on each side of the current one. A timelapse is one long burst: showing all of it would hold
+    /// thousands of pictures in memory.</summary>
+    private const int Reach = 40;
 
     private readonly Library lib;
     private readonly ImagePipeline pipeline;
@@ -57,17 +60,23 @@ public sealed class BurstStrip : Border
     {
         if (burst.Count == 0 || lib.CursorId is not { } id) { shots.Children.Clear(); current = null; return; }
 
-        var photos = burst.Select(i => lib.Photos[i]).ToList();
-        bool changed = !shots.Children.Cast<BurstShot>().Select(s => s.Photo).SequenceEqual(photos);
+        int place = 0;
+        while (place < burst.Count && burst[place] != id) place++;
+        int start = Math.Max(0, place - Reach);
+        var photos = burst.Skip(start).Take(place + Reach + 1 - start).Select(i => lib.Photos[i]).ToList();
+        var old = shots.Children.Cast<BurstShot>().ToList();
+        bool changed = !old.Select(s => s.Photo).SequenceEqual(photos);
         if (changed)
         {
+            var known = old.ToDictionary(s => s.Photo);
             shots.Children.Clear();
-            foreach (var photo in photos) shots.Children.Add(new BurstShot(photo, pipeline, () => lib.SetSelection(new[] { photo.Id }, photo.Id)));
+            foreach (var photo in photos)
+                shots.Children.Add(known.GetValueOrDefault(photo) ?? new BurstShot(photo, pipeline, () => lib.SetSelection(new[] { photo.Id }, photo.Id)));
         }
         foreach (BurstShot shot in shots.Children) shot.Update(shot.Photo.Id == id);
 
-        int at = photos.FindIndex(p => p.Id == id), others = lib.Rejectable(id).Count;
-        counter.Text = $"{at + 1} of {photos.Count} in this burst";
+        int at = place - start, others = lib.Rejectable(id).Count;
+        counter.Text = $"{place + 1} of {burst.Count} in this burst";
         keepText.Text = $"Keep This, Reject {others}";
         // Its place stays when there is nothing left to reject, so the strip never jumps.
         keep.Visibility = others > 0 ? Visibility.Visible : Visibility.Hidden;
@@ -89,6 +98,7 @@ internal sealed class BurstShot : FrameworkElement
     private readonly Action choose;
     private BitmapSource? image;
     private bool current;
+    private MarkState marks;
 
     public Photo Photo { get; }
 
@@ -108,7 +118,13 @@ internal sealed class BurstShot : FrameworkElement
             pipeline.LoadThumbnailImage(photo, Priority.Visible, img => Dispatcher.BeginInvoke(() => { image = img; InvalidateVisual(); }));
     }
 
-    public void Update(bool isCurrent) { current = isCurrent; InvalidateVisual(); }
+    public void Update(bool isCurrent)
+    {
+        if (current == isCurrent && marks == Photo.MarkState) return;
+        current = isCurrent;
+        marks = Photo.MarkState;
+        InvalidateVisual();
+    }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {

@@ -491,7 +491,7 @@ public sealed class MainWindow : Window
         toast.Visibility = lib.Toast is null ? Visibility.Collapsed : Visibility.Visible;
         toastText.Text = lib.Toast ?? "";
         toastText.Foreground = Theme.White;
-        if (loupeMode) loupe.Sync();
+        if (loupeMode) loupe.Sync(); else loupe.Leave();
 
         // status bar
         statusSelection.Text = lib.SelectionSummary;

@@ -606,9 +606,10 @@ public sealed class Library : INotifyPropertyChanged
         bool allHave = label is not null && ids.All(i => Photos[i].Label == label);
         ColorLabel? next = toggle && allHave ? null : label;
         int? marked = CursorId;
+        var mates = CurrentBurst;                                // before a filter takes the photo away
         ApplyMarks(ids, photo => photo.Label = next);
         Flash(MarkMessage(next is { } l ? l.DisplayName() : "Label cleared", ids.Count));
-        AdvanceIfWanted(marked, ids.Count);
+        AdvanceIfWanted(marked, mates, ids.Count);
     }
 
     public void SetRating(int rating, bool toggle = true)
@@ -618,9 +619,10 @@ public sealed class Library : INotifyPropertyChanged
         bool allHave = rating > 0 && ids.All(i => Photos[i].Rating == rating && !Photos[i].Rejected);
         int next = toggle && allHave ? 0 : rating;
         int? marked = CursorId;
+        var mates = CurrentBurst;                                // before a filter takes the photo away
         ApplyMarks(ids, photo => { photo.Rating = next; if (next > 0) photo.Rejected = false; });
         Flash(MarkMessage(next == 0 ? "Rating cleared" : new string('★', next), ids.Count));
-        AdvanceIfWanted(marked, ids.Count);
+        AdvanceIfWanted(marked, mates, ids.Count);
     }
 
     public void ToggleReject()
@@ -629,24 +631,24 @@ public sealed class Library : INotifyPropertyChanged
         if (ids.Count == 0) return;
         bool allRejected = ids.All(i => Photos[i].Rejected);
         int? marked = CursorId;
+        var mates = CurrentBurst;                                // before a filter takes the photo away
         ApplyMarks(ids, photo => photo.Rejected = !allRejected);
         Flash(MarkMessage(allRejected ? "Un-rejected" : "Rejected", ids.Count));
-        AdvanceIfWanted(marked, ids.Count);
+        AdvanceIfWanted(marked, mates, ids.Count);
     }
 
     private static string MarkMessage(string text, int count) => count > 1 ? $"{text} · {count} photos" : text;
 
-    private void AdvanceIfWanted(int? marked, int count)
+    private void AdvanceIfWanted(int? marked, IReadOnlyList<int> mates, int count)
     {
-        if (!settings.AdvanceAfterLabel || count != 1 || CursorId is not { } cursor) return;
-        // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
-        // position: the next one now sits in the same place.
-        if (cursor != marked || !posByID.TryGetValue(cursor, out var p)) return;
+        if (!settings.AdvanceAfterLabel || count != 1 || CursorId is not { } cursor || !posByID.TryGetValue(cursor, out var p)) return;
+        // If a filter just removed this photo, the next one already sits in its place. Compare the photo, not its
+        // position.
+        int next = cursor == marked ? p + 1 : p;
         // Past the rest of a burst when it has already been rejected.
-        var mates = Burst(cursor).ToHashSet();
-        int step = 1;
-        while (p + step < visible.Count && mates.Contains(visible[p + step]) && Photos[visible[p + step]].Rejected) step++;
-        if (p + step < visible.Count) MoveCursor(step);
+        var rest = mates.ToHashSet();
+        while (next < visible.Count && rest.Contains(visible[next]) && Photos[visible[next]].Rejected) next++;
+        if (next != p && next < visible.Count) MoveCursor(next - p);
     }
 
     // MARK: Bursts
@@ -682,6 +684,7 @@ public sealed class Library : INotifyPropertyChanged
         var others = Rejectable(id);
         if (others.Count == 0) return;
         ApplyMarks(others, photo => photo.Rejected = true, kept: id);     // no message: the strip shows it
+        SetSelection(new[] { id }, id);         // that shot alone: the whole burst may have been selected in the grid
     }
 
     private void ApplyMarks(IReadOnlyList<int> ids, Action<Photo> mutate, int? kept = null)
@@ -727,6 +730,12 @@ public sealed class Library : INotifyPropertyChanged
         MarksDidChange(changes.Select(c => c.Id).ToList());
         // The kept shot alone, so the next mark can't hit the whole burst.
         if (step.Kept is { } kept && posByID.ContainsKey(kept)) SetSelection(new[] { kept }, kept);
+        else if (step.Kept is not null)
+        {
+            // The kept shot is hidden by a filter: still never the whole burst.
+            if (changes.Where(c => posByID.ContainsKey(c.Id)).Select(c => (int?)c.Id).FirstOrDefault() is { } first)
+                SetSelection(new[] { first }, first);
+        }
         else if (changes.Count > 0 && posByID.ContainsKey(changes[0].Id))
             SetSelection(changes.Select(c => c.Id).Where(posByID.ContainsKey), changes[0].Id);
         Flash($"{verb} · {Format.Plural(changes.Count, "photo")}");
