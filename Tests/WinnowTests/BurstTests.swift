@@ -79,4 +79,35 @@ final class BurstTests: TempDirTestCase {
         lib.setLabel(.green)
         XCTAssertEqual(lib.cursorID, 1)
     }
+
+    func testKeepingFromASelectedBurstLeavesOnlyTheKeptShotSelected() {
+        let lib = library([10, 10, 11, 11])
+        lib.setSelection([0, 1, 2, 3], cursor: 1)
+        lib.keepFromBurst(1)
+        lib.setLabel(.green)
+        XCTAssertEqual(lib.photos.map(\.label), [nil, .green, nil, nil])
+    }
+
+    func testAColorMovesPastTheRejectedRestAlsoWhenAFilterHidesTheKeptShot() {
+        for burst in [[10.0, 10, 11, 11, 50], [10, 10, 10, 50]] {
+            let lib = library(burst, advance: true)
+            lib.toggleUnlabeledOnly()
+            lib.setSelection([1], cursor: 1)
+            lib.keepFromBurst(1)
+            lib.setLabel(.green)
+            XCTAssertEqual(lib.cursorID, burst.count - 1)
+        }
+    }
+
+    func testUndoingAKeepWhileTheKeptShotIsHiddenSelectsOneShot() {
+        let lib = library([10, 10, 11, 11])
+        lib.setSelection([1], cursor: 1)
+        lib.setLabel(.green)
+        lib.setSelection([1], cursor: 1)
+        lib.keepFromBurst(1)
+        lib.toggleUnlabeledOnly()
+        lib.undo()
+        XCTAssertEqual(lib.selection.count, 1)
+        XCTAssertFalse(lib.photos.contains(where: \.rejected))
+    }
 }
