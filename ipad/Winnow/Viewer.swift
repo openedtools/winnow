@@ -382,9 +382,29 @@ struct KeyboardKeys: View {
     var zoom: () -> Void = {}
     /// Runs before a key that may go to another photo.
     var moving: () -> Void = {}
+    /// Set while photos are being selected: only Esc works then, and Shift is still noticed.
+    var stopSelecting: (() -> Void)?
 
     var body: some View {
         ZStack {
+            if let stopSelecting { key(.escape, stopSelecting) } else { keys }
+            KeyCatcher(caught)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var caught: [String: () -> Void] {
+        if let stopSelecting { return [UIKeyCommand.inputEscape: stopSelecting] }
+        return [UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
+                UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { move(1) } },
+                UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { move(-1) } },
+                " ": toggle, inGrid ? "\r" : UIKeyCommand.inputEscape: toggle]
+    }
+
+    private var keys: some View {
+        Group {
             ForEach(ColorLabel.allCases) { label in
                 key(KeyEquivalent(Character("\(label.rawValue)"))) { moving(); lib.setLabel(label) }
             }
@@ -397,9 +417,6 @@ struct KeyboardKeys: View {
             key(.downArrow) { if inGrid { lib.moveRow(1) } else { move(1) } }
             key(.upArrow) { if inGrid { lib.moveRow(-1) } else { move(-1) } }
             key(.space, toggle)
-            KeyCatcher([UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
-                        UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { move(1) } }, UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { move(-1) } },
-                        " ": toggle, inGrid ? "\r" : UIKeyCommand.inputEscape: toggle])
             key(.delete, modifiers: .command) { delete?(lib.photosForDeletion) }
             if inGrid {
                 key(.return, toggle)
@@ -408,9 +425,6 @@ struct KeyboardKeys: View {
                 key(KeyEquivalent("z"), zoom)
             }
         }
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func move(_ step: Int) {

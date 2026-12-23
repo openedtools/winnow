@@ -29,6 +29,10 @@ final class PhotosSession: NSObject {
     var viewing: Int? { didSet { if let viewing { cursor = viewing } } }
     /// The place with the white frame in the grid: the last photo looked at, or where the arrow keys went.
     var cursor: Int?
+    /// Photos picked to delete together, by Photos' own ids: places shift when the library changes. nil when not selecting.
+    private(set) var picked: Set<String>?
+    /// The last photo picked, where "to here" starts.
+    @ObservationIgnored private var lastPicked: String?
     var problem: String?
     /// Which delete iOS is being asked about; nil when none is waiting.
     private(set) var waiting: Int?
@@ -65,7 +69,7 @@ final class PhotosSession: NSObject {
     }
 
     func show(_ kind: Kind) {
-        if kind != self.kind { cursor = nil }
+        if kind != self.kind { cursor = nil; if picked != nil { select() } }
         self.kind = kind
         assets = fetch(kind)
         if let at = cursor, at >= assets.count { cursor = assets.count == 0 ? nil : assets.count - 1 }
@@ -93,6 +97,30 @@ final class PhotosSession: NSObject {
         case .rejected:
             return PHAsset.fetchAssets(withLocalIdentifiers: marks.filter(\.value.rejected).map(\.key), options: options)
         }
+    }
+
+    // MARK: Selecting
+
+    /// Starts over with nothing picked.
+    func select() { picked = []; lastPicked = nil }
+    func stopSelecting() { picked = nil; lastPicked = nil }
+
+    func pick(_ asset: PHAsset) {
+        let id = asset.localIdentifier
+        var all = picked ?? []
+        if all.remove(id) == nil { all.insert(id) }
+        picked = all
+        lastPicked = id
+    }
+
+    /// Everything from the last photo picked to the one at `place`, both included; just that one when there is none.
+    func pick(to place: Int) {
+        guard let end = asset(place) else { return }
+        let start = lastPicked.flatMap { index(of: $0) } ?? place
+        var all = picked ?? []
+        for n in min(start, place)...max(start, place) { all.insert(assets.object(at: n).localIdentifier) }
+        picked = all
+        lastPicked = end.localIdentifier
     }
 
     // MARK: Marking
@@ -139,6 +167,7 @@ final class PhotosSession: NSObject {
 
     // MARK: Deleting
 
+    func deletePicked() { delete(PHAsset.fetchAssets(withLocalIdentifiers: Array(picked ?? []), options: nil)) }
     func deleteRejected() { delete(fetch(.rejected)) }
     func delete(_ asset: PHAsset) { delete(PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil)) }
 
@@ -157,6 +186,7 @@ final class PhotosSession: NSObject {
         waiting = attempt
         asked = false
         let ids = list.map(\.localIdentifier)
+        let wasPicked = picked.map { !$0.isEmpty && $0.isSuperset(of: ids) } ?? false     // asked now: the library's own news may empty it first
         // On a real iPhone iOS once never showed its question and never answered, which left the button dead. Its
         // question can still turn up later, and then its answer counts as usual.
         Task {
@@ -172,6 +202,7 @@ final class PhotosSession: NSObject {
                 undos.removeAll { ids.contains($0.id) }
                 canUndo = !undos.isEmpty
                 for id in ids where marks[id] != nil { set(.none, for: id) }
+                if wasPicked { stopSelecting() }
                 refresh()
                 if locked > 0 { problem = "\(locked) stayed: Photos doesn't let other apps delete synced or shared photos." }
             } catch {
@@ -190,6 +221,13 @@ final class PhotosSession: NSObject {
         let here = viewing ?? cursor, looking = viewing != nil, id = asset(here)?.localIdentifier
         count()
         assets = fetch(kind)
+        if let old = picked, !old.isEmpty {                 // never keep hold of a photo that is no longer in view
+            var still: Set<String> = []
+            PHAsset.fetchAssets(withLocalIdentifiers: Array(old), options: nil).enumerateObjects { asset, _, _ in
+                if self.assets.contains(asset) { still.insert(asset.localIdentifier) }
+            }
+            picked = still
+        }
         guard let here else { return }
         let now = id.flatMap { index(of: $0) } ?? (assets.count == 0 ? nil : min(here, assets.count - 1))
         cursor = now
@@ -217,11 +255,15 @@ struct PhotosView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("On This \(ThisDevice.name)")
+                .navigationTitle(session.picked.map { $0.isEmpty ? "Tap photos to select" : "\($0.count) selected" } ?? "On This \(ThisDevice.name)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { session.close(); dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if session.picked != nil { Button("Done") { session.stopSelecting() }.fontWeight(.semibold) }
+                        else { Button("Close") { session.close(); dismiss() } }
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if session.picked == nil { Button("Select") { session.select() }.disabled(session.assets.count == 0) }
                         Menu {
                             Picker("Thumbnails", selection: $size) { ForEach(ThumbSize.allCases) { Text($0.name).tag($0) } }
                         } label: { Label("Thumbnail size", systemImage: "square.grid.3x3") }
@@ -260,7 +302,11 @@ struct PhotosView: View {
                 }
                 if session.assets.count == 0 { empty } else { PhotosGrid(session: session, size: $size) }
             }
-            .safeAreaInset(edge: .bottom) { if (session.counts[.rejected] ?? 0) > 0 { deleteBar } }
+            .safeAreaInset(edge: .bottom) {
+                if let picked = session.picked {
+                    deleteBar(picked.count == 1 ? "Delete Photo…" : "Delete \(picked.count) Photos…", session.deletePicked).disabled(picked.isEmpty)
+                } else if let n = session.counts[.rejected], n > 0 { deleteBar(n == 1 ? "Delete 1 Rejected…" : "Delete All \(n) Rejected…", session.deleteRejected) }
+            }
         }
     }
 
@@ -293,13 +339,12 @@ struct PhotosView: View {
         .frame(maxHeight: .infinity)
     }
 
-    private var deleteBar: some View {
-        let n = session.counts[.rejected] ?? 0
-        return VStack(spacing: 6) {
-            Button(role: .destructive) { session.deleteRejected() } label: {
+    private func deleteBar(_ title: String, _ delete: @escaping () -> Void) -> some View {
+        VStack(spacing: 6) {
+            Button(role: .destructive, action: delete) {
                 HStack(spacing: 10) {
                     if session.deleting { ProgressView() }
-                    Text(session.deleting ? "Waiting for iOS to ask…" : "Delete All \(n) Rejected…").fontWeight(.semibold)
+                    Text(session.deleting ? "Waiting for iOS to ask…" : title).fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -333,6 +378,7 @@ private struct PhotosGrid: View {
                     if let new, session.viewing == nil { withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(new) } }
                 }
             }
+            .background { if session.viewing == nil { ShiftClicks() } }
             .background { if session.viewing == nil { keys(columns) } }
             .simultaneousGesture(MagnifyGesture().onEnded { pinch in
                 if pinch.magnification > 1.2, let larger = size.larger { size = larger }
@@ -348,7 +394,8 @@ private struct PhotosGrid: View {
                        if let to = GridMath.row(from: at, by: rows, columns: columns, count: session.assets.count) { session.cursor = to }
                    },
                    toggle: { if session.asset(session.cursor) != nil { session.viewing = session.cursor } },
-                   undo: { if let back = session.undo() { session.cursor = back } })
+                   undo: { if let back = session.undo() { session.cursor = back } },
+                   stopSelecting: session.picked == nil ? nil : { session.stopSelecting() })
     }
 
     private func move(_ step: Int) {
@@ -364,17 +411,35 @@ private struct PhotosGrid: View {
 
     private func tile(_ asset: PHAsset, _ n: Int, _ side: CGFloat) -> some View {
         let marks = session.marks[asset.localIdentifier] ?? .none
-        return Button { session.viewing = n } label: {
+        let picked = session.picked.map { $0.contains(asset.localIdentifier) }
+        return Button {
+            if ShiftClicks.take() { session.pick(to: n) } else if picked != nil { session.pick(asset) } else { session.viewing = n }
+        } label: {
             AssetImage(asset: asset, pixels: side * 3, fill: true, manager: session.images)
                 // After a delete a place holds another photo, so the picture belongs to the photo, not the place.
                 .id(asset.localIdentifier)
                 .frame(width: side, height: side).clipped()
                 .opacity(marks.rejected ? 0.35 : 1)
                 .overlay(alignment: .topLeading) { MarkBadge(marks: marks).padding(5) }
-                .overlay { if n == session.cursor { Rectangle().strokeBorder(.white, lineWidth: 3) } }
+                .overlay(alignment: .bottomTrailing) {
+                    if let picked {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.title3)
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, picked ? Color.accentColor : .clear)
+                            .shadow(radius: 2).padding(5)
+                    }
+                }
+                .overlay {
+                    if picked == true { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3) }
+                    else if picked == nil, n == session.cursor { Rectangle().strokeBorder(.white, lineWidth: 3) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if picked != nil { Button("Select to Here", systemImage: "arrow.left.and.right") { session.pick(to: n) } }
+            else { Button("Select", systemImage: "checkmark.circle") { session.pick(asset) } }
+        }
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
         .accessibilityLabel("Photo, \(asset.creationDate?.formatted(date: .long, time: .shortened) ?? "no date")\(marks.rejected ? ", rejected" : "")")
     }
 }
@@ -585,9 +650,26 @@ private struct PhotosKeys: View {
     /// The viewer has a button for this, with the same key.
     var undo: (() -> Void)?
     var zoom: (() -> Void)?
+    /// Set while photos are being selected: only Esc works then, and Shift is still noticed.
+    var stopSelecting: (() -> Void)?
 
     var body: some View {
         ZStack {
+            if let stopSelecting { key(.escape, stopSelecting) } else { keys }
+            KeyCatcher(caught)
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var caught: [String: () -> Void] {
+        if let stopSelecting { return [UIKeyCommand.inputEscape: stopSelecting] }
+        return [UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
+                UIKeyCommand.inputDownArrow: { row(1) }, UIKeyCommand.inputUpArrow: { row(-1) },
+                " ": toggle, viewer ? UIKeyCommand.inputEscape : "\r": toggle]
+    }
+
+    private var keys: some View {
+        Group {
             ForEach(ColorLabel.allCases) { label in key(KeyEquivalent(Character("\(label.rawValue)"))) { mark(.label(label)) } }
             ForEach(RejectKeys.all, id: \.self) { k in key(KeyEquivalent(k)) { mark(.reject) } }
             key(.rightArrow) { move(1) }
@@ -597,12 +679,8 @@ private struct PhotosKeys: View {
             key(.space, toggle)
             key(viewer ? .escape : .return, toggle)
             if let zoom { key("z", zoom) }
-            KeyCatcher([UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
-                        UIKeyCommand.inputDownArrow: { row(1) }, UIKeyCommand.inputUpArrow: { row(-1) },
-                        " ": toggle, viewer ? UIKeyCommand.inputEscape : "\r": toggle])
             if let undo { Button("", action: undo).keyboardShortcut("z", modifiers: .command) }
         }
-        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func key(_ key: KeyEquivalent, _ action: @escaping () -> Void) -> some View {

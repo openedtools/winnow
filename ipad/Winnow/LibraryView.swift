@@ -173,7 +173,7 @@ struct LibraryView: View {
     private var rejectBar: some View {
         VStack(spacing: 6) {
             Button(role: .destructive) { deleter.askRejected(in: lib) } label: {
-                Label("Delete All \(lib.rejectedCount) Rejected…", systemImage: "trash").fontWeight(.semibold).monospacedDigit()
+                Label(lib.rejectedCount == 1 ? "Delete 1 Rejected…" : "Delete All \(lib.rejectedCount) Rejected…", systemImage: "trash").fontWeight(.semibold).monospacedDigit()
                     .frame(maxWidth: 560)
             }
             .buttonStyle(.bordered).controlSize(.large).disabled(!canDelete)
@@ -326,7 +326,7 @@ struct PhotoGrid: View {
                             ThumbCell(lib: lib, signals: signals, id: id, current: !covered && picks == nil && id == lib.cursorID, picked: picks.map { $0.ids.contains(id) },
                                       width: cell, covered: covered)
                                 .id(id)
-                                .onTapGesture { if picks != nil { picks?.toggle(id) } else { open(id) } }
+                                .onTapGesture { tapped(id) }
                                 .accessibilityAddTraits(.isButton)
                                 .contextMenu {
                                     if picks != nil {
@@ -357,13 +357,21 @@ struct PhotoGrid: View {
                 }
                 .onAppear { if let c = lib.cursorID { proxy.scrollTo(c, anchor: .center) } }
                 .onChange(of: count, initial: true) { lib.columns = count }        // what up and down arrows move by
+                .background { if !covered { ShiftClicks() } }
                 .background {
-                    if !covered, picks == nil {
-                        KeyboardKeys(lib: lib, inGrid: true, delete: delete) { if let c = lib.cursorID { open(c) } }
+                    if !covered {
+                        KeyboardKeys(lib: lib, inGrid: true, delete: delete, toggle: { if let c = lib.cursorID { open(c) } },
+                                     stopSelecting: picks == nil ? nil : { picks = nil })
                     }
                 }
             }
         }
+    }
+
+    private func tapped(_ id: Int) {
+        let shift = ShiftClicks.take()
+        if picks == nil { if shift { picks = Picks(id) } else { open(id) } }
+        else if shift { picks?.extend(to: id, in: lib.visible) } else { picks?.toggle(id) }
     }
 
     /// Spread two fingers for bigger pictures, close them for more at once. One long pinch can go several steps.
