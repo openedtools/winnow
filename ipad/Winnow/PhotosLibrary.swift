@@ -28,7 +28,12 @@ final class PhotosSession: NSObject {
     /// The place in `assets` of the photo shown large.
     var viewing: Int?
     var problem: String?
-    private(set) var deleting = false
+    /// Which delete iOS is being asked about; nil when none is waiting.
+    private(set) var waiting: Int?
+    var deleting: Bool { waiting != nil }
+    /// iOS's question is, or was, on screen for the waiting delete.
+    @ObservationIgnored private var asked = false
+    @ObservationIgnored private var attempts = 0
 
     @ObservationIgnored private let store = CameraMarks(file: MarkStore.defaultDirectory.appendingPathComponent("photos-marks.json"))
     @ObservationIgnored private var undos: [(id: String, marks: MarkState)] = []
@@ -143,10 +148,21 @@ final class PhotosSession: NSObject {
             problem = "Photos doesn't let other apps delete \(going.count == 1 ? "this one" : "these"). Synced and shared photos are like that."
             return
         }
-        deleting = true
+        attempts += 1
+        let attempt = attempts
+        waiting = attempt
+        asked = false
         let ids = list.map(\.localIdentifier)
+        // On a real iPhone iOS once never showed its question and never answered, which left the button dead. Its
+        // question can still turn up later, and then its answer counts as usual.
         Task {
-            defer { deleting = false }
+            try? await Task.sleep(for: .seconds(12))
+            guard waiting == attempt, !asked else { return }
+            waiting = nil
+            problem = "iOS hasn't shown its question yet, so nothing is deleted. Your rejects are saved. Try again. If it keeps happening, close Winnow and open it again."
+        }
+        Task {
+            defer { if waiting == attempt { waiting = nil } }
             do {
                 try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list as NSArray) }
                 undos.removeAll { ids.contains($0.id) }
@@ -155,10 +171,15 @@ final class PhotosSession: NSObject {
                 refresh()
                 if locked > 0 { problem = "\(locked) stayed: Photos doesn't let other apps delete synced or shared photos." }
             } catch {
-                if (error as? PHPhotosError)?.code != .userCancelled { problem = error.localizedDescription }
+                // Asked twice, answered twice: the second time the photos are already gone, and that is no problem.
+                let left = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count
+                if left > 0, (error as? PHPhotosError)?.code != .userCancelled { problem = error.localizedDescription }
             }
         }
     }
+
+    /// A system question covers the app: the one about deleting, when a delete is waiting.
+    func covered() { if deleting { asked = true } }
 
     /// The library changed, here or in Photos. The photo being looked at stays; if it left, its neighbor takes over.
     private func refresh() {
@@ -185,6 +206,7 @@ struct PhotosView: View {
     @State private var session = PhotosSession()
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -203,7 +225,8 @@ struct PhotosView: View {
         .accessibilityHidden(session.viewing != nil)
         .overlay { if session.viewing != nil { PhotosViewer(session: session) } }
         .task { await session.open() }
-        .alert("Something went wrong", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) { } message: {
+        .onChange(of: scenePhase) { _, phase in if phase != .active { session.covered() } }
+        .alert("That didn't work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) { } message: {
             Text(session.problem ?? "")
         }
     }
@@ -268,7 +291,11 @@ struct PhotosView: View {
         let n = session.counts[.rejected] ?? 0
         return VStack(spacing: 6) {
             Button(role: .destructive) { session.deleteRejected() } label: {
-                Text("Delete \(n) Rejected…").fontWeight(.semibold).frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    if session.deleting { ProgressView() }
+                    Text(session.deleting ? "Waiting for iOS to ask…" : "Delete \(n) Rejected…").fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large).disabled(session.deleting)
             Text("They stay in Recently Deleted in Photos for up to 30 days.").font(.caption).foregroundStyle(.secondary)
