@@ -129,8 +129,10 @@ final class Library {
     @ObservationIgnored private var toastWork: DispatchWorkItem?
 
     private struct MarkChange { let id: Int; let before: MarkState; let after: MarkState }
-    @ObservationIgnored private var undoStack: [[MarkChange]] = []
-    @ObservationIgnored private var redoStack: [[MarkChange]] = []
+    /// `kept` is the shot that was kept when this step rejected the rest of its burst.
+    private struct UndoStep { let changes: [MarkChange]; let kept: Int? }
+    @ObservationIgnored private var undoStack: [UndoStep] = []
+    @ObservationIgnored private var redoStack: [UndoStep] = []
 
     private let pipeline = ImagePipeline.shared
 
@@ -636,7 +638,7 @@ final class Library {
     func keepFromBurst(_ id: Int) {
         let others = rejectable(keeping: id)
         guard !others.isEmpty else { return }
-        applyMarks(others) { $0.rejected = true }        // no message: the strip shows it, and would be covered
+        applyMarks(others, keeping: id) { $0.rejected = true }        // no message: the strip shows it, and would be covered
     }
 
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
@@ -647,7 +649,7 @@ final class Library {
         flash("Marks added to \(ids.count) photo\(ids.count == 1 ? "" : "s")")
     }
 
-    private func applyMarks(_ ids: [Int], _ mutate: (inout Photo) -> Void) {
+    private func applyMarks(_ ids: [Int], keeping kept: Int? = nil, _ mutate: (inout Photo) -> Void) {
         var changes: [MarkChange] = []
         for id in ids {
             let before = photos[id].markState
@@ -656,7 +658,7 @@ final class Library {
             if before != after { changes.append(MarkChange(id: id, before: before, after: after)) }
         }
         guard !changes.isEmpty else { return }
-        undoStack.append(changes)
+        undoStack.append(UndoStep(changes: changes, kept: kept))
         if undoStack.count > 500 { undoStack.removeFirst() }
         redoStack.removeAll()
         updateUndoFlags()
@@ -664,22 +666,25 @@ final class Library {
     }
 
     func undo() {
-        guard let changes = undoStack.popLast() else { return }
-        redoStack.append(changes)
-        replay(changes, forward: false, verb: "Undo")
+        guard let step = undoStack.popLast() else { return }
+        redoStack.append(step)
+        replay(step, forward: false, verb: "Undo")
     }
 
     func redo() {
-        guard let changes = redoStack.popLast() else { return }
-        undoStack.append(changes)
-        replay(changes, forward: true, verb: "Redo")
+        guard let step = redoStack.popLast() else { return }
+        undoStack.append(step)
+        replay(step, forward: true, verb: "Redo")
     }
 
-    private func replay(_ changes: [MarkChange], forward: Bool, verb: String) {
+    private func replay(_ step: UndoStep, forward: Bool, verb: String) {
+        let changes = step.changes
         for c in changes { photos[c.id].markState = forward ? c.after : c.before }
         updateUndoFlags()
         marksDidChange(changes.map(\.id))
-        if let first = changes.first, posByID[first.id] != nil {
+        if let kept = step.kept, posByID[kept] != nil {
+            setSelection([kept], cursor: kept)          // that shot alone, so the next mark can't hit the whole burst
+        } else if let first = changes.first, posByID[first.id] != nil {
             setSelection(Set(changes.map(\.id).filter { posByID[$0] != nil }), cursor: first.id)
         }
         flash("\(verb) · \(changes.count) photo\(changes.count == 1 ? "" : "s")")
