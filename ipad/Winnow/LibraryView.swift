@@ -56,6 +56,7 @@ struct LibraryView: View {
                             text: job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
                 } else if let status = outbox.status { CopyBar(progress: outbox.progress, stop: { outbox.stop() }, text: status) }
                 else if picks != nil { pickBar }
+                else if lib.filter.onlyRejected, lib.rejectedCount > 0 { rejectBar }
                 else if narrow, lib.visibleCount > 0 {
                     PhoneBar(size: $size, count: lib.visibleCount, busy: outbox.busy, select: { picks = Picks() }) { copying = true }
                 }
@@ -168,6 +169,21 @@ struct LibraryView: View {
         }
     }
 
+    /// With only the rejects showing, deleting them is the next step.
+    private var rejectBar: some View {
+        VStack(spacing: 6) {
+            Button(role: .destructive) { deleter.askRejected(in: lib) } label: {
+                Label("Delete All \(lib.rejectedCount) Rejected…", systemImage: "trash").fontWeight(.semibold).monospacedDigit()
+                    .frame(maxWidth: 560)
+            }
+            .buttonStyle(.bordered).controlSize(.large).disabled(!canDelete)
+            Text("Winnow asks first. A color or stars takes a photo out of here.").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+    }
+
     /// Never while photos are being copied: a copy must not lose its originals halfway.
     private var canDelete: Bool { lib.copyJob == nil && !outbox.busy && !deleter.busy }
 
@@ -221,6 +237,9 @@ struct FilterChips: View {
                 chip("All \(lib.totalCount)", on: !lib.filter.isActive) { lib.clearFilters() }
                 chip("Labeled \(lib.labeledCount)", on: lib.filter.onlyLabeled) { lib.toggleLabeledOnly() }
                 chip("Unlabeled \(lib.unlabeledCount)", on: lib.filter.onlyUnlabeled) { lib.toggleUnlabeledOnly() }
+                if lib.rejectedCount > 0 || lib.filter.onlyRejected {
+                    chip("Rejected \(lib.rejectedCount)", on: lib.filter.onlyRejected) { lib.toggleRejectedOnly() }
+                }
                 Menu {
                     Picker("Stars", selection: Binding(get: { lib.filter.minRating }, set: { stars($0) })) {
                         Text("Any").tag(0)
@@ -248,10 +267,8 @@ struct FilterChips: View {
                         .buttonStyle(.plain)
                     }
                 }
-                if lib.rejectedCount > 0 {
-                    chip("Hide Rejected", on: lib.filter.hideRejected) {
-                        var f = lib.filter; f.hideRejected.toggle(); lib.setFilter(f)
-                    }
+                if lib.rejectedCount > 0, !lib.filter.onlyRejected {
+                    chip("Hide Rejected", on: lib.filter.hideRejected) { lib.toggleHideRejected() }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
