@@ -390,6 +390,9 @@ struct KeyboardKeys: View {
             key(.downArrow) { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }
             key(.upArrow) { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } }
             key(.space, toggle)
+            KeyCatcher([UIKeyCommand.inputRightArrow: { lib.moveCursor(by: 1) }, UIKeyCommand.inputLeftArrow: { lib.moveCursor(by: -1) },
+                        UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }, UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } },
+                        " ": toggle, inGrid ? "\r" : UIKeyCommand.inputEscape: toggle])
             key(.delete, modifiers: .command) { delete?(lib.photosForDeletion) }
             if inGrid {
                 key(.return, toggle)
