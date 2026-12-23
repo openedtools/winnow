@@ -34,3 +34,15 @@ enum SwipeMath {
         return flick < 0 ? 1 : -1
     }
 }
+
+enum GridMath {
+    /// Where up and down arrows go from place `at` in a grid. Nil when already on the first or last row. Down into a
+    /// last row that is too short lands on its last photo.
+    static func row(from at: Int, by rows: Int, columns: Int, count: Int) -> Int? {
+        guard count > 0, columns > 0 else { return nil }
+        let target = at + rows * columns
+        if target < 0 { return nil }
+        if target < count { return target }
+        return at / columns >= (count - 1) / columns ? nil : count - 1
+    }
+}
