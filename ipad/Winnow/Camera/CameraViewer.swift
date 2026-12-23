@@ -164,6 +164,9 @@ struct CameraViewer<DownloadButton: View>: View {
             Button("") { move(1) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") { move(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
             Button("") { choose() }.keyboardShortcut(.space, modifiers: [])
+            KeyCatcher([UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
+                        UIKeyCommand.inputDownArrow: { move(1) }, UIKeyCommand.inputUpArrow: { move(-1) },
+                        " ": choose, UIKeyCommand.inputEscape: session.closeViewer])
             Button("") { session.closeViewer() }.keyboardShortcut(.escape, modifiers: [])
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
