@@ -63,8 +63,13 @@ final class FolderAccess {
 
     /// Lets go of the open folder (after Library closed it).
     func close() {
-        openScope?.stopAccessingSecurityScopedResource()
+        guard let url = openScope else { return }
         openScope = nil
+        // The last marks may still be waiting to be written next to their photos, which needs the folder.
+        DispatchQueue.global(qos: .userInitiated).async {
+            SidecarWriter.shared.flush()
+            url.stopAccessingSecurityScopedResource()
+        }
     }
 
     /// Keeps a copy destination open until `releaseHeld()`.
