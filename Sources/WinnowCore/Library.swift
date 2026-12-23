@@ -566,10 +566,10 @@ final class Library {
         guard !ids.isEmpty else { return }
         let allHave = label != nil && ids.allSatisfy { photos[$0].label == label }
         let new = (toggle && allHave) ? nil : label
-        let marked = cursorID
+        let marked = cursorID, mates = marked.map { burst(around: $0) } ?? []      // before a filter takes it away
         applyMarks(ids) { $0.label = new }
         flash(markMessage(new.map { $0.name } ?? "Label cleared", count: ids.count))
-        advanceIfWanted(from: marked, count: ids.count)
+        advanceIfWanted(from: marked, mates: mates, count: ids.count)
     }
 
     func setRating(_ rating: Int, toggle: Bool = true) {
@@ -577,37 +577,35 @@ final class Library {
         guard !ids.isEmpty else { return }
         let allHave = rating > 0 && ids.allSatisfy { photos[$0].rating == rating && !photos[$0].rejected }
         let new = (toggle && allHave) ? 0 : rating
-        let marked = cursorID
+        let marked = cursorID, mates = marked.map { burst(around: $0) } ?? []      // before a filter takes it away
         applyMarks(ids) { $0.rating = new; if new > 0 { $0.rejected = false } }
         flash(markMessage(new == 0 ? "Rating cleared" : String(repeating: "★", count: new), count: ids.count))
-        advanceIfWanted(from: marked, count: ids.count)
+        advanceIfWanted(from: marked, mates: mates, count: ids.count)
     }
 
     func toggleReject() {
         let ids = targetIDs
         guard !ids.isEmpty else { return }
         let allRejected = ids.allSatisfy { photos[$0].rejected }
-        let marked = cursorID
+        let marked = cursorID, mates = marked.map { burst(around: $0) } ?? []      // before a filter takes it away
         applyMarks(ids) { $0.rejected = !allRejected }
         flash(markMessage(allRejected ? "Un-rejected" : "Rejected", count: ids.count))
-        advanceIfWanted(from: marked, count: ids.count)
+        advanceIfWanted(from: marked, mates: mates, count: ids.count)
     }
 
     private func markMessage(_ text: String, count: Int) -> String {
         count > 1 ? "\(text) · \(count) photos" : text
     }
 
-    private func advanceIfWanted(from marked: Int?, count: Int) {
-        guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID else { return }
-        // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
-        // position: the next one now sits in the same place.
-        guard cursor == marked, let p = posByID[cursor] else { return }
-        var step = 1
-        if skipsRejectedBurst {
-            let mates = Set(burst(around: cursor))
-            while p + step < visible.count, mates.contains(visible[p + step]), photos[visible[p + step]].rejected { step += 1 }
-        }
-        if p + step < visible.count { moveCursor(by: step) }
+    private func advanceIfWanted(from marked: Int?, mates: [Int], count: Int) {
+        guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID, let p = posByID[cursor] else { return }
+        // If a filter just removed this photo, the next one already sits in its place. Compare the photo, not its
+        // position.
+        var next = cursor == marked ? p + 1 : p
+        let rest = Set(mates)
+        // Past the rest of a burst when it has already been rejected.
+        while skipsRejectedBurst, next < visible.count, rest.contains(visible[next]), photos[visible[next]].rejected { next += 1 }
+        if next != p, next < visible.count { moveCursor(by: next - p) }
     }
 
     // MARK: - Bursts
@@ -639,6 +637,7 @@ final class Library {
         let others = rejectable(keeping: id)
         guard !others.isEmpty else { return }
         applyMarks(others, keeping: id) { $0.rejected = true }        // no message: the strip shows it, and would be covered
+        setSelection([id], cursor: id)          // that shot alone: the whole burst may have been selected in the grid
     }
 
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
@@ -684,6 +683,9 @@ final class Library {
         marksDidChange(changes.map(\.id))
         if let kept = step.kept, posByID[kept] != nil {
             setSelection([kept], cursor: kept)          // that shot alone, so the next mark can't hit the whole burst
+        } else if step.kept != nil {
+            // The kept shot is hidden by a filter: still never the whole burst.
+            if let first = changes.first(where: { posByID[$0.id] != nil }) { setSelection([first.id], cursor: first.id) }
         } else if let first = changes.first, posByID[first.id] != nil {
             setSelection(Set(changes.map(\.id).filter { posByID[$0] != nil }), cursor: first.id)
         }
