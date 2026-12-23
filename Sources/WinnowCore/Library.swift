@@ -483,13 +483,7 @@ final class Library {
 
     func moveRow(_ rows: Int, extend: Bool = false) {
         guard !visible.isEmpty, let c = cursorID, let current = posByID[c] else { moveCursor(by: rows > 0 ? 1 : -1); return }
-        var target = current + rows * columns
-        if target < 0 { return }                                   // already on the first row
-        if target >= visible.count {
-            let lastRow = (visible.count - 1) / columns
-            if current / columns >= lastRow { return }             // already on the last row
-            target = visible.count - 1
-        }
+        guard let target = GridMath.row(from: current, by: rows, columns: columns, count: visible.count) else { return }
         goto(position: target, extend: extend)
     }
 

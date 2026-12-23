@@ -29,3 +29,25 @@ final class SwipeMathTests: XCTestCase {
         XCTAssertEqual(step(-170, flick: -170, width: 1300), 1)
     }
 }
+
+final class GridMathTests: XCTestCase {
+    private func row(_ at: Int, _ rows: Int, count: Int = 11) -> Int? { GridMath.row(from: at, by: rows, columns: 3, count: count) }
+
+    func testMovesByARow() {
+        XCTAssertEqual(row(1, 1), 4)
+        XCTAssertEqual(row(4, -1), 1)
+    }
+
+    func testStaysOnTheFirstAndLastRow() {
+        XCTAssertNil(row(2, -1))
+        XCTAssertNil(row(9, 1))
+    }
+
+    func testDownIntoAShortLastRowLandsOnItsLastPhoto() {
+        XCTAssertEqual(row(8, 1), 10)
+    }
+
+    func testAnEmptyGridGoesNowhere() {
+        XCTAssertNil(row(0, 1, count: 0))
+    }
+}
