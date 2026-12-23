@@ -50,6 +50,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             Foreground.shared.set(phase != .background)
             if phase == .active { lib.checkOpenFolderStillExists() }
+            if phase == .background { SaveMarks.beforeSleeping() }
         }
         .onChange(of: lib.folderURL) { _, url in
             if url == nil { access.close(); viewing = false; selecting = false }
