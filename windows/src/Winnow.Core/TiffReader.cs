@@ -85,6 +85,13 @@ internal sealed class TiffReader
         return list;
     }
 
+    /// <summary>The value bytes as stored, or null when they lie outside the window or are longer than <paramref name="limit"/>.</summary>
+    public byte[]? Bytes(Entry e, int limit)
+    {
+        long size = (long)TypeSize(e.Type) * e.Count;
+        return e.Pos < 0 || size > limit || e.Pos + size > End ? null : buf.AsSpan(e.Pos, (int)size).ToArray();
+    }
+
     public uint? UInt(Entry e, int index = 0)
     {
         if (e.Pos < 0 || index < 0 || index >= e.Count) return null;

@@ -7,7 +7,8 @@ namespace Winnow.Core;
 /// card or the destination goes away, or the destination fills up, the job stops with one plain reason
 /// (<see cref="StopReason"/>) instead of failing every remaining photo. Mirrors the macOS ExportJob.
 /// </summary>
-public sealed class ExportJob
+/// <param name="renderer">Makes the pictures when copying as JPG; not needed for copying originals.</param>
+public sealed class ExportJob(IJpegRenderer? renderer = null)
 {
     public enum JobState { Idle, Running, Finished, Cancelled }
 
@@ -17,6 +18,9 @@ public sealed class ExportJob
         public bool IncludeCompanions { get; set; } = true;
         /// <summary>Also stamp the label/rating into an XMP sidecar next to each copy.</summary>
         public bool EmbedMarks { get; set; } = true;
+        /// <summary>As JPGs, the paired JPEG stays behind: it would be a second picture of the same photo under the
+        /// same name.</summary>
+        public CopyFormat Format { get; set; } = CopyFormat.Originals;
     }
 
     private readonly object gate = new();
@@ -28,6 +32,13 @@ public sealed class ExportJob
     public int Copied { get; private set; }
     public int Skipped { get; private set; }
     public List<string> Failures { get; } = new();
+    /// <summary>JPGs in the destination that came out smaller than asked: the RAW had no picture that big to use.</summary>
+    public int Smaller { get; private set; }
+    /// <summary>What to tell the person about <see cref="Smaller"/>; null when every JPG has the size asked for.</summary>
+    public string? SmallerNote => Smaller == 0 ? null
+        : $"{Format.Plural(Smaller, "JPG")} came out smaller than you asked. Winnow can't develop RAW files on Windows, and there was no bigger picture inside or beside {(Smaller == 1 ? "that RAW" : "those RAWs")} to use.";
+    /// <summary>This job made JPGs, not copies of the originals, so it is no backup of them.</summary>
+    public bool MadeJpegs { get; private set; }
     /// <summary>Set when the whole job had to stop early, e.g. "The card was removed." Later photos were not tried.</summary>
     public string? StopReason { get; private set; }
     public string CurrentName { get; private set; } = "";
@@ -35,8 +46,9 @@ public sealed class ExportJob
 
     public double Progress => Total == 0 ? 0 : (double)Done / Total;
 
-    /// <summary>Every photo is safely in the destination: copied now or already there. Nothing failed, nothing stopped.</summary>
-    public bool AllSafe => State == JobState.Finished && StopReason is null && Failures.Count == 0 && Copied + Skipped == Total;
+    /// <summary>Every original is safely in the destination: copied now or already there. Nothing failed, nothing
+    /// stopped. Never true for JPGs: deleting originals is offered on the strength of this.</summary>
+    public bool AllSafe => State == JobState.Finished && StopReason is null && Failures.Count == 0 && Copied + Skipped == Total && !MadeJpegs;
 
     public const string PartialSuffix = ".winnow-partial";
 
@@ -51,11 +63,13 @@ public sealed class ExportJob
     public Task StartAsync(IReadOnlyList<Photo> photos, string destination, Options? options = null)
     {
         options ??= new Options();
+        if (options.Format is CopyFormat.Jpeg && renderer is null) throw new InvalidOperationException("Copying as JPG needs a renderer.");
         lock (gate)
         {
             Destination = destination;
             State = JobState.Running;
-            Done = Copied = Skipped = 0;
+            Done = Copied = Skipped = Smaller = 0;
+            MadeJpegs = options.Format is CopyFormat.Jpeg;
             Failures.Clear();
             StopReason = null;
             Total = photos.Count;
@@ -67,6 +81,15 @@ public sealed class ExportJob
 
     private void Run(IReadOnlyList<Photo> photos, string destination, Options options)
     {
+        var jpeg = options.Format as CopyFormat.Jpeg;
+        // New JPGs never go among the originals, not even beside another chosen photo's: next to a RAW of the same name,
+        // one would look like the camera's own. Checked before anything in that folder is touched.
+        if (jpeg is not null && photos.Select(p => p.Directory).Distinct().Any(d => SamePath(d, destination)))
+        {
+            lock (gate) { StopReason = OriginalsLiveHere(destination); State = JobState.Finished; }
+            Changed?.Invoke(); Finished?.Invoke();
+            return;
+        }
         try { Directory.CreateDirectory(destination); }
         catch (Exception e)
         {
@@ -84,13 +107,15 @@ public sealed class ExportJob
             Changed?.Invoke();
 
             var sources = new List<string> { photo.Path };
-            if (options.IncludeCompanions) sources.AddRange(photo.Companions);
+            if (options.IncludeCompanions && jpeg is null) sources.AddRange(photo.Companions);
             string? newPrimary = null;
-            bool primarySkipped = false;
+            bool primarySkipped = false, smaller = false;
             bool ok = true;
             for (int i = 0; i < sources.Count && stop is null; i++)
             {
-                var result = CopyOne(sources[i], destination);
+                var result = jpeg is null
+                    ? CopyOne(sources[i], destination)
+                    : MakeJpeg(photo, jpeg.LongEdge, destination, renderer!, out smaller);
                 switch (result)
                 {
                     case CopyResult.Stop(var reason):
@@ -134,7 +159,12 @@ public sealed class ExportJob
                 }
             }
 
-            lock (gate) { Done++; if (ok) { if (primarySkipped) Skipped++; else Copied++; } }
+            lock (gate)
+            {
+                Done++;
+                if (ok) { if (primarySkipped) Skipped++; else Copied++; }
+                if (ok && smaller) Smaller++;
+            }
             Changed?.Invoke();
             if (stop is not null) break;
         }
@@ -194,28 +224,68 @@ public sealed class ExportJob
         try { var info = new FileInfo(source); size = info.Length; modified = info.LastWriteTimeUtc; }
         catch (Exception e) { return Gone(source, folder) ?? new CopyResult.Failed(e.Message); }
 
-        var target = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(source));
+        // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced clocks), so
+        // the bytes at both ends must match too.
+        return Place(System.IO.Path.GetFileName(source), source, folder, size,
+            isSame: target => new FileInfo(target) is var there && there.Length == size
+                && Math.Abs((there.LastWriteTimeUtc - modified).TotalSeconds) < 2 && SameEnds(source, target, size),
+            write: partial => File.Copy(source, partial));
+    }
+
+    /// <summary>A JPG of <paramref name="photo"/> in <paramref name="folder"/>, under the photo's name and with its file
+    /// date, so both sort alike.</summary>
+    internal static CopyResult MakeJpeg(Photo photo, int? longEdge, string folder, IJpegRenderer renderer, out bool smaller)
+    {
+        smaller = false;
+        JpegMaker.Made? made;
+        try { made = JpegMaker.Make(photo, longEdge, renderer); }
+        catch (Exception e) { return Gone(photo.Path, folder) ?? new CopyResult.Failed($"a JPG couldn't be made from this photo ({e.Message})"); }
+        if (made is null)
+            return Gone(photo.Path, folder) ?? new CopyResult.Failed(photo.IsRaw
+                ? "a JPG couldn't be made: there is no usable picture inside this RAW file or beside it"
+                : "a JPG couldn't be made from this photo");
+        // A card pulled halfway through a photo looks the same as a RAW with only a small preview.
+        if (made.IsSmaller && Gone(photo.Path, folder) is { } gone) return gone;
+        smaller = made.IsSmaller;
+
+        var data = made.Data;
+        return Place(photo.Stem + ".jpg", photo.Path, folder, data.Length,
+            isSame: target => SameBytes(target, data),
+            write: partial =>
+            {
+                using (var fs = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) fs.Write(data);
+                try { File.SetLastWriteTimeUtc(partial, photo.Modified.ToUniversalTime()); } catch { }
+            });
+    }
+
+    private static bool SameBytes(string path, byte[] data)
+    {
+        try { return new FileInfo(path).Length == data.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(data); }
+        catch { return false; }
+    }
+
+    /// <summary>Puts one file into <paramref name="folder"/> as <paramref name="name"/>: written under a hidden name,
+    /// flushed, size-checked, then renamed. Never replaces a file. <paramref name="isSame"/> says whether a file already
+    /// under that name is this very one (then it is left as it is); any other file keeps its name and this one gets "-1".</summary>
+    private static CopyResult Place(string name, string source, string folder, long size, Func<string, bool> isSame, Action<string> write)
+    {
+        var target = System.IO.Path.Combine(folder, name);
         int counter = 1;
         try
         {
             while (true)
             {
-                // Same name already there. Identical size and date means an earlier copy of this very file: skip it.
+                // Same name already there. An earlier copy of this very file is skipped.
                 // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
                 if (File.Exists(target))
                 {
                     // The destination is the card's own folder: "already there" would be the original itself, and the
                     // job would look safe with nothing copied. Stop instead.
                     if (SamePath(source, target))
-                        return new CopyResult.Stop($"“{FolderName(folder)}” is where the originals already are. Choose a different folder.");
-                    var existing = new FileInfo(target);
-                    // Same size and time can still be another photo (two bodies shooting uncompressed RAW with synced
-                    // clocks), so the bytes at both ends must match too.
-                    if (existing.Length == size && Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2
-                        && SameEnds(source, target, size))
-                        return new CopyResult.Skipped(target);
+                        return new CopyResult.Stop(OriginalsLiveHere(folder));
+                    if (isSame(target)) return new CopyResult.Skipped(target);
                     target = System.IO.Path.Combine(folder,
-                        $"{System.IO.Path.GetFileNameWithoutExtension(source)}-{counter}{System.IO.Path.GetExtension(source)}");
+                        $"{System.IO.Path.GetFileNameWithoutExtension(name)}-{counter}{System.IO.Path.GetExtension(name)}");
                     counter++;
                     continue;
                 }
@@ -224,7 +294,7 @@ public sealed class ExportJob
                 bool readOnly;
                 try
                 {
-                    File.Copy(source, partial);
+                    write(partial);
                     // File.Copy carries a camera-"protected" photo's ReadOnly attribute over, and a read-only partial
                     // can't be flushed or deleted. Clear it here; the finished copy gets it back.
                     var attributes = File.GetAttributes(partial);
@@ -281,13 +351,27 @@ public sealed class ExportJob
         return e is IOException && (e.HResult == ErrorHandleDiskFull || e.HResult == ErrorDiskFull || e.HResult == 28 /* ENOSPC */);
     }
 
-    private static bool SamePath(string a, string b)
+    private static string OriginalsLiveHere(string folder) =>
+        $"“{FolderName(folder)}” is where the originals already are. Choose a different folder.";
+
+    /// <summary>The same file or folder, also when one path goes through a link to a folder further up.</summary>
+    internal static bool SamePath(string a, string b)
     {
-        static string Full(string p)
+        static string Full(string p, int depth = 0)
         {
-            var full = System.IO.Path.GetFullPath(p);
-            try { if (new FileInfo(full).ResolveLinkTarget(returnFinalTarget: true) is { } t) full = t.FullName; } catch { }
-            return full;
+            var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(p));
+            var real = System.IO.Path.GetPathRoot(full) ?? "";
+            foreach (var part in full[real.Length..].Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                real = System.IO.Path.Combine(real, part);
+                try
+                {
+                    FileSystemInfo info = Directory.Exists(real) ? new DirectoryInfo(real) : new FileInfo(real);
+                    if (depth < 8 && info.ResolveLinkTarget(returnFinalTarget: true) is { } t) real = Full(t.FullName, depth + 1);
+                }
+                catch { }
+            }
+            return real;
         }
         var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return string.Equals(Full(a), Full(b), cmp);

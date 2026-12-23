@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using Winnow.App.Controls;
+using Winnow.App.Imaging;
 using Winnow.App.Services;
 using Winnow.Core;
 using Path = System.IO.Path;
@@ -11,11 +12,13 @@ using Path = System.IO.Path;
 namespace Winnow.App.Dialogs;
 
 /// <summary>"Copy to Folder": copies the selected (or all shown) photos somewhere else — verified, never overwriting,
-/// originals untouched. When everything copied cleanly it offers to clear the rest off the card.</summary>
+/// originals untouched, either as shot or as a JPG of each at a chosen size. When every original copied cleanly it offers
+/// to clear the rest off the card; after making JPGs it never does.</summary>
 public sealed class ExportDialog : DialogBase
 {
     private readonly Library lib;
-    private readonly ExportJob job = new();
+    private readonly AppSettings settings;
+    private readonly ExportJob job = new(new JpegRenderer());
     private readonly ExportJob.Options options = new();
 
     private bool selectedOnly;
@@ -30,9 +33,10 @@ public sealed class ExportDialog : DialogBase
     private ProgressBar? bar;
     private TextBlock? progressText;
 
-    private ExportDialog(Window? owner, Library lib) : base(owner, "Copy to Folder", 480)
+    private ExportDialog(Window? owner, Library lib, AppSettings settings) : base(owner, "Copy to Folder", 480)
     {
         this.lib = lib;
+        this.settings = settings;
         selectedOnly = lib.SelectionCount > 1;
         Closing += (_, e) => { if (job.State == ExportJob.JobState.Running) e.Cancel = true; };
         PreviewKeyDown += (_, e) =>
@@ -54,10 +58,10 @@ public sealed class ExportDialog : DialogBase
     }
 
     /// <summary>Shows the dialog; if the user then asks to clear leftovers off the card, runs the delete flow.</summary>
-    public static void Run(Window? owner, Library lib)
+    public static void Run(Window? owner, Library lib, AppSettings settings)
     {
         if (lib.VisibleCount == 0) return;
-        var dialog = new ExportDialog(owner, lib);
+        var dialog = new ExportDialog(owner, lib, settings);
         dialog.ShowDialog();
         if (dialog.cleanup.Count > 0)
         {
@@ -82,12 +86,34 @@ public sealed class ExportDialog : DialogBase
         var shown = new Chip(7) { Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(6, 0, 0, 0) };
         shown.Label($"All shown ({lib.VisibleCount})", 12.5);
         selected.IsEnabled = lib.SelectionCount > 0;
+
+        var asShot = new Chip(7) { Padding = new Thickness(14, 6, 14, 6) };
+        var asShotText = asShot.Label("RAW files", 12.5);
+        var asJpeg = new Chip(7) { Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(6, 0, 0, 0) };
+        asJpeg.Label("JPG", 12.5);
+        var sizes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        var formatDetail = Paragraph("", size: 12.5, bottom: 0);
+        formatDetail.Margin = new Thickness(0, 8, 0, 0);
+        var rawNote = Paragraph(CopyFormat.RawNote, size: 12.5, bottom: 0);
+        rawNote.Margin = new Thickness(0, 6, 0, 0);
+        var companions = new CheckBox { Content = "Include paired JPEGs", IsChecked = options.IncludeCompanions, Margin = new Thickness(0, 8, 0, 0), Foreground = Theme.Primary };
+
         void Refresh()
         {
             selected.Active = selectedOnly;
             shown.Active = !selectedOnly;
             var photos = Photos;
-            scopeSummary.Text = $"{Format.Plural(photos.Count, "photo")} · {Format.Bytes(photos.Sum(p => p.FileSize))}";
+            bool jpeg = settings.CopyAsJpeg, hasRaw = photos.Any(p => p.IsRaw);
+            // The size on disk is the originals'; nobody knows a JPG's before it is made.
+            scopeSummary.Text = Format.Plural(photos.Count, "photo") + (jpeg ? "" : $" · {Format.Bytes(photos.Sum(p => p.FileSize))}");
+            asShotText.Text = hasRaw ? "RAW files" : "Original files";
+            asShot.Active = !jpeg;
+            asJpeg.Active = jpeg;
+            sizes.Visibility = jpeg ? Visibility.Visible : Visibility.Collapsed;
+            foreach (Chip chip in sizes.Children) chip.Active = (int)chip.Tag == settings.CopyJpegEdge;
+            formatDetail.Text = jpeg ? CopyFormat.EdgeDetail(settings.CopyJpegEdge) : "Exactly as shot, for editing later.";
+            rawNote.Visibility = jpeg && hasRaw ? Visibility.Visible : Visibility.Collapsed;
+            companions.Visibility = jpeg ? Visibility.Collapsed : Visibility.Visible;
             if (copyButton is not null)
             {
                 copyButton.IsEnabled = destination is not null && photos.Count > 0;
@@ -100,6 +126,21 @@ public sealed class ExportDialog : DialogBase
         scope.Children.Add(shown);
         Body.Children.Add(scope);
         Body.Children.Add(scopeSummary);
+
+        asShot.Click += () => { settings.CopyAsJpeg = false; Refresh(); };
+        asJpeg.Click += () => { settings.CopyAsJpeg = true; Refresh(); };
+        foreach (var edge in CopyFormat.Edges)
+        {
+            var chip = new Chip(7) { Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Tag = edge };
+            chip.Label(CopyFormat.EdgeName(edge), 12.5);
+            chip.Click += () => { settings.CopyJpegEdge = edge; Refresh(); };
+            sizes.Children.Add(chip);
+        }
+        Body.Children.Add(new TextBlock { Text = "Copy as", FontSize = 13, FontWeight = FontWeights.Medium, Margin = new Thickness(0, 18, 0, 6) });
+        Body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { asShot, asJpeg } });
+        Body.Children.Add(sizes);
+        Body.Children.Add(formatDetail);
+        Body.Children.Add(rawNote);
 
         Body.Children.Add(new TextBlock { Text = "Destination", FontSize = 13, FontWeight = FontWeights.Medium, Margin = new Thickness(0, 18, 0, 6) });
         var dest = new Grid();
@@ -137,7 +178,6 @@ public sealed class ExportDialog : DialogBase
 
         var sidecars = new CheckBox { Content = "Include XMP sidecars (labels & ratings travel with the files)", IsChecked = options.IncludeSidecars, Margin = new Thickness(0, 16, 0, 0), Foreground = Theme.Primary };
         sidecars.Click += (_, _) => options.IncludeSidecars = sidecars.IsChecked == true;
-        var companions = new CheckBox { Content = "Include paired JPEGs", IsChecked = options.IncludeCompanions, Margin = new Thickness(0, 8, 0, 0), Foreground = Theme.Primary };
         companions.Click += (_, _) => options.IncludeCompanions = companions.IsChecked == true;
         Body.Children.Add(sidecars);
         Body.Children.Add(companions);
@@ -167,6 +207,7 @@ public sealed class ExportDialog : DialogBase
         var photos = Photos;
         if (photos.Count == 0) return;
         options.EmbedMarks = options.IncludeSidecars;
+        options.Format = CopyFormat.From(settings.CopyAsJpeg, settings.CopyJpegEdge);
         exported = photos;
         ShowRunning();
         _ = job.StartAsync(photos, folder, options);
@@ -190,7 +231,7 @@ public sealed class ExportDialog : DialogBase
     {
         if (bar is null || progressText is null || job.State != ExportJob.JobState.Running) return;
         bar.Value = job.Progress;
-        progressText.Text = $"Copying {Math.Min(job.Done + 1, job.Total)} of {job.Total}  ·  {job.CurrentName}";
+        progressText.Text = $"{(job.MadeJpegs ? "Making JPG" : "Copying")} {Math.Min(job.Done + 1, job.Total)} of {job.Total}  ·  {job.CurrentName}";
     }
 
     // MARK: Done
@@ -206,16 +247,19 @@ public sealed class ExportDialog : DialogBase
             Text = (stopped ? "⏸  Stopped" : "✓  Done"), FontSize = 15, FontWeight = FontWeights.SemiBold,
             Foreground = stopped ? Theme.LabelBrush(ColorLabel.Orange) : Theme.LabelBrush(ColorLabel.Green), Margin = new Thickness(0, 0, 0, 8),
         });
-        var line = $"{job.Copied} copied";
+        var line = job.MadeJpegs ? $"{Format.Plural(job.Copied, "JPG")} made" : $"{job.Copied} copied";
         if (job.Skipped > 0) line += $" · {job.Skipped} already there";
         if (job.Failures.Count > 0) line += $" · {job.Failures.Count} failed";
         if (job.StopReason is { } reason)
             Body.Children.Add(new TextBlock { Text = reason, FontSize = 13, Foreground = Theme.Primary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
         Body.Children.Add(new TextBlock { Text = line, FontSize = 13, Foreground = Theme.Primary, Margin = new Thickness(0, 0, 0, 8) });
+        if (job.SmallerNote is { } smaller) Body.Children.Add(Paragraph(smaller, size: 12.5, bottom: 8));
+        if (job.MadeJpegs && job.Copied + job.Skipped > 0)
+            Body.Children.Add(Paragraph("JPGs are not a backup. Keep your original files.", size: 12.5, bottom: 8));
         if (stopped && job.Done < job.Total)
             Body.Children.Add(new TextBlock
             {
-                Text = $"{job.Total - job.Done} not copied yet. Every photo in the destination is complete; nothing was left half-written. Run the copy again to finish: photos already there are skipped.",
+                Text = $"{job.Total - job.Done} not {(job.MadeJpegs ? "made" : "copied")} yet. Every photo in the destination is complete; nothing was left half-written. Run the copy again to finish: photos already there are skipped.",
                 FontSize = 12.5, Foreground = Theme.Secondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
             });
 
