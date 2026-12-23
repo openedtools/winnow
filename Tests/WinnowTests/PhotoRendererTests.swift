@@ -180,6 +180,12 @@ final class PhotoRendererTests: TempDirTestCase {
         XCTAssertEqual(visit, 1)
     }
 
+    func testFullSizeMeansNoLimit() {
+        XCTAssertEqual(ExportJob.JPEGSize.format(0), .jpeg(longEdge: nil))
+        XCTAssertEqual(ExportJob.JPEGSize.format(3000), .jpeg(longEdge: 3000))
+        XCTAssertTrue(ExportJob.JPEGSize.edges.contains(ExportJob.JPEGSize.usual))
+    }
+
     func testUsesTheCamerasOwnJpegAndDoesNotCopyItToo() throws {
         let pair = dir.appendingPathComponent("card/DSC00001.JPG")
         let raw = FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(), exif: FakeRaw.cameraExif(), preview: FakeRaw.jpeg(width: 1616, height: 1080))

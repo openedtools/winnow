@@ -13,9 +13,7 @@ struct CopySheet: View {
     @State private var choosing = false
     @AppStorage("copyAsJPEG") private var asJPEG = false
     /// Pixels on the long edge; 0 is the photo's own size.
-    @AppStorage("copyJPEGEdge") private var edge = 2048
-
-    private static let edges = [1080, 2048, 3000, 4096, 0]
+    @AppStorage("copyJPEGEdge") private var edge = ExportJob.JPEGSize.usual
 
     var body: some View {
         NavigationStack {
@@ -40,7 +38,7 @@ struct CopySheet: View {
                         .pickerStyle(.segmented)
                         if asJPEG {
                             Picker("Size", selection: $edge) {
-                                ForEach(Self.edges, id: \.self) { Text($0 == 0 ? "Full" : "\($0, format: .number.grouping(.never))").tag($0) }
+                                ForEach(ExportJob.JPEGSize.edges, id: \.self) { Text(ExportJob.JPEGSize.title($0)).tag($0) }
                             }
                             .pickerStyle(.segmented)
                         }
@@ -84,13 +82,7 @@ struct CopySheet: View {
             let bytes = shown.reduce(Int64(0)) { $0 + $1.fileSize }
             return "Exactly as shot, for editing later. About \(bytes.formatted(.byteCount(style: .file)))."
         }
-        switch edge {
-        case 0: return "As large as each photo is. Every RAW is developed, so this is the slowest."
-        case 1080: return "1080 pixels on the long side. Quick to make and small to send."
-        case 2048: return "2048 pixels on the long side. Good for messages and posting."
-        case 3000: return "3000 pixels on the long side. Good for small prints."
-        default: return "\(edge) pixels on the long side. Sharp on a 4K screen."
-        }
+        return ExportJob.JPEGSize.detail(edge)
     }
 
     /// JPGs get their own folder, so they never sit beside the RAW files under the same names.
@@ -116,7 +108,7 @@ struct CopySheet: View {
         start(to: docs.appendingPathComponent(folderName, isDirectory: true))
     }
 
-    private var format: ExportJob.Format { asJPEG ? .jpeg(longEdge: edge == 0 ? nil : edge) : .originals }
+    private var format: ExportJob.Format { asJPEG ? ExportJob.JPEGSize.format(edge) : .originals }
 
     private func send(to destination: Outbox.Destination) {
         outbox.send(shown, as: format, to: destination, in: lib)

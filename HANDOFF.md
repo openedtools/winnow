@@ -39,6 +39,9 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **A real card pulled mid-copy and mid-label** (#6, #7) on a physical card, not a disk image. Use a throwaway
   card, never one holding unbacked photos.
 
+- [ ] **Copy to Folder ▸ JPG** (mac-jpeg-copy PR): the job is unit-tested and the sheet was checked as a picture. By
+  hand: make JPGs of real RAWs, see the size, and that the sheet doesn't offer to clear the card afterward.
+
 **iPhone and iPad**
 - [ ] **Real camera RAWs on a real iPhone** (phone-culling PR): checked in the simulator with made-up DNG files only.
   With a card of ARWs: thumbnails appear quickly, zooming in turns sharp, a 3000-pixel JPG really is 3000 pixels.

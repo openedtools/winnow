@@ -54,6 +54,26 @@ final class ExportJob {
         case jpeg(longEdge: Int?)
     }
 
+    /// The JPEG sizes the apps offer, and what each is good for. 0 is the photo's own size.
+    enum JPEGSize {
+        static let edges = [1080, 2048, 3000, 4096, 0]
+        static let usual = 2048
+
+        static func title(_ edge: Int) -> String { edge == 0 ? "Full" : String(edge) }
+
+        static func detail(_ edge: Int) -> String {
+            switch edge {
+            case 0: return "As large as each photo is. Every RAW is developed, so this is the slowest."
+            case 1080: return "1080 pixels on the long side. Quick to make and small to send."
+            case 2048: return "2048 pixels on the long side. Good for messages and posting."
+            case 3000: return "3000 pixels on the long side. Good for small prints."
+            default: return "\(edge) pixels on the long side. Sharp on a 4K screen."
+            }
+        }
+
+        static func format(_ edge: Int) -> Format { .jpeg(longEdge: edge == 0 ? nil : edge) }
+    }
+
     func cancel() { cancelFlag = true }
 
     func start(photos: [Photo], to destination: URL, options: Options) {
