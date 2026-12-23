@@ -468,7 +468,7 @@ private struct PhotosViewer: View {
         HStack(spacing: 14) {
             icon("square.grid.2x2", "Back to all photos") { session.closeViewer() }
             VStack(alignment: .leading, spacing: 2) {
-                Text(asset?.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "No date").font(.headline).lineLimit(1)
+                Text(asset?.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "No date").font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 Text("\(here + 1) of \(session.assets.count)" + (asset.map { "  ·  \($0.pixelWidth) × \($0.pixelHeight)" } ?? ""))
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
