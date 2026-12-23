@@ -49,12 +49,15 @@ final class CameraMarks {
     private let file: URL
 
     init(file: URL? = nil) {
-        self.file = file ?? (MarkStore.directoryOverride ?? FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Winnow", isDirectory: true))
-            .appendingPathComponent("camera-marks.json")
+        self.file = file ?? Self.folder.appendingPathComponent("camera-marks.json")
         if let data = try? Data(contentsOf: self.file),
            let saved = try? JSONDecoder().decode([String: Entry].self, from: data) { entries = saved }
+    }
+
+    /// Where Winnow keeps what it knows about photos still in the camera.
+    static var folder: URL {
+        MarkStore.directoryOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Winnow", isDirectory: true)
     }
 
     /// Which photo, from what the camera says about it. The date stays the camera's own text: read as a time it

@@ -97,6 +97,10 @@ final class CameraSession {
     private var undoSteps: [UndoStep] = []
     @ObservationIgnored private let saved = CameraMarks()
     @ObservationIgnored private var picks = CameraPicks()
+    @ObservationIgnored private let history = CameraHistory()
+    /// Photos not downloaded before, when others here were; and the ones that were. By id.
+    private(set) var new: Set<String> = []
+    private(set) var downloaded: Set<String> = []
     @ObservationIgnored private var screenJobs: [String: Task<Void, Never>] = [:]
 
     init() {
@@ -192,6 +196,9 @@ final class CameraSession {
         undoSteps = []
         marks = [:]
         selected = []
+        let fresh = history.new(among: found.map(key))
+        new = Set(found.filter { fresh.contains(key($0)) }.map(\.id))
+        downloaded = Set(found.filter { history.has(key($0)) }.map(\.id))
         for photo in found {
             let key = key(photo), entry = saved[key]
             marks[photo.id] = entry?.marks
@@ -272,6 +279,8 @@ final class CameraSession {
                     }
                     got += 1
                     unanswered = 0
+                    history.add(key(photo))
+                    new.remove(photo.id); downloaded.insert(photo.id)
                     // The photo is here either way; without its label file, Winnow still has its own record.
                     do { try saved.carry(key(photo), to: target, isNew: isNew) } catch {
                         link.note("Marks of \(photo.title) not written: \(error.localizedDescription)")
@@ -533,6 +542,19 @@ private struct CameraGrid: View {
                 .font(.callout).foregroundStyle(.orange)
                 .padding(.horizontal, 16).padding(.top, 12)
             }
+            if !session.new.isEmpty {
+                HStack(spacing: 12) {
+                    Label("\(session.new.count) new since your last download", systemImage: "sparkles").fontWeight(.semibold)
+                    Spacer(minLength: 0)
+                    let chosen = session.new.isSubset(of: session.selected)
+                    Button(chosen ? "Deselect New" : "Select New") {
+                        if chosen { session.selected.subtract(session.new) } else { session.selected.formUnion(session.new) }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .font(.callout)
+                .padding(.horizontal, 16).padding(.top, 12)
+            }
             if session.previewOnlyCount > 0 {
                 Label("\(session.previewOnlyCount) of these are RAW photos. The camera sends them only as smaller JPEG previews; for the RAW files, use a card reader.",
                       systemImage: "info.circle")
@@ -568,6 +590,7 @@ private struct CameraGrid: View {
     private func tile(_ photo: CameraPhoto) -> some View {
         let on = session.selected.contains(photo.id)
         let marks = session.marks[photo.id] ?? .none
+        let had = session.downloaded.contains(photo.id)
         return Button {
             seenViewer = true
             session.viewing = photo.id
@@ -583,10 +606,16 @@ private struct CameraGrid: View {
                         }
                     }
                     .clipped()
-                    .opacity(marks.rejected ? 0.35 : 1)
+                    .opacity(marks.rejected ? 0.35 : had ? 0.6 : 1)
             }
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : .clear, lineWidth: 3))
             .overlay(alignment: .topLeading) { CameraMarkBadge(marks: marks).padding(6) }
+            .overlay(alignment: .topTrailing) {
+                if had {
+                    Image(systemName: "arrow.down.circle.fill").symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6)).padding(6)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 Text(photo.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 4).padding(.vertical, 2)
@@ -596,7 +625,7 @@ private struct CameraGrid: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")\(marks.spoken)")
+        .accessibilityLabel("\(photo.title)\(on ? ", selected" : "")\(had ? ", downloaded before" : "")\(marks.spoken)")
         .overlay(alignment: .bottomTrailing) {
             Button { session.toggle(photo.id) } label: {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
