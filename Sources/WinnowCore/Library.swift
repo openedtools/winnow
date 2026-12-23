@@ -348,7 +348,7 @@ final class Library {
     }
 
     func rebuildVisible(preserveCursor: Bool, scroll: Bool = true) {
-        let oldPos = cursorID.flatMap { posByID[$0] }
+        let oldPos = cursorID.flatMap { posByID[$0] }, before = visible
         var ids = photos.indices.filter { filter.matches(photos[$0]) }
         switch sort {
         case .name: break
@@ -373,8 +373,10 @@ final class Library {
         let kept = selection.filter { posByID[$0] != nil }
         var cursor = cursorID
         if let c = cursor, posByID[c] == nil {
-            // The cursor photo was filtered out: land on whatever now sits at its old position.
-            cursor = ids.isEmpty ? nil : ids[min(oldPos ?? 0, ids.count - 1)]
+            // The cursor photo was filtered out: land on the next one after it that is still shown. Its old position
+            // won't do: photos before it may have gone too, when several were marked at once.
+            let next = oldPos.flatMap { p in before[p...].first { posByID[$0] != nil } }
+            cursor = next ?? (ids.isEmpty ? nil : ids[min(oldPos ?? 0, ids.count - 1)])
             selection = cursor.map { [$0] } ?? []
         } else if !preserveCursor && cursor == nil {
             cursor = ids.first
@@ -417,6 +419,7 @@ final class Library {
         selection = new
         cursorID = newCursor
         selectionCount = new.count
+        if let c = newCursor, new == [c] { anchor = c }         // a Shift selection starts from the photo you are on
         var changed = old.symmetricDifference(new)
         if let c = oldCursor { changed.insert(c) }
         if let c = newCursor { changed.insert(c) }
@@ -564,8 +567,8 @@ final class Library {
         // position.
         var next = cursor == marked ? p + 1 : p
         let rest = Set(mates)
-        // Past the rest of a burst when it has already been rejected.
-        while next < visible.count, rest.contains(visible[next]), photos[visible[next]].rejected { next += 1 }
+        // Past the rest of a burst when it has already been rejected, unless rejects are what is being looked over.
+        while !filter.onlyRejected, next < visible.count, rest.contains(visible[next]), photos[visible[next]].rejected { next += 1 }
         if next != p, next < visible.count { moveCursor(by: next - p) }
     }
 

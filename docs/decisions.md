@@ -6,6 +6,10 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: A new JPG never shares a name with another photo's files
+Why: `DSC00001.jpg` made beside another shoot's `DSC00001.ARW` wrote its marks into that photo's `DSC00001.xmp`, and the next scan took the two for a pair. The JPG is now called `DSC00001-1.jpg`. This also happens beside your own copied RAW of the same photo, on purpose: telling them apart isn't worth the risk.
+Don't retry: leaving the name and skipping the marks. The JPG would still pair with the other RAW, and deleting one would delete both.
+
 ## 2026-12-23: A color takes a reject back, and rejects get their own filter
 Why: asked for by the owner. Stars already did it; a color means keeping just as much. The same color pressed on a rejected photo takes the reject back and leaves the color. *Rejected* shows only the rejects, and on iPhone and iPad the button to delete them all sits under them. Same rule and filter on the Mac, Windows, iPhone and iPad.
 

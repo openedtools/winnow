@@ -16,6 +16,24 @@ internal static class JpegScanner
 
     private static readonly byte[] Signature = { 0xFF, 0xD8, 0xFF };
 
+    /// <summary>A color profile is really inside this JPEG. Windows makes one up (sRGB) for an Adobe RGB photo that only
+    /// says so in its EXIF, so its answer can't be trusted.</summary>
+    internal static bool HasColorProfile(ReadOnlySpan<byte> b)
+    {
+        int p = 2;
+        while (p + 4 <= b.Length && b[p] == 0xFF)
+        {
+            byte m = b[p + 1];
+            if (m == 0xFF) { p++; continue; }
+            if (m is 0xDA or 0xD9) return false;                    // the picture itself: profiles come before it
+            int len = BinaryPrimitives.ReadUInt16BigEndian(b.Slice(p + 2, 2));
+            if (len < 2) return false;
+            if (m == 0xE2 && b.Slice(p + 4).StartsWith("ICC_PROFILE\0"u8)) return true;
+            p += 2 + len;
+        }
+        return false;
+    }
+
     /// <summary>Walks the JPEG that starts at <paramref name="start"/> (an FF D8) marker by marker until its EOI.
     /// Only baseline / extended / progressive Huffman JPEGs count: the lossless-JPEG (SOF3…) blocks that hold
     /// compressed RAW data on Canon and DNG files are rejected, as are arithmetic-coded streams.</summary>

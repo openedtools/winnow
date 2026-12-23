@@ -433,4 +433,40 @@ public class JpegCopyTests : TempDirTests
         Assert.Equal(new CopyFormat.Jpeg(2048), CopyFormat.From(true, -7));           // a settings file edited by hand
         Assert.Equal(new[] { "1080", "2048", "3000", "4096", "Full" }, CopyFormat.Edges.Select(CopyFormat.EdgeName));
     }
+
+    /// <summary>A JPG called DSC00001 beside another shoot's DSC00001.ARW would write its marks into that photo's file.</summary>
+    [Fact]
+    public async Task AnotherPhotosMarksAndNameAreLeftAlone()
+    {
+        Directory.CreateDirectory(Out);
+        File.WriteAllBytes(Path.Combine(Out, "dsc00001.ARW"), new byte[500]);
+        var theirs = Path.Combine(Out, "dsc00001.xmp");
+        XmpSidecar.Write(theirs, ColorLabel.Red, 5, false);
+        var marks = File.ReadAllBytes(theirs);
+        var p = PhotoOf("DSC00001.ARW", Raw(Fake.Jpeg(1500, 1000)));
+        p.Label = ColorLabel.Green;
+        Assert.Equal(1, (await Run(900, new FakeRenderer(), Out, p)).Copied);
+        Assert.Equal(1, (await Run(900, new FakeRenderer(), Out, p)).Skipped);      // found again under its new name
+        Assert.Equal(marks, File.ReadAllBytes(theirs));
+        Assert.Equal(new[] { "DSC00001-1.jpg", "DSC00001-1.xmp", "dsc00001.ARW", "dsc00001.xmp" }, Names(Out));
+    }
+
+    [Fact]
+    public void HeicKeepsItsCaptureDetails()
+    {
+        var tiff = Fake.Tiff(Fake.CameraIfd0(), Fake.CameraExif());
+        byte[] heic = [0, 0, 0, 24, .. "ftypheic"u8, .. new byte[40], .. "Exif"u8, .. new byte[60], .. "Exif\0\0"u8, .. tiff];
+        Assert.NotNull(ExifCopy.From(heic, heic.Length));
+        Assert.Null(ExifCopy.From(heic, 100));                  // cut short before the details
+    }
+
+    [Fact]
+    public void AColorProfileCountsOnlyWhenItIsInTheJpeg()
+    {
+        var plain = Fake.Jpeg(60, 40, exifTiff: Fake.Tiff(Fake.CameraIfd0(), Fake.CameraExif()));
+        byte[] icc = [0xFF, 0xE2, 0, 18, .. "ICC_PROFILE\0"u8, 1, 1, 0, 0];
+        Assert.False(JpegScanner.HasColorProfile(plain));
+        Assert.True(JpegScanner.HasColorProfile([.. plain[..2], .. icc, .. plain[2..]]));
+        Assert.False(JpegScanner.HasColorProfile([0xFF, 0xD8, 0xFF]));
+    }
 }
