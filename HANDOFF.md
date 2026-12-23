@@ -18,8 +18,10 @@ For the next person or coding agent picking up Winnow. The ground rules, build a
   checked before they count as safe; a pulled card closes at once and reopens when it is back, with its label
   writes kept (across quits too) until that very card returns; one read of each RAW for its thumbnail and capture
   time; a faster folder scan; deletes that remove the right photos; an O(log n) job scheduler; and shared test
-  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details. Next
-  structural step: issue #14 (one photo identity type, split `Library`).
+  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details.
+  Structure (issue #14): `PhotoStamp` is the one photo identity, and on the Mac side `Library` (list, selection,
+  filter, sort) hands marks and undo to `Culling` and missing folders and pulled cards to `FolderPresence`. The
+  Windows `Library` is not split yet.
 - **Releases:** the Mac download is signed and notarized on the maintainer's Mac from v0.1.6 on; GitHub builds the
   Windows one, which is unsigned. Steps are in CONTRIBUTING.md. Publishing is the maintainer's call.
 

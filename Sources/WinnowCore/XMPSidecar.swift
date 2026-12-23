@@ -179,10 +179,7 @@ final class SidecarWriter {
 
     /// Tests use their own file; the app's lives in Application Support beside marks.json.
     init(failedFile: URL? = nil) {
-        self.failedFile = failedFile ?? (MarkStore.directoryOverride ?? FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Winnow", isDirectory: true))
-            .appendingPathComponent("unwritten-sidecars.json")
+        self.failedFile = failedFile ?? MarkStore.defaultDirectory.appendingPathComponent("unwritten-sidecars.json")
         if let data = try? Data(contentsOf: self.failedFile),
            let saved = try? JSONDecoder().decode([String: Job].self, from: data) {
             failed = Dictionary(uniqueKeysWithValues: saved.map { (URL(fileURLWithPath: $0.key), $0.value) })
@@ -230,7 +227,7 @@ final class SidecarWriter {
             var remaining = failed
             for (url, job) in failed {
                 var target = url, stamp = job.photo
-                if !Library.isInside(url, folder) {
+                if !FolderPresence.isInside(url, folder) {
                     guard let moved = job.photo.onVolume(folder), let relative = PhotoStamp.pathOnVolume(url.path) else { continue }
                     let root = folder.standardizedFileURL.path
                     target = URL(fileURLWithPath: (root.hasSuffix("/") ? root : root + "/") + relative)
