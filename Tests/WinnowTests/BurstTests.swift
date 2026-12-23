@@ -43,6 +43,19 @@ final class BurstTests: TempDirTestCase {
         lib.undo()
         XCTAssertFalse(lib.photos.contains(where: \.rejected))
         XCTAssertEqual(lib.photos[1].rating, 3)
+        XCTAssertEqual(lib.selection, [2], "the kept shot alone, so the next mark is for it")
+        XCTAssertEqual(lib.cursorID, 2)
+        lib.redo()
+        XCTAssertEqual(lib.photos.filter(\.rejected).count, 2)
+        XCTAssertEqual(lib.selection, [2])
+    }
+
+    func testUndoingOneMarkGoesBackToThatShotOfTheBurst() {
+        let lib = library([10, 10, 11, 11], advance: true)
+        lib.setLabel(.green)
+        XCTAssertEqual(lib.cursorID, 1)
+        lib.undo()
+        XCTAssertEqual(lib.cursorID, 0)
     }
 
     func testARejectedShotCannotBeTheOneToKeep() {

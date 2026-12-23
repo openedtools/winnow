@@ -240,8 +240,8 @@ struct Viewer: View {
     private func undo() {
         let here = lib.cursorID
         lib.undo()
-        // Stay on this photo when it, or its burst, is what was just undone; otherwise go to the one that was.
-        let stay = here.map { lib.selection.contains($0) || !lib.selection.isDisjoint(with: lib.burst(around: $0)) } ?? false
+        // Stay on this photo when it is one of those just undone; otherwise go to the one that was.
+        let stay = here.map { lib.selection.contains($0) } ?? false
         if let c = stay ? here : lib.cursorID { lib.setSelection([c], cursor: c) }
     }
 
