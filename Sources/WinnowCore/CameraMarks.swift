@@ -8,11 +8,13 @@ enum Mark: Equatable {
 extension MarkState {
     static let none = MarkState(label: nil, rating: 0, rejected: false)
 
-    /// The same rules as `Library` for one photo: the same color or stars again clears them, stars end a reject.
+    /// The same rules as `Library` for one photo: the same color or stars again clears them, and either ends a reject.
     func applying(_ mark: Mark) -> MarkState {
         var new = self
         switch mark {
-        case .label(let color): new.label = label == color.rawValue ? nil : color.rawValue
+        case .label(let color):
+            new.label = label == color.rawValue && !rejected ? nil : color.rawValue
+            if new.label != nil { new.rejected = false }
         case .stars(let n):
             new.rating = rating == n && !rejected ? 0 : n
             if new.rating > 0 { new.rejected = false }

@@ -389,7 +389,7 @@ struct KeyboardKeys: View {
                 key(KeyEquivalent(Character("\(label.rawValue)"))) { moving(); lib.setLabel(label) }
             }
             key(KeyEquivalent("0")) { lib.setLabel(nil, toggle: false) }
-            key(KeyEquivalent("x")) { moving(); lib.toggleReject() }
+            ForEach(RejectKeys.all, id: \.self) { k in key(KeyEquivalent(k)) { moving(); lib.toggleReject() } }
             key(KeyEquivalent("f")) { lib.toggleLabeledOnly() }
             key(KeyEquivalent("u")) { lib.toggleUnlabeledOnly() }
             key(.rightArrow) { move(1) }

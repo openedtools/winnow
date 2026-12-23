@@ -49,3 +49,6 @@ struct KeyCatcher: UIViewRepresentable {
         }
     }
 }
+
+/// X, and the key left of 1 so rejecting sits beside the colors: ` on US keyboards, § on many others.
+enum RejectKeys { static let all: [Character] = ["x", "`", "§"] }

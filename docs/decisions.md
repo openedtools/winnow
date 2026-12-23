@@ -6,6 +6,12 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: A color takes a reject back, and rejects get their own filter
+Why: asked for by the owner. Stars already did it; a color means keeping just as much. The same color pressed on a rejected photo takes the reject back and leaves the color. *Rejected* shows only the rejects, and on iPhone and iPad the button to delete them all sits under them. Same rule and filter on the Mac, Windows, iPhone and iPad.
+
+## 2026-12-23: ` rejects too, and X stays
+Why: the owner wanted reject beside the number keys. It is left of 1 on US keyboards; many others have § there, which works as well (not on Windows).
+
 ## 2026-12-23: On a card, keys keep the zoom from photo to photo
 Why: the owner compares neighbors before choosing, and those are not always a burst. The Mac always keeps it. A tapped color still starts the next photo whole outside a burst, since fingers can't swipe on while zoomed in.
 

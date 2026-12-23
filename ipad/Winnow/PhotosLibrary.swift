@@ -299,7 +299,7 @@ struct PhotosView: View {
             Button(role: .destructive) { session.deleteRejected() } label: {
                 HStack(spacing: 10) {
                     if session.deleting { ProgressView() }
-                    Text(session.deleting ? "Waiting for iOS to ask…" : "Delete \(n) Rejected…").fontWeight(.semibold)
+                    Text(session.deleting ? "Waiting for iOS to ask…" : "Delete All \(n) Rejected…").fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -589,7 +589,7 @@ private struct PhotosKeys: View {
     var body: some View {
         ZStack {
             ForEach(ColorLabel.allCases) { label in key(KeyEquivalent(Character("\(label.rawValue)"))) { mark(.label(label)) } }
-            key("x") { mark(.reject) }
+            ForEach(RejectKeys.all, id: \.self) { k in key(KeyEquivalent(k)) { mark(.reject) } }
             key(.rightArrow) { move(1) }
             key(.leftArrow) { move(-1) }
             key(.downArrow) { row(1) }

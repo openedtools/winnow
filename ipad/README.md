@@ -10,7 +10,7 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   it; zoomed in, the same spot stays on screen, to compare focus. *Keep This, Reject N* rejects the others that have
   no marks yet (one Undo), and the next color you give moves past them. Not on an iPhone on its side: no room.
 - **Keyboard:** left and right arrows move between photos, on one photo and in the grid, where up and down move by a
-  row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X rejects,
+  row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X or \` (left of 1) rejects,
   Z zooms, F and U filter. Zoomed in, keys keep the zoom and the spot from photo to photo.
 - **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), then a color, stars, reject or
   Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.

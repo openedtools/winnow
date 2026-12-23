@@ -160,7 +160,7 @@ struct CameraViewer<DownloadButton: View>: View {
             ForEach(ColorLabel.allCases) { label in
                 Button("") { mark(.label(label)) }.keyboardShortcut(KeyEquivalent(Character("\(label.rawValue)")), modifiers: [])
             }
-            Button("") { mark(.reject) }.keyboardShortcut("x", modifiers: [])
+            ForEach(RejectKeys.all, id: \.self) { k in Button("") { mark(.reject) }.keyboardShortcut(KeyEquivalent(k), modifiers: []) }
             Button("") { move(1) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") { move(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
             Button("") { choose() }.keyboardShortcut(.space, modifiers: [])

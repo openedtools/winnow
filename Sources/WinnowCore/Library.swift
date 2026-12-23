@@ -22,6 +22,7 @@ struct PhotoFilter: Equatable {
     var onlyUnlabeled = false
     var minRating = 0
     var hideRejected = false
+    var onlyRejected = false
     /// Only the bursts still to be decided: more than one shot not rejected, and at least one of them not marked.
     var openBursts = false
     /// A file type in capitals ("ARW", "JPG"), or `anyRAW` for every RAW format; nil shows all types.
@@ -31,7 +32,7 @@ struct PhotoFilter: Equatable {
     static let anyRAW = "RAW"
 
     var isActive: Bool {
-        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || openBursts || fileType != nil
+        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || onlyRejected || openBursts || fileType != nil
     }
 
     /// Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.
@@ -56,6 +57,7 @@ struct PhotoFilter: Equatable {
     func matches(_ p: Photo) -> Bool {
         if !typeMatches(p) { return false }
         if hideRejected && p.rejected { return false }
+        if onlyRejected && !p.rejected { return false }
         if p.rating < minRating { return false }
         if !colors.isEmpty { return p.label.map(colors.contains) ?? false }
         if onlyLabeled && p.label == nil { return false }
@@ -671,6 +673,11 @@ final class Library {
             flash("Every burst is decided")
             return
         }
+        if filter.onlyRejected, rejectedCount == 0, let last = cursorID {
+            clearFilters()          // the last reject was taken back: all photos again, on this one
+            setSelection([last], cursor: last)
+            return
+        }
         if filter.isActive { rebuildVisible(preserveCursor: true) } else { grid?.libraryItemsChanged(ids) }
     }
 
@@ -678,14 +685,14 @@ final class Library {
 
     func toggleColorFilter(_ label: ColorLabel) {
         var f = filter
-        f.onlyLabeled = false; f.onlyUnlabeled = false; f.openBursts = false
+        f.onlyLabeled = false; f.onlyUnlabeled = false; f.openBursts = false; f.onlyRejected = false
         if f.colors.contains(label) { f.colors.remove(label) } else { f.colors.insert(label) }
         setFilter(f)
     }
 
     func toggleLabeledOnly() {
         var f = filter
-        f.colors = []; f.onlyUnlabeled = false; f.openBursts = false
+        f.colors = []; f.onlyUnlabeled = false; f.openBursts = false; f.onlyRejected = false
         f.onlyLabeled.toggle()
         setFilter(f)
         flash(f.onlyLabeled ? "Showing labeled photos only" : "Showing all photos")
@@ -694,7 +701,7 @@ final class Library {
     /// The photos you did *not* label — what's left to review or clear off the card.
     func toggleUnlabeledOnly() {
         var f = filter
-        f.colors = []; f.onlyLabeled = false; f.openBursts = false
+        f.colors = []; f.onlyLabeled = false; f.openBursts = false; f.onlyRejected = false
         f.onlyUnlabeled.toggle()
         setFilter(f)
         flash(f.onlyUnlabeled ? "Showing unlabeled photos only" : "Showing all photos")
@@ -706,6 +713,21 @@ final class Library {
         f.openBursts = !filter.openBursts
         setFilter(f)
         flash(f.openBursts ? "Showing bursts to decide" : "Showing all photos")
+    }
+
+    /// The rejects alone, to look them over before deleting them.
+    func toggleRejectedOnly() {
+        var f = PhotoFilter()
+        f.onlyRejected = !filter.onlyRejected
+        setFilter(f)
+        flash(f.onlyRejected ? "Showing rejected photos only" : "Showing all photos")
+    }
+
+    func toggleHideRejected() {
+        var f = filter
+        f.onlyRejected = false
+        f.hideRejected.toggle()
+        setFilter(f)
     }
 
     func toggleAdvance() {
