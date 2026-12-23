@@ -1,0 +1,106 @@
+using Winnow.Core;
+
+namespace Winnow.Core.Tests;
+
+/// <summary>The same cases as BurstTests.swift.</summary>
+public class BurstTests : TempDirTests
+{
+    /// <summary>One photo per number: the second it was taken, or null when the file didn't say.</summary>
+    private Library At(bool advance, params double?[] seconds)
+    {
+        var photos = seconds.Select((_, i) => MakePhoto(i)).ToList();
+        var lib = NewLibrary(photos, advance).Lib;
+        for (int i = 0; i < seconds.Length; i++)
+            lib.Photos[i].Captured = seconds[i] is { } s ? new DateTime(2026, 1, 1).AddSeconds(s) : null;
+        lib.SetSelection(new[] { 0 }, 0);
+        return lib;
+    }
+
+    private static List<int> Rejected(Library lib) => lib.Photos.Where(p => p.Rejected).Select(p => p.Id).ToList();
+
+    [Fact]
+    public void ShotsWithoutAPauseAreOneBurst()
+    {
+        var lib = At(false, 0, 10, 10, 11, 11, 12, 14, 15);
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, lib.Burst(3));
+        Assert.Empty(lib.Burst(0));                              // on its own
+        Assert.Empty(lib.Burst(6));                              // two shots are not a burst
+    }
+
+    [Fact]
+    public void AShotWithoutATimeEndsABurst()
+    {
+        var lib = At(false, 10, 10, 10, null, 10, 10, 10);
+        Assert.Equal(new[] { 0, 1, 2 }, lib.Burst(1));
+        Assert.Empty(lib.Burst(3));
+    }
+
+    [Fact]
+    public void KeepingOneRejectsOnlyUnmarkedShotsInOneUndo()
+    {
+        var lib = At(false, 10, 10, 11, 11, 50);
+        lib.Photos[1].Rating = 3;
+        lib.SetSelection(new[] { 2 }, 2);
+        Assert.Equal(new[] { 0, 3 }, lib.Rejectable(2));
+        lib.KeepFromBurst(2);
+        Assert.Equal(new[] { 0, 3 }, Rejected(lib));
+        Assert.Equal(2, lib.CursorId);                           // stays, to be given a color
+        lib.Undo();
+        Assert.Empty(Rejected(lib));
+        Assert.Equal(3, lib.Photos[1].Rating);
+        Assert.Equal(new[] { 2 }, Sorted(lib.Selection));        // the kept shot alone, so the next mark is for it
+        Assert.Equal(2, lib.CursorId);
+        lib.Redo();
+        Assert.Equal(new[] { 0, 3 }, Rejected(lib));
+        Assert.Equal(new[] { 2 }, Sorted(lib.Selection));
+    }
+
+    [Fact]
+    public void UndoingOneMarkGoesBackToThatShotOfTheBurst()
+    {
+        var lib = At(true, 10, 10, 11, 11);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.Equal(1, lib.CursorId);
+        lib.Undo();
+        Assert.Equal(0, lib.CursorId);
+    }
+
+    [Fact]
+    public void ARejectedShotCannotBeTheOneToKeep()
+    {
+        var lib = At(false, 10, 10, 10);
+        lib.Photos[0].Rejected = true;
+        lib.KeepFromBurst(0);
+        Assert.Equal(new[] { 0 }, Rejected(lib));
+    }
+
+    [Fact]
+    public void AColorThenMovesPastTheRejectedRest()
+    {
+        var lib = At(true, 10, 10, 11, 11, 50);
+        lib.SetSelection(new[] { 1 }, 1);
+        lib.KeepFromBurst(1);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.Equal(4, lib.CursorId);
+        Assert.Equal(ColorLabel.Green, lib.Photos[1].Label);
+    }
+
+    // MARK: staying on the same spot while zoomed
+
+    [Fact]
+    public void ASmallThumbnailDoesNotLoseTheSpot()
+    {
+        double share = ZoomPan.Drag(0, -600, photo: 6000, view: 1200);
+        Assert.Equal(-0.1, share, 6);
+        Assert.Equal(0, ZoomPan.Clamp(share, photo: 480, view: 1200));     // the thumbnail is drawn in the middle...
+        Assert.Equal(-0.1, ZoomPan.Clamp(share, photo: 6000, view: 1200)); // ...and the photo comes back to the spot
+    }
+
+    [Fact]
+    public void DraggingStopsAtTheEdgeAndComesBackAtOnce()
+    {
+        double edge = ZoomPan.Drag(0, 99999, photo: 6000, view: 1200);
+        Assert.Equal(0.4, edge, 6);
+        Assert.Equal(0.3, ZoomPan.Drag(edge, -600, photo: 6000, view: 1200), 6);
+    }
+}

@@ -60,6 +60,9 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**
+- [ ] **Bursts** (win-bursts PR): never run, only compiled and unit-tested. On a PC, open a burst in the loupe: the
+  strip shows under the photo, a click changes shots, `K` and the button reject the rest, one Ctrl+Z brings them back.
+  At 100%, drag to a face, then press the arrow keys: the face stays put, also as the sharper copy arrives.
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.
   *Skip tips* and ⋯ ▸ *Show tips again* work, and the card never takes keyboard focus from the grid.

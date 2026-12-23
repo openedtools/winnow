@@ -29,6 +29,8 @@ public sealed class MainWindow : Window
     private readonly FilterBar filterBar;
     private readonly PhotoGrid grid;
     private readonly LoupeView loupe;
+    private readonly BurstStrip burstStrip;      // the other shots of the same moment, under the loupe
+    private readonly DockPanel loupeStage;
     private readonly InspectorView inspector;
     private readonly WelcomeView welcome;
     private readonly ScrollViewer gridScroll;
@@ -90,7 +92,12 @@ public sealed class MainWindow : Window
             Content = grid,
             Focusable = false,
         };
-        loupe = new LoupeView(lib, services.Pipeline) { Visibility = Visibility.Collapsed };
+        loupe = new LoupeView(lib, services.Pipeline);
+        burstStrip = new BurstStrip(lib, services.Pipeline) { Visibility = Visibility.Collapsed };
+        DockPanel.SetDock(burstStrip, Dock.Bottom);
+        loupeStage = new DockPanel { Visibility = Visibility.Collapsed };
+        loupeStage.Children.Add(burstStrip);
+        loupeStage.Children.Add(loupe);
         sidebar = new SidebarView(lib, (path, deep) => OpenFolder(path, null, deep), settings.SidebarWidth, w => settings.SidebarWidth = w);
         filterBar = new FilterBar(lib);
         inspector = new InspectorView(lib);
@@ -198,7 +205,7 @@ public sealed class MainWindow : Window
         var stage = new Grid { ClipToBounds = true };
         stage.Children.Add(welcome);
         stage.Children.Add(gridScroll);
-        stage.Children.Add(loupe);
+        stage.Children.Add(loupeStage);
         stage.Children.Add(emptyFolder);
         stage.Children.Add(noMatches);
         stage.Children.Add(scanning);
@@ -468,7 +475,13 @@ public sealed class MainWindow : Window
         // stage
         welcome.Visibility = hasFolder ? Visibility.Collapsed : Visibility.Visible;
         gridScroll.Visibility = hasFolder ? Visibility.Visible : Visibility.Collapsed;
-        loupe.Visibility = loupeMode ? Visibility.Visible : Visibility.Collapsed;
+        loupeStage.Visibility = loupeMode ? Visibility.Visible : Visibility.Collapsed;
+        var burst = loupeMode ? lib.CurrentBurst : Array.Empty<int>();
+        burstStrip.Visibility = burst.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        burstStrip.Sync(burst);
+        double lift = burst.Count > 0 ? BurstStrip.StripHeight : 0;            // tips and messages sit above the strip
+        toast.Margin = new Thickness(0, 0, 0, 16 + lift);
+        tipCard.Margin = new Thickness(0, 0, 0, 58 + lift);
         scanning.Visibility = hasFolder && lib.IsScanning ? Visibility.Visible : Visibility.Collapsed;
         emptyFolder.Visibility = hasFolder && !lib.IsScanning && !hasPhotos ? Visibility.Visible : Visibility.Collapsed;
         noMatches.Visibility = hasFolder && !lib.IsScanning && hasPhotos && lib.VisibleCount == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -787,11 +800,14 @@ public sealed class MainWindow : Window
             case Key.Oem6: BumpThumbs(30); return true;
             case Key.OemPlus or Key.Add: BumpThumbs(30); return true;
         }
-        if (repeat) return key is Key.X or Key.F or Key.U or Key.A or Key.E or Key.G or Key.Z or Key.I or Key.R or Key.OemMinus or Key.Subtract;
+        if (repeat) return key is Key.X or Key.K or Key.F or Key.U or Key.A or Key.E or Key.G or Key.Z or Key.I or Key.R or Key.OemMinus or Key.Subtract;
 
         switch (key)
         {
             case Key.X: lib.ToggleReject(); return true;
+            case Key.K when lib.ViewMode == ViewMode.Loupe:                      // only where the burst is in view
+                if (lib.CursorId is { } kept) lib.KeepFromBurst(kept);
+                return true;
             case Key.F: lib.ToggleLabeledOnly(); return true;
             case Key.U: lib.ToggleUnlabeledOnly(); return true;
             case Key.A: lib.ToggleAdvance(); return true;

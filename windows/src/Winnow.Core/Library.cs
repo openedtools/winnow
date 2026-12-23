@@ -87,8 +87,10 @@ public sealed class Library : INotifyPropertyChanged
     private IDisposable? toastTimer;
 
     private readonly record struct MarkChange(int Id, MarkState Before, MarkState After);
-    private readonly List<List<MarkChange>> undoStack = new();
-    private readonly List<List<MarkChange>> redoStack = new();
+    /// <summary><c>Kept</c> is the shot that was kept when this step rejected the rest of its burst.</summary>
+    private sealed record UndoStep(List<MarkChange> Changes, int? Kept);
+    private readonly List<UndoStep> undoStack = new();
+    private readonly List<UndoStep> redoStack = new();
 
     private readonly ILibrarySettings settings;
     private readonly MarkStore marks;
@@ -640,10 +642,49 @@ public sealed class Library : INotifyPropertyChanged
         // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
         // position: the next one now sits in the same place.
         if (cursor != marked || !posByID.TryGetValue(cursor, out var p)) return;
-        if (p + 1 < visible.Count) MoveCursor(1);
+        // Past the rest of a burst when it has already been rejected.
+        var mates = Burst(cursor).ToHashSet();
+        int step = 1;
+        while (p + step < visible.Count && mates.Contains(visible[p + step]) && Photos[visible[p + step]].Rejected) step++;
+        if (p + step < visible.Count) MoveCursor(step);
     }
 
-    private void ApplyMarks(IReadOnlyList<int> ids, Action<Photo> mutate)
+    // MARK: Bursts
+
+    /// <summary>The shots on either side of this one in the list that were taken without a pause, this one included:
+    /// each within a second of the next (cameras write whole seconds). Empty when there are fewer than three.</summary>
+    public IReadOnlyList<int> Burst(int id)
+    {
+        if (!posByID.TryGetValue(id, out var here) || Photos[id].Captured is null) return Array.Empty<int>();
+        bool Joined(int a, int b) =>
+            a >= 0 && b < visible.Count && Photos[visible[a]].Captured is { } one && Photos[visible[b]].Captured is { } other
+            && (one - other).Duration() <= TimeSpan.FromSeconds(1);
+        int first = here, last = here;
+        while (Joined(first - 1, first)) first--;
+        while (Joined(last, last + 1)) last++;
+        return last - first >= 2 ? visible.GetRange(first, last - first + 1) : Array.Empty<int>();
+    }
+
+    /// <summary>The burst of the photo in front of you.</summary>
+    public IReadOnlyList<int> CurrentBurst => CursorId is { } c ? Burst(c) : Array.Empty<int>();
+
+    /// <summary>The shots <see cref="KeepFromBurst"/> would reject: the ones nobody has marked yet.</summary>
+    public IReadOnlyList<int> Rejectable(int keeping)
+    {
+        if (keeping < 0 || keeping >= Photos.Count || Photos[keeping].Rejected) return Array.Empty<int>();
+        return Burst(keeping).Where(i => i != keeping && Photos[i].MarkState.IsEmpty).ToList();
+    }
+
+    /// <summary>Keeps this shot and rejects the rest of its burst, as one step to undo. Shots already marked are left
+    /// alone. Stays on the photo, so it can be given a color next.</summary>
+    public void KeepFromBurst(int id)
+    {
+        var others = Rejectable(id);
+        if (others.Count == 0) return;
+        ApplyMarks(others, photo => photo.Rejected = true, kept: id);     // no message: the strip shows it
+    }
+
+    private void ApplyMarks(IReadOnlyList<int> ids, Action<Photo> mutate, int? kept = null)
     {
         var changes = new List<MarkChange>();
         foreach (var id in ids)
@@ -655,7 +696,7 @@ public sealed class Library : INotifyPropertyChanged
             if (before != after) changes.Add(new MarkChange(id, before, after));
         }
         if (changes.Count == 0) return;
-        undoStack.Add(changes);
+        undoStack.Add(new UndoStep(changes, kept));
         if (undoStack.Count > 500) undoStack.RemoveAt(0);
         redoStack.Clear();
         UpdateUndoFlags();
@@ -665,25 +706,28 @@ public sealed class Library : INotifyPropertyChanged
     public void Undo()
     {
         if (undoStack.Count == 0) return;
-        var changes = undoStack[^1]; undoStack.RemoveAt(undoStack.Count - 1);
-        redoStack.Add(changes);
-        Replay(changes, forward: false, "Undo");
+        var step = undoStack[^1]; undoStack.RemoveAt(undoStack.Count - 1);
+        redoStack.Add(step);
+        Replay(step, forward: false, "Undo");
     }
 
     public void Redo()
     {
         if (redoStack.Count == 0) return;
-        var changes = redoStack[^1]; redoStack.RemoveAt(redoStack.Count - 1);
-        undoStack.Add(changes);
-        Replay(changes, forward: true, "Redo");
+        var step = redoStack[^1]; redoStack.RemoveAt(redoStack.Count - 1);
+        undoStack.Add(step);
+        Replay(step, forward: true, "Redo");
     }
 
-    private void Replay(List<MarkChange> changes, bool forward, string verb)
+    private void Replay(UndoStep step, bool forward, string verb)
     {
+        var changes = step.Changes;
         foreach (var c in changes) Photos[c.Id].MarkState = forward ? c.After : c.Before;
         UpdateUndoFlags();
         MarksDidChange(changes.Select(c => c.Id).ToList());
-        if (changes.Count > 0 && posByID.ContainsKey(changes[0].Id))
+        // The kept shot alone, so the next mark can't hit the whole burst.
+        if (step.Kept is { } kept && posByID.ContainsKey(kept)) SetSelection(new[] { kept }, kept);
+        else if (changes.Count > 0 && posByID.ContainsKey(changes[0].Id))
             SetSelection(changes.Select(c => c.Id).Where(posByID.ContainsKey), changes[0].Id);
         Flash($"{verb} · {Format.Plural(changes.Count, "photo")}");
     }
