@@ -261,7 +261,7 @@ final class Library {
         closeFolder()
         pulledFolder = url
         pulledCursorName = cursorName
-        pulledStamp = reference.map(PhotoStamp.init)
+        pulledStamp = reference?.stamp
         flash("“\(volume.lastPathComponent)” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", duration: 8)
     }
 
@@ -653,7 +653,7 @@ final class Library {
         let p = photos[id]
         MarkStore.shared.set(p.markState, for: p.fingerprint)
         if Pref.writeSidecars {
-            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: PhotoStamp(p),
+            SidecarWriter.shared.enqueue(sidecar: p.sidecar ?? XMPSidecar.url(for: p.url), photo: p.stamp,
                                          label: p.label, rating: p.rating, rejected: p.rejected)
         }
     }
@@ -730,12 +730,12 @@ final class Library {
     /// off the card in one go".
     var rejectedPhotos: [Photo] { photos.filter(\.rejected) }
 
-    /// Remove photos from the list after their files are gone and re-pack ids. Matched by `Photo.identity`, not id:
+    /// Remove photos from the list after their files are gone and re-pack ids. Matched by `Photo.stamp`, not id:
     /// a delete finishes later, after another delete renumbered the photos or another folder was opened.
-    func removePhotos(_ deleted: Set<String>) {
-        guard photos.contains(where: { deleted.contains($0.identity) }) else { return }
+    func removePhotos(_ deleted: Set<PhotoStamp>) {
+        guard photos.contains(where: { deleted.contains($0.stamp) }) else { return }
         let oldPos = cursorID.flatMap { posByID[$0] } ?? 0
-        let survivors = photos.filter { !deleted.contains($0.identity) }
+        let survivors = photos.filter { !deleted.contains($0.stamp) }
         photos = survivors.enumerated().map { index, photo in var p = photo; p.id = index; return p }
         undoStack = []; redoStack = []
         updateUndoFlags()
@@ -762,7 +762,7 @@ final class Library {
         CardCleaner.run(photos, mode: mode, progress: { _, _ in }) { [weak self] outcome in
             guard let self else { return }
             // outcome.deleted holds ids of the `photos` passed in, which are fixed; the library's may have moved on.
-            self.removePhotos(Set(photos.filter { outcome.deleted.contains($0.id) }.map(\.identity)))
+            self.removePhotos(Set(photos.filter { outcome.deleted.contains($0.id) }.map(\.stamp)))
             let size = ByteCountFormatter.string(fromByteCount: outcome.bytes, countStyle: .file)
             let verb = mode == .trash ? "Moved" : "Deleted"
             if outcome.failures.isEmpty {

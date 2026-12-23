@@ -35,6 +35,8 @@ final class ImagePipeline {
     }
     static let previewPixels = 4096
 
+    /// Images and their jobs are keyed by `PhotoStamp.key` (path, size and modified second), not the path alone: a job
+    /// still running for card A's DSC00001.ARW must not hand its picture to card B's.
     private let thumbCache = NSCache<NSString, ImageBox>()
     private let previewCache = NSCache<NSString, ImageBox>()
     private let fullCache = NSCache<NSString, ImageBox>()
@@ -68,16 +70,16 @@ final class ImagePipeline {
     // MARK: - Thumbnails (grid)
 
     func cachedThumbnail(_ photo: Photo) -> CGImage? {
-        thumbCache.object(forKey: Self.memoryKey(photo))?.image
+        thumbCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadThumbnail(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "t|" + (Self.memoryKey(photo) as String)   // a job for another card's same path must not answer this one
-        if let hit = thumbCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "t|" + photo.stamp.key   // a job for another card's same path must not answer this one
+        if let hit = thumbCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = makeThumbnail(photo)
             if let image {
-                thumbCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                thumbCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -86,26 +88,26 @@ final class ImagePipeline {
     /// The capture time and size the thumbnail job found, if it has run for this photo.
     func cachedMeta(_ photo: Photo) -> PhotoMeta? {
         metaLock.lock(); defer { metaLock.unlock() }
-        return metaByPath[Self.memoryKey(photo) as String]
+        return metaByPath[photo.stamp.key]
     }
 
     private func remember(_ meta: PhotoMeta, for photo: Photo) {
-        metaLock.lock(); metaByPath[Self.memoryKey(photo) as String] = meta; metaLock.unlock()
+        metaLock.lock(); metaByPath[photo.stamp.key] = meta; metaLock.unlock()
     }
 
     // MARK: - Previews (loupe)
 
     func cachedPreview(_ photo: Photo) -> CGImage? {
-        previewCache.object(forKey: Self.memoryKey(photo))?.image
+        previewCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadPreview(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "p|" + (Self.memoryKey(photo) as String)
-        if let hit = previewCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "p|" + photo.stamp.key
+        if let hit = previewCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = Self.decode(photo.url, maxPixel: Self.previewPixels, always: false)
             if let image {
-                previewCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                previewCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -113,26 +115,26 @@ final class ImagePipeline {
 
     /// Drops queued preview jobs that aren't in `keep` (paths) — used while arrowing quickly.
     func cancelPreviews(except keep: Set<String>) {
-        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(Self.path(fromJobKey: $0)) }
+        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(PhotoStamp.path(fromKey: $0.dropFirst(2))) }
         dropWaiters(removed)
     }
 
     // MARK: - Full resolution (100% zoom / focus check)
 
     func cachedFull(_ photo: Photo) -> CGImage? {
-        fullCache.object(forKey: Self.memoryKey(photo))?.image
+        fullCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadFull(_ photo: Photo, completion: @escaping (CGImage?) -> Void) {
-        let key = "f|" + (Self.memoryKey(photo) as String)
-        if let hit = fullCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "f|" + photo.stamp.key
+        if let hit = fullCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         // Only the newest request matters — drop any older ones still waiting.
         let removed = fullScheduler.cancel { $0 != key }
         dropWaiters(removed)
         enqueue(key: key, priority: Priority.current, scheduler: fullScheduler, completion: completion) { [self] in
             let image = Self.decode(photo.url, maxPixel: 16000, always: true)
             if let image {
-                fullCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                fullCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -157,21 +159,6 @@ final class ImagePipeline {
     }
 
     // MARK: - Housekeeping
-
-    /// Path alone is not a photo's identity: every camera card has a /DCIM/100MSDCF/DSC00001.ARW. Size and modified
-    /// time tell two cards' files apart, as the disk cache key already does.
-    /// Previews and full-size images use it too: a job still running for card A's DSC00001.ARW must not hand its
-    /// picture to card B's.
-    static func memoryKey(_ photo: Photo) -> NSString {
-        "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))" as NSString
-    }
-
-    /// "p|/Volumes/X/A.ARW|1234|1700000000" → "/Volumes/X/A.ARW" (a path may itself contain "|").
-    static func path(fromJobKey key: String) -> String {
-        var rest = Substring(key.dropFirst(2))
-        for _ in 0..<2 { if let bar = rest.lastIndex(of: "|") { rest = rest[..<bar] } }
-        return String(rest)
-    }
 
     func resetForNewFolder() {
         // Kept across folders: it is keyed by path, size and modified time, so reopening a folder reuses it.
