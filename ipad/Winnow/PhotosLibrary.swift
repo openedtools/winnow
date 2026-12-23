@@ -26,9 +26,11 @@ final class PhotosSession: NSObject {
     private(set) var counts: [Kind: Int] = [:]
     private(set) var marks: [String: MarkState] = [:]
     /// The place in `assets` of the photo shown large.
-    var viewing: Int? { didSet { if let viewing { cursor = viewing } } }
+    var viewing: Int? { didSet { if let viewing { place(viewing) } } }
     /// The place with the white frame in the grid: the last photo looked at, or where the arrow keys went.
-    var cursor: Int?
+    private(set) var cursor: Int?
+    /// The person put the frame there, and the same photo is still in it. Only then may a Shift-click start from it.
+    @ObservationIgnored private var placed = false
     /// Photos picked to delete together, by Photos' own ids: places shift when the library changes. nil when not selecting.
     private(set) var picked: Set<String>?
     /// The last photo picked, where "to here" starts.
@@ -69,10 +71,12 @@ final class PhotosSession: NSObject {
     }
 
     func show(_ kind: Kind) {
+        let framed = asset(cursor)?.localIdentifier
         if kind != self.kind { cursor = nil; if picked != nil { select() } }
         self.kind = kind
         assets = fetch(kind)
         if let at = cursor, at >= assets.count { cursor = assets.count == 0 ? nil : assets.count - 1 }
+        if asset(cursor)?.localIdentifier != framed { placed = false }
         counts[kind] = assets.count
     }
 
@@ -99,6 +103,9 @@ final class PhotosSession: NSObject {
         }
     }
 
+    /// Moves the frame, because the person asked for it.
+    func place(_ n: Int) { cursor = n; placed = true }
+
     // MARK: Selecting
 
     /// Starts over with nothing picked.
@@ -113,10 +120,11 @@ final class PhotosSession: NSObject {
         lastPicked = id
     }
 
-    /// Everything from the last photo picked to the one at `place`, both included; just that one when there is none.
+    /// Everything from the last photo picked to the one at `place`, both included. The first pick starts from the frame
+    /// if the person put it somewhere, else it is just that one.
     func pick(to place: Int) {
         guard let end = asset(place) else { return }
-        let start = lastPicked.flatMap { index(of: $0) } ?? place
+        let start = lastPicked.flatMap { index(of: $0) } ?? (picked == nil && placed ? cursor : nil) ?? place
         var all = picked ?? []
         for n in min(start, place)...max(start, place) { all.insert(assets.object(at: n).localIdentifier) }
         picked = all
@@ -231,6 +239,7 @@ final class PhotosSession: NSObject {
         guard let here else { return }
         let now = id.flatMap { index(of: $0) } ?? (assets.count == 0 ? nil : min(here, assets.count - 1))
         cursor = now
+        if asset(now)?.localIdentifier != id { placed = false }
         if looking { viewing = now }
     }
 }
@@ -391,16 +400,16 @@ private struct PhotosGrid: View {
         PhotosKeys(mark: mark, move: move,
                    row: { rows in
                        guard let at = session.cursor else { move(1); return }
-                       if let to = GridMath.row(from: at, by: rows, columns: columns, count: session.assets.count) { session.cursor = to }
+                       if let to = GridMath.row(from: at, by: rows, columns: columns, count: session.assets.count) { session.place(to) }
                    },
                    toggle: { if session.asset(session.cursor) != nil { session.viewing = session.cursor } },
-                   undo: { if let back = session.undo() { session.cursor = back } },
+                   undo: { if let back = session.undo() { session.place(back) } },
                    stopSelecting: session.picked == nil ? nil : { session.stopSelecting() })
     }
 
     private func move(_ step: Int) {
         guard session.assets.count > 0 else { return }
-        session.cursor = session.cursor.map { min(max($0 + step, 0), session.assets.count - 1) } ?? 0
+        session.place(session.cursor.map { min(max($0 + step, 0), session.assets.count - 1) } ?? 0)
     }
 
     private func mark(_ mark: Mark) {

@@ -27,6 +27,17 @@ final class PicksTests: XCTestCase {
         XCTAssertEqual(p.ids, [5])
     }
 
+    func testStartingFromTheFrame() {
+        let shown = [9, 3, 5, 1, 8]
+        XCTAssertEqual(Picks(from: 3, to: 1, in: shown).ids, [3, 5, 1])
+        XCTAssertEqual(Picks(from: 1, to: 3, in: shown).ids, [3, 5, 1], "backwards too")
+        XCTAssertEqual(Picks(from: nil, to: 1, in: shown).ids, [1])
+        XCTAssertEqual(Picks(from: 77, to: 1, in: shown).ids, [1], "a hidden start picks nothing extra")
+        var p = Picks(from: 3, to: 5, in: shown)
+        p.extend(to: 8, in: shown)
+        XCTAssertEqual(p.ids, [3, 5, 1, 8])
+    }
+
     func testAFilterOnlyEverTakesPhotosAway() {
         var p = Picks(1)
         p.toggle(2)

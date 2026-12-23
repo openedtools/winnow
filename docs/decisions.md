@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: A Shift-click starts from the white frame, if you put it there
+Why: the owner didn't expect to need a Shift-click just to mark the start. After the arrow keys or opening a photo, one Shift-click selects from that photo. The frame sits on the first photo by itself, and moves by itself after a delete or a new filter; from there a Shift-click still picks one photo, so nothing unmeant is selected right before a delete. Replaces "never starts from the white frame" below.
+
 ## 2026-12-23: Shift-click selects a range on iPhone and iPad
 Why: asked for by the owner, to delete many photos at once. A plain click opens a photo there, so the first Shift-click picks that photo and starts selecting, and the next one picks everything between. It never starts from the white frame: that could pick photos nobody meant, right before a delete. The photo library keeps picks by Photos' own ids, because places shift when the library changes. The Mac and Windows already had Shift-click.
 

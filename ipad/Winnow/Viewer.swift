@@ -384,6 +384,8 @@ struct KeyboardKeys: View {
     var moving: () -> Void = {}
     /// Set while photos are being selected: only Esc works then, and Shift is still noticed.
     var stopSelecting: (() -> Void)?
+    /// Runs after an arrow key.
+    var arrowed: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -398,8 +400,7 @@ struct KeyboardKeys: View {
     private var caught: [String: () -> Void] {
         if let stopSelecting { return [UIKeyCommand.inputEscape: stopSelecting] }
         return [UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
-                UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { move(1) } },
-                UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { move(-1) } },
+                UIKeyCommand.inputDownArrow: { row(1) }, UIKeyCommand.inputUpArrow: { row(-1) },
                 " ": toggle, inGrid ? "\r" : UIKeyCommand.inputEscape: toggle]
     }
 
@@ -414,8 +415,8 @@ struct KeyboardKeys: View {
             key(KeyEquivalent("u")) { lib.toggleUnlabeledOnly() }
             key(.rightArrow) { move(1) }
             key(.leftArrow) { move(-1) }
-            key(.downArrow) { if inGrid { lib.moveRow(1) } else { move(1) } }
-            key(.upArrow) { if inGrid { lib.moveRow(-1) } else { move(-1) } }
+            key(.downArrow) { row(1) }
+            key(.upArrow) { row(-1) }
             key(.space, toggle)
             key(.delete, modifiers: .command) { delete?(lib.photosForDeletion) }
             if inGrid {
@@ -430,6 +431,14 @@ struct KeyboardKeys: View {
     private func move(_ step: Int) {
         moving()
         lib.moveCursor(by: step)
+        arrowed()
+    }
+
+    /// Up and down: a row in the grid, one photo when it is large.
+    private func row(_ step: Int) {
+        guard inGrid else { move(step); return }
+        lib.moveRow(step)
+        arrowed()
     }
 
     private func key(_ k: KeyEquivalent, modifiers: EventModifiers = [], _ action: @escaping () -> Void) -> some View {
