@@ -140,7 +140,7 @@ Contributions welcome. Things on the wish list:
 
 - Filmstrip in the loupe, side-by-side compare / survey mode
 - Near-duplicate grouping
-- Sharpness / focus-peaking overlay and blink detection
+- Focus-peaking overlay and blink detection
 - Rename / ingest with templates, IPTC captioning and keywords
 - Tethered folder watching for live shoots
 - Video clips in the grid

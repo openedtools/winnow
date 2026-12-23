@@ -6,6 +6,11 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-22: Bursts point out the sharp shots, and only point
+Why: choosing between near copies is the slowest part of culling. Winnow compares the shots of one burst with each other and puts a sign on the clearly sharper ones, all of them rather than one winner, because several are often equally sharp. It never marks, sorts or hides a photo by it: a sharp background can hide a missed face. It says nothing when the shots are about the same, or when a burst is longer than 60 (a timelapse).
+Measured on 24 stock photos with added blur: a blur of 1 pixel at 12 megapixels scores half or less, moving the frame or half a stop of light changes the score by at most half, so the line is drawn at 1.6 times. Heavy grain still works; at extreme grain it misses some and stays quiet. Not yet tried on real RAW bursts. Chosen by Claude, as a prototype.
+Don't retry: naming one sharpest shot against the middle score. It said nothing when most shots were sharp and a few were soft.
+
 ## 2026-12-13: Fresh repo with rewritten history
 Why: every commit now uses the no-reply identity. The old repo is kept, private, as `winnow-archive`.
 Don't retry: pushing branches or commits from before 2026-12-13. They carry the old author details.
