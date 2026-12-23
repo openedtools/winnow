@@ -15,11 +15,16 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
 - **First-run tips:** the Mac's three (`TipGuide`), worded for touch. *Options ▸ Show Tips Again* repeats them.
 - **Labels** go in XMP sidecars next to each photo on the card, so the Mac app, Lightroom and Bridge see them.
 - **From Camera:** take photos straight from a Sony camera over Wi-Fi, no Sony app (see below).
+- **Photos on This iPhone (or iPad):** the device's own photo library (`PhotosLibrary.swift`), with chips for RAW, All,
+  Screenshots and Rejected. It opens on RAW when there are any. Mark with the same bar; marks stay in Winnow
+  (`photos-marks.json`), since Photos has no place for them. *Delete N Rejected* and the trash button go through iOS's
+  own question, into Recently Deleted. RAW comes from the album iOS keeps (`smartAlbumRAW`): asking each photo for its
+  file types is slow in a big library. A RAW and JPG shot together are one photo there, and go together.
 - **Copy:** filter to your picks, then *Copy*. Choose the RAW files exactly as shot, or a JPG of each at 1080, 2048,
   3000 or 4096 pixels on the long side, or full size. They go to the device (Files ▸ On My iPhone or iPad ▸ Winnow)
   or any folder in Files. JPGs made on the device get their own folder, never beside the originals.
 - **Save to Photos and Share:** on the same *Copy* sheet, for everything shown, or for one photo from the button in
-  the viewer. Winnow asks only to add to Photos, so it never sees the library. The files are made in a temporary
+  the viewer. This asks only to add to Photos. The files are made in a temporary
   folder first by the same copy job (`Outbox.swift`), without labels files or a RAW's paired JPG. Saving the same
   photo twice adds it twice: with add-only access Winnow can't tell it is already there.
 - **Delete:** the trash button on one photo, *Select* for several, or *Options ▸ Delete Rejected*. Winnow always asks

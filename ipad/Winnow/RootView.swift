@@ -43,7 +43,7 @@ struct RootView: View {
             }
             Button("Not Now", role: .cancel) {}
         } message: {
-            Text("In Settings, tap Photos and allow Winnow to add photos. It can't see the ones you already have.")
+            Text("In Settings, tap Photos and allow Winnow to add photos.")
         }
         .onAppear { lib.grid = signals; Outbox.clear() }
         // The card was pulled while Winnow was in the background: close its photos and say so.
@@ -88,6 +88,7 @@ struct PadWelcome: View {
     @Binding var picking: Bool
     @State private var problem: String?
     @State private var fromCamera = false
+    @State private var fromPhotos = false
     @State private var deleting: URL?
     @State private var downloads: [URL] = []
 
@@ -106,6 +107,11 @@ struct PadWelcome: View {
                 .buttonStyle(.borderedProminent)
                 Button { fromCamera = true } label: {
                     Label("From Camera over Wi-Fi", systemImage: "camera").font(.title3.weight(.semibold))
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+                Button { fromPhotos = true } label: {
+                    Label("Photos on This \(ThisDevice.name)", systemImage: "photo.on.rectangle").font(.title3.weight(.semibold))
                         .padding(.horizontal, 22).padding(.vertical, 12)
                 }
                 .buttonStyle(.bordered)
@@ -164,6 +170,7 @@ struct PadWelcome: View {
         }
         .onAppear { downloads = CameraDownloads.folders() }
         .onChange(of: fromCamera) { _, open in if !open { downloads = CameraDownloads.folders() } }
+        .fullScreenCover(isPresented: $fromPhotos) { PhotosView() }
         .fullScreenCover(isPresented: $fromCamera) {
             CameraView { folder in access.openDownloaded(folder, in: lib) }
         }
