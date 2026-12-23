@@ -176,6 +176,35 @@ public class LibraryTests : TempDirTests
         Assert.Equal(2, lib.CursorId);                            // cursor lands on the photo that took its place — nothing skipped
     }
 
+    /// <summary>The next photo slides into the place of the one that left, so it must be the one shown, not the one after.</summary>
+    [Theory]
+    [InlineData("label")]
+    [InlineData("stars")]
+    [InlineData("reject")]
+    public void AMarkThatHidesThePhotoNeverSkipsTheNextOne(string kind)
+    {
+        var lib = NewLibrary(Enumerable.Range(0, 10).Select(i => MakePhoto(i, rating: 4)), advance: true).Lib;
+        lib.SetFilter(kind switch
+        {
+            "label" => lib.Filter with { OnlyUnlabeled = true },
+            "stars" => lib.Filter with { MinRating = 2 },
+            _ => lib.Filter with { HideRejected = true },
+        });
+        void Mark()
+        {
+            if (kind == "label") lib.SetLabel(ColorLabel.Red);
+            else if (kind == "stars") lib.SetRating(1);
+            else lib.ToggleReject();
+        }
+        lib.Click(4, false, false);
+        Mark();
+        Assert.DoesNotContain(4, lib.Visible);
+        Assert.Equal(5, lib.CursorId);
+        lib.Click(9, false, false);
+        Mark();
+        Assert.Equal(8, lib.CursorId);                            // the last one left, so the one before it
+    }
+
     [Fact]
     public void HideRejected()
     {
