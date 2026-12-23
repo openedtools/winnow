@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-22: A "Bursts" filter that empties as you decide
+Why: the bursts of a shoot are the work, and they were spread among the single photos. The filter shows only bursts still to be decided (more than one shot not rejected, and one of them unmarked); keeping a shot brings up the next burst, and after the last one the filter turns itself off. It never offers "Delete N": those are photos not looked at yet. Chosen by Claude, as a prototype.
+
 ## 2026-12-22: Bursts point out the sharp shots, and only point
 Why: choosing between near copies is the slowest part of culling. Winnow compares the shots of one burst with each other and puts a sign on the clearly sharper ones, all of them rather than one winner, because several are often equally sharp. It never marks, sorts or hides a photo by it: a sharp background can hide a missed face. It says nothing when the shots are about the same, or when a burst is longer than 60 (a timelapse).
 Measured on 24 stock photos with added blur: a blur of 1 pixel at 12 megapixels scores half or less, moving the frame or half a stop of light changes the score by at most half, so the line is drawn at 1.6 times. Heavy grain still works; at extreme grain it misses some and stays quiet. Not yet tried on real RAW bursts. Chosen by Claude, as a prototype.

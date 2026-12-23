@@ -22,6 +22,8 @@ struct PhotoFilter: Equatable {
     var onlyUnlabeled = false
     var minRating = 0
     var hideRejected = false
+    /// Only the bursts still to be decided: more than one shot not rejected, and at least one of them not marked.
+    var openBursts = false
     /// A file type in capitals ("ARW", "JPG"), or `anyRAW` for every RAW format; nil shows all types.
     var fileType: String?
 
@@ -29,11 +31,11 @@ struct PhotoFilter: Equatable {
     static let anyRAW = "RAW"
 
     var isActive: Bool {
-        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || fileType != nil
+        !colors.isEmpty || onlyLabeled || onlyUnlabeled || minRating > 0 || hideRejected || openBursts || fileType != nil
     }
 
     /// Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.
-    var offersDeleteShown: Bool { onlyUnlabeled && minRating == 0 }
+    var offersDeleteShown: Bool { onlyUnlabeled && minRating == 0 && !openBursts }
 
     /// The star filter in words: "Any Stars", "★★★ and up", "★★★★★".
     static func starsTitle(_ rating: Int) -> String {
@@ -104,6 +106,8 @@ final class Library {
     var showShortcuts = false
     var showExport = false
     var unlabeledCount = 0
+    /// Bursts still to be decided, in the whole folder.
+    var openBurstCount = 0
     /// A drag-to-folder copy that is running (or just finished).
     var copyJob: ExportJob?
 
@@ -325,9 +329,9 @@ final class Library {
             photos[id].pixelSize = meta.size
         }
         metaFinished += 1
-        if metaFinished % 16 == 0 || metaFinished == totalCount { metaDone = metaFinished }
+        if metaFinished % 16 == 0 || metaFinished == totalCount { metaDone = metaFinished; countOpenBursts() }
         if id == cursorID { revision += 1 }
-        if metaFinished == totalCount, sort == .captureTime {
+        if metaFinished == totalCount, sort == .captureTime || filter.openBursts {
             rebuildVisible(preserveCursor: true, scroll: false)
         }
     }
@@ -364,6 +368,9 @@ final class Library {
                 return a == b ? $0 < $1 : a > b
             }
         }
+        if filter.openBursts { ids = runs(in: ids).filter(isOpen).flatMap { $0 } }
+        // Where the cursor's place moves to when it, and maybe photos before it, are filtered out.
+        let before = visible.prefix(oldPos ?? 0)
         visible = ids
         posByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
         visibleCount = ids.count
@@ -371,8 +378,8 @@ final class Library {
         let kept = selection.filter { posByID[$0] != nil }
         var cursor = cursorID
         if let c = cursor, posByID[c] == nil {
-            // The cursor photo was filtered out: land on whatever now sits at its old position.
-            cursor = ids.isEmpty ? nil : ids[min(oldPos ?? 0, ids.count - 1)]
+            // The cursor photo was filtered out: land on the next one still shown.
+            cursor = ids.isEmpty ? nil : ids[min(before.count { posByID[$0] != nil }, ids.count - 1)]
             selection = cursor.map { [$0] } ?? []
         } else if !preserveCursor && cursor == nil {
             cursor = ids.first
@@ -403,6 +410,7 @@ final class Library {
         unlabeledCount = photos.count - labeled
         rejectedCount = rejected
         totalCount = photos.count
+        countOpenBursts()
     }
 
     func position(of id: Int) -> Int? { posByID[id] }
@@ -584,6 +592,27 @@ final class Library {
         return last - first >= 2 ? Array(visible[first...last]) : []
     }
 
+    /// Every burst in a list of photos, in its order.
+    private func runs(in ids: [Int]) -> [[Int]] {
+        var all: [[Int]] = [], run: [Int] = []
+        for id in ids {
+            if let last = run.last, let a = photos[last].captured, let b = photos[id].captured, abs(b.timeIntervalSince(a)) <= 1 {
+                run.append(id)
+            } else {
+                if run.count > 2 { all.append(run) }
+                run = [id]
+            }
+        }
+        return run.count > 2 ? all + [run] : all
+    }
+
+    private func isOpen(_ burst: [Int]) -> Bool {
+        let left = burst.filter { !photos[$0].rejected }
+        return left.count > 1 && left.contains { photos[$0].markState.isEmpty }
+    }
+
+    private func countOpenBursts() { openBurstCount = runs(in: Array(photos.indices)).filter(isOpen).count }
+
     /// The burst of the photo in front of you, for the screens: reads what changes it, so they redraw.
     var currentBurst: [Int] {
         _ = (revision, metaDone)                        // marks, and capture times still arriving
@@ -603,12 +632,12 @@ final class Library {
     }
 
     /// Keeps this shot and rejects the rest of its burst, as one step to undo. Shots already marked are left alone.
-    /// Stays on the photo, so it can be given a color next.
+    /// Stays on the photo, so it can be given a color next. With `openBursts` on, goes to the next burst instead.
     func keepFromBurst(_ id: Int) {
         let others = rejectable(keeping: id)
         guard !others.isEmpty else { return }
         marksDidChange(culling.keep(id, rejecting: others, in: &photos).changed)        // no message: the strip shows it
-        setSelection([id], cursor: id)          // that shot alone: the whole burst may have been selected in the grid
+        if posByID[id] != nil { setSelection([id], cursor: id) }       // that shot alone: the whole burst may have been selected in the grid
     }
 
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
@@ -642,6 +671,12 @@ final class Library {
         guard !ids.isEmpty else { return }
         recount()
         revision += 1
+        if filter.openBursts, openBurstCount == 0, let done = cursorID {
+            clearFilters()          // the last burst is decided: back to all photos, on this one
+            setSelection([done], cursor: done)
+            flash("Every burst is decided")
+            return
+        }
         if filter.isActive { rebuildVisible(preserveCursor: true) } else { grid?.libraryItemsChanged(ids) }
     }
 
@@ -649,14 +684,14 @@ final class Library {
 
     func toggleColorFilter(_ label: ColorLabel) {
         var f = filter
-        f.onlyLabeled = false; f.onlyUnlabeled = false
+        f.onlyLabeled = false; f.onlyUnlabeled = false; f.openBursts = false
         if f.colors.contains(label) { f.colors.remove(label) } else { f.colors.insert(label) }
         setFilter(f)
     }
 
     func toggleLabeledOnly() {
         var f = filter
-        f.colors = []; f.onlyUnlabeled = false
+        f.colors = []; f.onlyUnlabeled = false; f.openBursts = false
         f.onlyLabeled.toggle()
         setFilter(f)
         flash(f.onlyLabeled ? "Showing labeled photos only" : "Showing all photos")
@@ -665,10 +700,18 @@ final class Library {
     /// The photos you did *not* label — what's left to review or clear off the card.
     func toggleUnlabeledOnly() {
         var f = filter
-        f.colors = []; f.onlyLabeled = false
+        f.colors = []; f.onlyLabeled = false; f.openBursts = false
         f.onlyUnlabeled.toggle()
         setFilter(f)
         flash(f.onlyUnlabeled ? "Showing unlabeled photos only" : "Showing all photos")
+    }
+
+    /// A to-do list of bursts: keep a shot and its burst leaves the list, which brings up the next one.
+    func toggleOpenBursts() {
+        var f = PhotoFilter()
+        f.openBursts = !filter.openBursts
+        setFilter(f)
+        flash(f.openBursts ? "Showing bursts to decide" : "Showing all photos")
     }
 
     func toggleAdvance() {

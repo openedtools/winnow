@@ -110,4 +110,50 @@ final class BurstTests: TempDirTestCase {
         XCTAssertEqual(lib.selection.count, 1)
         XCTAssertFalse(lib.photos.contains(where: \.rejected))
     }
+
+    // MARK: the bursts still to decide
+
+    /// Photo 0, a burst (1-3), photo 4, a burst (5-8), photo 9.
+    private func twoBursts() -> Library {
+        let lib = library([0, 10, 10, 11, 20, 30, 30, 31, 31, 50])
+        lib.recount()
+        lib.toggleOpenBursts()
+        return lib
+    }
+
+    func testBurstsToDecideShowsOnlyBurstsAndKeepingOneBringsUpTheNext() {
+        let lib = twoBursts()
+        XCTAssertEqual(lib.openBurstCount, 2)
+        XCTAssertEqual(lib.visible, [1, 2, 3, 5, 6, 7, 8])
+        XCTAssertFalse(lib.filter.offersDeleteShown)
+        lib.setSelection([3], cursor: 3)
+        lib.keepFromBurst(3)
+        XCTAssertEqual(lib.visible, [5, 6, 7, 8])
+        XCTAssertEqual(lib.cursorID, 5, "the first shot of the next burst, not one in its middle")
+        XCTAssertEqual(lib.selection, [5])
+        lib.undo()
+        XCTAssertEqual(lib.cursorID, 3)
+        XCTAssertEqual(lib.openBurstCount, 2)
+    }
+
+    func testDecidingTheLastBurstGoesBackToAllPhotosOnTheKeptShot() {
+        let lib = twoBursts()
+        lib.setSelection([1], cursor: 1); lib.keepFromBurst(1)
+        lib.setSelection([7], cursor: 7); lib.keepFromBurst(7)
+        XCTAssertFalse(lib.filter.isActive)
+        XCTAssertEqual(lib.visibleCount, 10)
+        XCTAssertEqual(lib.selection, [7])
+        XCTAssertEqual(lib.photos.filter(\.rejected).map(\.id), [2, 3, 5, 6, 8])
+    }
+
+    func testABurstWithEveryShotMarkedOrOnlyOneLeftIsDecided() {
+        let lib = twoBursts()
+        lib.toggleOpenBursts()
+        lib.setSelection([1, 2, 3], cursor: 1); lib.setLabel(.green)
+        XCTAssertEqual(lib.openBurstCount, 1)
+        lib.setSelection([5, 6], cursor: 5); lib.toggleReject()
+        XCTAssertEqual(lib.openBurstCount, 1, "two shots are left to choose from")
+        lib.setSelection([7], cursor: 7); lib.toggleReject()
+        XCTAssertEqual(lib.openBurstCount, 0)
+    }
 }
