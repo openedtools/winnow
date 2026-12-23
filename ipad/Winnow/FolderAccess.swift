@@ -103,7 +103,9 @@ final class GridSignals: GridEventSink {
     private(set) var scrollTarget: ScrollRequest?
     @ObservationIgnored private var itemsPending = false
 
-    func libraryReloaded() { reloads += 1 }
+    /// Also every item: a delete hands the same numbers out to other photos, and a cell that kept its number would go
+    /// on showing the photo that had it before. The next delete would then take one the person never saw.
+    func libraryReloaded() { reloads += 1; items += 1 }
 
     func libraryItemsChanged(_ ids: [Int]) {
         guard !itemsPending else { return }
