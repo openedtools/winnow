@@ -8,6 +8,12 @@ struct Picks: Equatable {
         if let first { toggle(first) }
     }
 
+    /// Starts with everything from `start` to `id`, both included; just `id` when there is no start on screen.
+    init(from start: Int?, to id: Int, in shown: [Int]) {
+        last = start
+        extend(to: id, in: shown)
+    }
+
     mutating func toggle(_ id: Int) {
         if ids.remove(id) == nil { ids.insert(id) }
         last = id

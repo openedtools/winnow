@@ -14,6 +14,9 @@ struct LibraryView: View {
     @State private var copying = false
     /// Photos picked to label or copy together; nil when not selecting.
     @State private var picks: Picks?
+    /// The white frame is where the person put it, with the arrow keys or by opening a photo. It sits on the first photo
+    /// by itself, and a Shift-click must not select from a place nobody chose.
+    @State private var framePlaced = false
     /// Marks made over Wi-Fi for photos in this folder, until they are added or turned down.
     @State private var wifiMarks: [URL: MarkState] = [:]
     private let tips = TipGuide.shared
@@ -34,9 +37,10 @@ struct LibraryView: View {
                         Label("Nothing matches", systemImage: "line.3.horizontal.decrease.circle")
                     } actions: { Button("Show All") { lib.clearFilters() } }
                 } else {
-                    PhotoGrid(lib: lib, signals: signals, size: $size, picks: $picks, covered: viewing, delete: canDelete ? { deleter.ask($0, in: lib) } : nil) { id in
+                    PhotoGrid(lib: lib, signals: signals, size: $size, picks: $picks, framePlaced: $framePlaced, covered: viewing, delete: canDelete ? { deleter.ask($0, in: lib) } : nil) { id in
                         lib.setSelection([id], cursor: id, scroll: false)
                         viewing = true
+                        framePlaced = true
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {        // below the last row, never over it
                         if picks == nil, !wifiMarks.isEmpty {
@@ -120,11 +124,17 @@ struct LibraryView: View {
             .task(id: lib.isScanning) { await findWiFiMarks() }
             // A filter can hide picked photos, and re-reading the folder renumbers them all.
             .onChange(of: signals.reloads) { picks?.keep(lib.visible) }
-            .onChange(of: lib.isScanning) { picks = nil }
-            .onChange(of: deleter.busy) { picks = nil }          // deleting renumbers the photos
+            .onChange(of: lib.isScanning) { picks = nil; framePlaced = false }
+            .onChange(of: deleter.busy) {
+                picks = nil                                       // deleting renumbers the photos
+                if !viewing { framePlaced = false }
+            }
+            .onChange(of: lib.sort) { framePlaced = false }
             .onChange(of: picks == nil) { _, none in selecting = !none }
             .onChange(of: lib.labeledCount) { old, new in if new > old { tips.handle(.labeled(total: new)) } }
-            .onChange(of: lib.filter) { _, f in if f.onlyLabeled || !f.colors.isEmpty { tips.handle(.showedLabeledOnly) } }
+            .onChange(of: lib.filter) { _, f in
+                framePlaced = false
+                if f.onlyLabeled || !f.colors.isEmpty { tips.handle(.showedLabeledOnly) } }
         }
     }
 
@@ -147,6 +157,7 @@ struct LibraryView: View {
         return VStack(spacing: 0) {
             MarkBar(lib: lib, marks: .shared(by: ids.map { lib.photos[$0].markState })) {
                 lib.setSelection(Set(ids), cursor: ids.first, scroll: false)
+                framePlaced = false
             }
             .disabled(ids.isEmpty)
             .opacity(ids.isEmpty ? 0.4 : 1)
@@ -301,6 +312,7 @@ struct PhotoGrid: View {
     let signals: GridSignals
     @Binding var size: ThumbSize
     @Binding var picks: Picks?
+    @Binding var framePlaced: Bool
     /// The viewer is on top: it owns the preview queue, so cells ask for big pictures again once it closes.
     let covered: Bool
     /// Asks, then deletes; nil while photos are being copied.
@@ -361,7 +373,7 @@ struct PhotoGrid: View {
                 .background {
                     if !covered {
                         KeyboardKeys(lib: lib, inGrid: true, delete: delete, toggle: { if let c = lib.cursorID { open(c) } },
-                                     stopSelecting: picks == nil ? nil : { picks = nil })
+                                     stopSelecting: picks == nil ? nil : { picks = nil }, arrowed: { framePlaced = true })
                     }
                 }
             }
@@ -370,7 +382,7 @@ struct PhotoGrid: View {
 
     private func tapped(_ id: Int) {
         let shift = ShiftClicks.take()
-        if picks == nil { if shift { picks = Picks(id) } else { open(id) } }
+        if picks == nil { if shift { picks = Picks(from: framePlaced ? lib.cursorID : nil, to: id, in: lib.visible) } else { open(id) } }
         else if shift { picks?.extend(to: id, in: lib.visible) } else { picks?.toggle(id) }
     }
 

@@ -13,7 +13,7 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X or \` (left of 1) rejects,
   Z zooms, F and U filter. Zoomed in, keys keep the zoom and the spot from photo to photo.
 - **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), or with a keyboard Shift-click the
-  first and Shift-click the last, then a color, stars, reject,
+  first and Shift-click the last. If you moved to a photo with the arrows or opened it, one Shift-click selects from there. Then a color, stars, reject,
   *Delete* or Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.
 - **Filter** by labeled, color or stars. The viewer shows shutter speed, aperture, ISO and focal length.
 - **First-run tips:** the Mac's three (`TipGuide`), worded for touch. *Options ▸ Show Tips Again* repeats them.
