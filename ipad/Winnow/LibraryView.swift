@@ -274,7 +274,8 @@ struct PhotoGrid: View {
 
     var body: some View {
         let _ = signals.reloads
-        let _ = signals.selection
+        // Under the open photo the grid stays still: redrawing and scrolling it on every swipe made the swipe stutter.
+        let _ = covered ? 0 : signals.selection
         let ids = lib.visible
         GeometryReader { geo in
             let count = size.columns(in: geo.size.width)
@@ -283,7 +284,7 @@ struct PhotoGrid: View {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ThumbSize.gap), count: count), spacing: ThumbSize.gap) {
                         ForEach(ids, id: \.self) { id in
-                            ThumbCell(lib: lib, signals: signals, id: id, current: picks == nil && id == lib.cursorID, picked: picks.map { $0.ids.contains(id) },
+                            ThumbCell(lib: lib, signals: signals, id: id, current: !covered && picks == nil && id == lib.cursorID, picked: picks.map { $0.ids.contains(id) },
                                       width: cell, covered: covered)
                                 .id(id)
                                 .onTapGesture { if picks != nil { picks?.toggle(id) } else { open(id) } }
@@ -307,9 +308,18 @@ struct PhotoGrid: View {
                 }
                 .simultaneousGesture(pinch)
                 .onChange(of: signals.scrollTarget) { _, target in
-                    if let target { withAnimation { proxy.scrollTo(target.id, anchor: .center) } }
+                    if let target, !covered { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(target.id) } }
+                }
+                .onChange(of: covered) { _, covered in
+                    if !covered, let c = lib.cursorID { proxy.scrollTo(c) }      // back where the culling got to
                 }
                 .onAppear { if let c = lib.cursorID { proxy.scrollTo(c, anchor: .center) } }
+                .onChange(of: count, initial: true) { lib.columns = count }        // what up and down arrows move by
+                .background {
+                    if !covered, picks == nil {
+                        KeyboardKeys(lib: lib, inGrid: true) { if let c = lib.cursorID { open(c) } }
+                    }
+                }
             }
         }
     }

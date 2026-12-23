@@ -24,3 +24,13 @@ enum ZoomMath {
         return CGSize(width: px - (px - offset.width) * new / old, height: py - (py - offset.height) * new / old)
     }
 }
+
+enum SwipeMath {
+    /// Which photo a finished swipe goes to: 1 for the next, -1 for the one before, 0 to stay. `flick` is where the
+    /// finger's speed would carry it, so a short quick swipe counts and one pulled back at the end does not.
+    static func step(moved: CGFloat, flick: CGFloat, width: CGFloat) -> Int {
+        let enough = min(width * 0.25, 160)
+        guard abs(flick) > enough, (flick < 0) == (moved < 0) else { return 0 }
+        return flick < 0 ? 1 : -1
+    }
+}

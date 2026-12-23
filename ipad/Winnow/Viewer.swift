@@ -12,17 +12,20 @@ struct Viewer: View {
 
     @Environment(\.verticalSizeClass) private var heightClass
     @State private var copying = false
-    @State private var image: CGImage?
+    /// The photo on screen and the two on each side of it, by path: a swipe always has the next one ready to show.
+    @State private var pictures: [URL: CGImage] = [:]
     @State private var full: CGImage?
     private enum Detail { case notAsked, loading, unavailable }
     /// The real pixels, needed once zoomed in on the quick picture.
     @State private var detail = Detail.notAsked
-    @State private var unreadable = false
+    @State private var unreadable: Set<URL> = []
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var baseOffset: CGSize = .zero
-    @State private var swipe: CGSize = .zero
+    @State private var swipe = Swipe()
+    /// Goes back to false by itself, also when iOS cuts a swipe short and never says it ended.
+    @GestureState private var touching = false
     @State private var viewSize: CGSize = .zero
     /// The color buttons stay up while zoomed and cover this much of the bottom.
     @State private var barHeight: CGFloat = 0
@@ -30,18 +33,21 @@ struct Viewer: View {
     /// How far the finger had moved when a pinch let go: a drag carries on from there instead of jumping.
     @State private var dragSkip: CGSize?
 
+    private var image: CGImage? { lib.currentPhoto.flatMap { pictures[$0.url] } }
+
     var body: some View {
         let _ = lib.revision
         let photo = lib.currentPhoto
         ZStack {
             Color.black.ignoresSafeArea()
-            picture
+            pages
             VStack(spacing: 0) {
                 topBar(photo)
                 Spacer()
                 MarkBar(lib: lib, marks: photo?.markState)
                     .background { GeometryReader { bar in Color.clear.onChange(of: bar.size.height + bar.safeAreaInsets.bottom, initial: true) { _, h in barHeight = h } } }
             }
+            .animation(nil, value: photo?.url)       // only the photos slide; the name and marks just change
         }
         .overlay(alignment: .top) {
             if detail != .notAsked, scale > 1.01 {
@@ -57,43 +63,46 @@ struct Viewer: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: detail)
-        .background { KeyboardKeys(lib: lib, close: close, zoom: { toggleZoom() }) }
+        .background { KeyboardKeys(lib: lib, toggle: close, zoom: { toggleZoom() }) }
         .sheet(isPresented: $copying) {
             if let id = lib.cursorID { CopySheet(lib: lib, access: access, outbox: outbox, ids: [id]) }
         }
-        .task(id: photo?.url) { load(photo) }
+        .onChange(of: photo?.url, initial: true) { load(photo) }
         .statusBarHidden()
     }
 
     // MARK: The picture
 
-    private var picture: some View {
+    private var pages: some View {
         GeometryReader { geo in
-            ZStack {
-                if let shown = full ?? image {
-                    Image(decorative: shown, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(scale)
-                        .offset(x: offset.width + swipe.width, y: offset.height + max(0, swipe.height))
-                } else if unreadable {
-                    ContentUnavailableView("This photo can't be opened", systemImage: "exclamationmark.triangle",
-                                           description: Text("The file may be damaged, or the card was removed."))
-                } else {
-                    ProgressView()
+            PhotoPages(pages: nearby, swipe: swipe, width: geo.size.width, scale: scale, offset: offset)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .contentShape(Rectangle())
+                .gesture(drag)
+                .simultaneousGesture(magnify)
+                .onTapGesture(count: 2) { spot in toggleZoom(at: spot) }
+                .onChange(of: geo.size, initial: true) { _, size in
+                    viewSize = size
+                    offset = clamped(offset); baseOffset = offset
                 }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .contentShape(Rectangle())
-            .gesture(drag)
-            .simultaneousGesture(magnify)
-            .onTapGesture(count: 2) { spot in toggleZoom(at: spot) }
-            .onChange(of: geo.size, initial: true) { _, size in
-                viewSize = size
-                offset = clamped(offset); baseOffset = offset
-            }
+                .onChange(of: touching) { _, on in
+                    if !on, swipe.offset != .zero { withAnimation(Self.slide) { swipe.offset = .zero } }
+                }
         }
         .ignoresSafeArea()
+    }
+
+    private static let slide = Animation.interactiveSpring(response: 0.3, dampingFraction: 0.95)
+
+    /// Two on each side, so a second quick swipe never catches the photo that is still sliding away.
+    private var nearby: [PhotoPages.Page] {
+        guard let here = lib.cursorID.flatMap({ lib.position(of: $0) }) else { return [] }
+        return (max(0, here - 2)...min(lib.visible.count - 1, here + 2)).compactMap { n in
+            let id = lib.visible[n]
+            guard lib.photos.indices.contains(id) else { return nil }
+            let url = lib.photos[id].url
+            return .init(url: url, step: n - here, image: (n == here ? full : nil) ?? pictures[url], unreadable: unreadable.contains(url))
+        }
     }
 
     /// Never past the photo's own edges.
@@ -105,6 +114,7 @@ struct Viewer: View {
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 12)
+            .updating($touching) { _, on, _ in on = true }
             .onChanged { value in
                 if pinching { dragSkip = value.translation; return }
                 if scale > 1.01 {
@@ -112,25 +122,36 @@ struct Viewer: View {
                     offset = clamped(CGSize(width: baseOffset.width + value.translation.width - skip.width,
                                             height: baseOffset.height + value.translation.height - skip.height))
                 } else if dragSkip == nil {
-                    swipe = value.translation
+                    var t = Transaction()
+                    t.tracksVelocity = true                  // so the slide carries on at the finger's speed
+                    withTransaction(t) { swipe.follow(value.translation, canMove: canMove) }
                 }
             }
             .onEnded { value in
                 let pinched = pinching || dragSkip != nil          // two fingers never turn the page
                 dragSkip = nil
+                let sideways = swipe.sideways
+                swipe.sideways = nil
                 if scale > 1.01 || pinched { baseOffset = offset; return }
                 let t = value.translation, flick = value.predictedEndTranslation
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) { swipe = .zero }
-                if t.height > 140 || flick.height > 400, abs(t.height) > abs(t.width) { close(); return }
-                if t.width < -70 || flick.width < -300 { lib.moveCursor(by: 1) }
-                else if t.width > 70 || flick.width > 300 { lib.moveCursor(by: -1) }
+                let step = sideways == true ? SwipeMath.step(moved: t.width, flick: flick.width, width: viewSize.width) : 0
+                withAnimation(Self.slide) {
+                    swipe.offset = .zero
+                    if step != 0 { lib.moveCursor(by: step) }
+                }
+                if sideways == false, t.height > 140 || flick.height > 400 { close() }
             }
+    }
+
+    private func canMove(_ step: Int) -> Bool {
+        guard let here = lib.cursorID.flatMap({ lib.position(of: $0) }) else { return false }
+        return lib.visible.indices.contains(here + step)
     }
 
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                if !pinching { pinching = true; swipe = .zero; baseOffset = offset }
+                if !pinching { pinching = true; swipe.offset = .zero; swipe.sideways = nil; baseOffset = offset }
                 scale = min(max(baseScale * value.magnification, 1), 8)
                 offset = clamped(ZoomMath.offset(zoomingAt: value.startLocation, from: baseScale, baseOffset, to: scale, view: viewSize))
                 if scale > 1.3 { loadFull() }
@@ -162,26 +183,33 @@ struct Viewer: View {
         resetZoom()
         full = nil
         detail = .notAsked
-        unreadable = false
-        guard let photo else { image = nil; return }
-        // The right photo at once, soft for a moment if only its small picture is ready. With neither, the old picture
-        // stays until the new one arrives, so swiping never flashes black.
-        let ready = ImagePipeline.shared.cachedPreview(photo) ?? ImagePipeline.shared.cachedThumbnail(photo)
-        if let ready { image = ready }
-        ImagePipeline.shared.loadPreview(photo, priority: Priority.current) { img in
-            DispatchQueue.main.async {
-                guard lib.currentPhoto?.url == photo.url else { return }
-                if let img { image = img }
-                // Never leave the last photo up under this one's name: it would get this one's label.
-                else if ready == nil { image = nil; unreadable = true }
+        guard let photo else { pictures = [:]; return }
+        let near = [photo] + lib.neighborIDs(radius: 2).filter(lib.photos.indices.contains).map { lib.photos[$0] }
+        let urls = Set(near.map(\.url))
+        unreadable.formIntersection(urls)
+        // The right photos at once, soft for a moment where only the small picture is ready.
+        var ready = pictures.filter { urls.contains($0.key) }
+        for p in near {
+            if let sharp = ImagePipeline.shared.cachedPreview(p) { ready[p.url] = sharp }
+            else if ready[p.url] == nil { ready[p.url] = ImagePipeline.shared.cachedThumbnail(p) }
+        }
+        pictures = ready
+        // Swiping fast leaves photos behind: their decodes must not hold up the one on screen.
+        ImagePipeline.shared.cancelPreviews(except: Set(near.map(\.url.path)))
+        for p in near {
+            ImagePipeline.shared.loadPreview(p, priority: p.url == photo.url ? Priority.current : Priority.neighbor) { img in
+                DispatchQueue.main.async {
+                    guard isNear(p.url) else { return }
+                    if let img { pictures[p.url] = img; unreadable.remove(p.url) }
+                    else if pictures[p.url] == nil { unreadable.insert(p.url) }
+                }
             }
         }
-        let near = lib.neighborIDs(radius: 2).filter(lib.photos.indices.contains)
-        // Swiping fast leaves photos behind: their decodes must not hold up the one on screen.
-        ImagePipeline.shared.cancelPreviews(except: Set(near.map { lib.photos[$0].url.path } + [photo.url.path]))
-        for id in near {
-            ImagePipeline.shared.loadPreview(lib.photos[id], priority: Priority.neighbor) { _ in }
-        }
+    }
+
+    /// Still on screen or one of its neighbors, now that its picture has arrived.
+    private func isNear(_ url: URL) -> Bool {
+        lib.currentPhoto?.url == url || lib.neighborIDs(radius: 2).contains { lib.photos.indices.contains($0) && lib.photos[$0].url == url }
     }
 
     private func loadFull() {
@@ -250,13 +278,77 @@ struct Viewer: View {
     }
 }
 
-/// A hardware keyboard's keys, as hidden buttons with shortcuts: these work without the viewer holding keyboard
-/// focus, which on iPad would also swallow the first touch. 1–8 label, 0 clears, X rejects, arrows move,
-/// F and U filter, Z zooms, Space or Esc goes back to the grid.
+/// How far a finger has pulled the photo. Its own object, so following the finger redraws only the photos.
+@Observable
+final class Swipe {
+    var offset: CGSize = .zero
+    /// Which way this drag goes, settled by its first movement; nil between drags.
+    @ObservationIgnored var sideways: Bool?
+
+    func follow(_ moved: CGSize, canMove: (Int) -> Bool) {
+        let across = sideways ?? (abs(moved.width) >= abs(moved.height))
+        sideways = across
+        // Past the first or last photo it gives only a little, so the end can be felt.
+        let free = canMove(moved.width < 0 ? 1 : -1)
+        offset = across ? CGSize(width: free ? moved.width : moved.width * 0.25, height: 0)
+                        : CGSize(width: 0, height: max(0, moved.height))
+    }
+}
+
+/// The photo with its neighbors beside it, like a strip that slides. Each keeps its own picture as it moves.
+private struct PhotoPages: View {
+    struct Page: Identifiable {
+        let url: URL
+        /// 0 for the photo on screen, 1 for the next.
+        let step: Int
+        let image: CGImage?
+        let unreadable: Bool
+        var id: URL { url }
+    }
+
+    let pages: [Page]
+    let swipe: Swipe
+    let width: CGFloat
+    let scale: CGFloat
+    let offset: CGSize
+
+    var body: some View {
+        ZStack {
+            ForEach(pages) { page in
+                let here = page.step == 0
+                picture(page)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaleEffect(here ? scale : 1)
+                    .offset(x: CGFloat(page.step) * (width + 24) + swipe.offset.width + (here ? offset.width : 0),
+                            y: here ? offset.height + swipe.offset.height : 0)
+                    .accessibilityHidden(!here)
+                    .transition(.identity)
+            }
+        }
+    }
+
+    @ViewBuilder private func picture(_ page: Page) -> some View {
+        if let image = page.image {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+        } else if page.unreadable {
+            ContentUnavailableView("This photo can't be opened", systemImage: "exclamationmark.triangle",
+                                   description: Text("The file may be damaged, or the card was removed."))
+        } else {
+            ProgressView()
+        }
+    }
+}
+
+/// A hardware keyboard's keys, as hidden buttons with shortcuts: these work without the photos holding keyboard
+/// focus, which on iPad would also swallow the first touch. 1–8 label, 0 clears, X rejects, F and U filter.
+/// On one photo, arrows go to the next or the one before, Z zooms, Space or Esc goes back to the grid.
+/// In the grid, arrows move the white frame in all four directions, and Space or Return opens that photo.
 struct KeyboardKeys: View {
     let lib: Library
-    let close: () -> Void
-    let zoom: () -> Void
+    var inGrid = false
+    /// Between the grid and the one photo: opens it from the grid, goes back from the photo.
+    let toggle: () -> Void
+    var zoom: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -267,13 +359,17 @@ struct KeyboardKeys: View {
             key(KeyEquivalent("x")) { lib.toggleReject() }
             key(KeyEquivalent("f")) { lib.toggleLabeledOnly() }
             key(KeyEquivalent("u")) { lib.toggleUnlabeledOnly() }
-            key(KeyEquivalent("z")) { zoom() }
             key(.rightArrow) { lib.moveCursor(by: 1) }
-            key(.downArrow) { lib.moveCursor(by: 1) }
             key(.leftArrow) { lib.moveCursor(by: -1) }
-            key(.upArrow) { lib.moveCursor(by: -1) }
-            key(.space) { close() }
-            key(.escape) { close() }
+            key(.downArrow) { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }
+            key(.upArrow) { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } }
+            key(.space, toggle)
+            if inGrid {
+                key(.return, toggle)
+            } else {
+                key(.escape, toggle)
+                key(KeyEquivalent("z"), zoom)
+            }
         }
         .opacity(0)
         .allowsHitTesting(false)
