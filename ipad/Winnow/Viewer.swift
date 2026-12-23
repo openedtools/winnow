@@ -18,6 +18,8 @@ struct Viewer: View {
     @State private var full: CGImage?
     /// The photo `load` last ran for.
     @State private var shown: URL?
+    /// A key is moving on from this photo: the next one keeps the zoom and the spot, as on the Mac.
+    @State private var comparing = false
     private enum Detail { case notAsked, loading, unavailable }
     /// The real pixels, needed once zoomed in on the quick picture.
     @State private var detail = Detail.notAsked
@@ -50,7 +52,7 @@ struct Viewer: View {
                 VStack(spacing: 0) {
                     // An iPhone on its side has no height to spare for it.
                     if heightClass != .compact, let id = lib.cursorID, !burst.isEmpty { BurstStrip(lib: lib, ids: burst, current: id) }
-                    MarkBar(lib: lib, marks: photo?.markState)
+                    MarkBar(lib: lib, marks: photo?.markState, prepare: { comparing = false })
                 }
                     .background { GeometryReader { bar in Color.clear.onChange(of: bar.size.height + bar.safeAreaInsets.bottom, initial: true) { _, h in barHeight = h } } }
             }
@@ -70,7 +72,7 @@ struct Viewer: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: detail)
-        .background { KeyboardKeys(lib: lib, delete: canDelete ? { deleter.ask($0, in: lib) } : nil, toggle: close, zoom: { toggleZoom() }) }
+        .background { KeyboardKeys(lib: lib, delete: canDelete ? { deleter.ask($0, in: lib) } : nil, toggle: close, zoom: { toggleZoom() }, moving: { comparing = true }) }
         .sheet(isPresented: $copying) {
             if let id = lib.cursorID { CopySheet(lib: lib, access: access, outbox: outbox, ids: [id]) }
         }
@@ -190,8 +192,10 @@ struct Viewer: View {
     }
 
     private func load(_ photo: Photo?) {
-        // Going through a burst zoomed in stays on the same spot, to compare the same eyes shot by shot.
-        let compares = scale > 1.01 && burst.contains { lib.photos[$0].url == shown }
+        // Going through a burst zoomed in, or from photo to photo with keys, stays on the same spot, to compare the
+        // same eyes shot by shot.
+        let compares = scale > 1.01 && (comparing || burst.contains { lib.photos[$0].url == shown })
+        comparing = false
         if !compares { resetZoom() }
         shown = photo?.url
         full = nil
@@ -207,6 +211,7 @@ struct Viewer: View {
             else if ready[p.url] == nil { ready[p.url] = ImagePipeline.shared.cachedThumbnail(p) }
         }
         pictures = ready
+        if compares, image != nil { offset = clamped(offset); baseOffset = offset }        // it may have another shape
         // Swiping fast leaves photos behind: their decodes must not hold up the one on screen.
         ImagePipeline.shared.cancelPreviews(except: Set(near.map(\.url.path)))
         for p in near {
@@ -375,23 +380,25 @@ struct KeyboardKeys: View {
     /// Between the grid and the one photo: opens it from the grid, goes back from the photo.
     let toggle: () -> Void
     var zoom: () -> Void = {}
+    /// Runs before a key that may go to another photo.
+    var moving: () -> Void = {}
 
     var body: some View {
         ZStack {
             ForEach(ColorLabel.allCases) { label in
-                key(KeyEquivalent(Character("\(label.rawValue)"))) { lib.setLabel(label) }
+                key(KeyEquivalent(Character("\(label.rawValue)"))) { moving(); lib.setLabel(label) }
             }
             key(KeyEquivalent("0")) { lib.setLabel(nil, toggle: false) }
-            key(KeyEquivalent("x")) { lib.toggleReject() }
+            key(KeyEquivalent("x")) { moving(); lib.toggleReject() }
             key(KeyEquivalent("f")) { lib.toggleLabeledOnly() }
             key(KeyEquivalent("u")) { lib.toggleUnlabeledOnly() }
-            key(.rightArrow) { lib.moveCursor(by: 1) }
-            key(.leftArrow) { lib.moveCursor(by: -1) }
-            key(.downArrow) { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }
-            key(.upArrow) { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } }
+            key(.rightArrow) { move(1) }
+            key(.leftArrow) { move(-1) }
+            key(.downArrow) { if inGrid { lib.moveRow(1) } else { move(1) } }
+            key(.upArrow) { if inGrid { lib.moveRow(-1) } else { move(-1) } }
             key(.space, toggle)
-            KeyCatcher([UIKeyCommand.inputRightArrow: { lib.moveCursor(by: 1) }, UIKeyCommand.inputLeftArrow: { lib.moveCursor(by: -1) },
-                        UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { lib.moveCursor(by: 1) } }, UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { lib.moveCursor(by: -1) } },
+            KeyCatcher([UIKeyCommand.inputRightArrow: { move(1) }, UIKeyCommand.inputLeftArrow: { move(-1) },
+                        UIKeyCommand.inputDownArrow: { if inGrid { lib.moveRow(1) } else { move(1) } }, UIKeyCommand.inputUpArrow: { if inGrid { lib.moveRow(-1) } else { move(-1) } },
                         " ": toggle, inGrid ? "\r" : UIKeyCommand.inputEscape: toggle])
             key(.delete, modifiers: .command) { delete?(lib.photosForDeletion) }
             if inGrid {
@@ -404,6 +411,11 @@ struct KeyboardKeys: View {
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func move(_ step: Int) {
+        moving()
+        lib.moveCursor(by: step)
     }
 
     private func key(_ k: KeyEquivalent, modifiers: EventModifiers = [], _ action: @escaping () -> Void) -> some View {
