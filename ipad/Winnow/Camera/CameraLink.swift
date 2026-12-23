@@ -2,34 +2,6 @@ import Foundation
 import ImageIO
 import Network
 
-/// One photo the camera offers over Wi-Fi.
-struct CameraPhoto: Identifiable, Hashable {
-    let id: String              // the camera's object id
-    let title: String           // file name, such as DSC01234.JPG
-    let date: Date?
-    let dateText: String?       // the date as the camera wrote it
-    let original: Rendition?    // the photo as shot; Sony cameras leave this out for RAW
-    let preview: Rendition?     // the largest smaller JPEG (about 2 megapixels)
-    let thumbnail: URL?
-
-    struct Rendition: Hashable {
-        let url: URL
-        let size: Int64?
-        let mime: String
-    }
-
-    /// What a download fetches: the original when the camera offers it, else its biggest preview.
-    var best: Rendition? { original ?? preview }
-
-    func rendition(_ size: CameraDownloadSize) -> Rendition? { size == .smaller ? preview ?? original : best }
-    var isPreviewOnly: Bool { original == nil && preview != nil }
-}
-
-/// What to bring over: the photo as shot, or the camera's own smaller JPEG, which leaves the big file on the camera.
-enum CameraDownloadSize: String {
-    case full, smaller
-}
-
 enum CameraError: LocalizedError {
     case notFound
     case noContentDirectory
@@ -166,47 +138,17 @@ final class CameraLink {
 
     /// Every photo the camera offers. "Select on This Device" puts the chosen shots under PushRoot; "Select on
     /// Smartphone" shares the whole card under PhotoRoot. Folders (by date) are walked into.
-    func listPhotos(progress: @escaping (Int) -> Void) async throws -> [CameraPhoto] {
+    func listPhotos(progress: @escaping (Int) -> Void) async throws -> CameraListing {
         guard let info else { throw CameraError.notFound }
         await transfer("X_TransferStart", body: "")
-        var photos: [CameraPhoto] = []
-        for root in ["PushRoot", "PhotoRoot"] {
-            do {
-                try await walk(root, depth: 0, into: &photos, at: info.contentDirectory, progress: progress)
-            } catch {
-                note("Browse \(root) failed: \(error.localizedDescription)")
-            }
-            if !photos.isEmpty { note("Using \(root): \(photos.count) photos"); break }
+        return try await CameraListing.read(roots: ["PushRoot", "PhotoRoot"], progress: progress, note: note) { id, start in
+            try await self.browse(id, start: start, count: 100, at: info.contentDirectory)
         }
-        // Newest first, like a camera's own playback.
-        return photos.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
     private var loggedSample = false
 
-    private func walk(_ id: String, depth: Int, into photos: inout [CameraPhoto], at control: URL,
-                      progress: @escaping (Int) -> Void) async throws {
-        var start = 0
-        while true {
-            let page = try await browse(id, start: start, count: 100, at: control)
-            for folder in page.folders where depth < 5 {
-                try await walk(folder, depth: depth + 1, into: &photos, at: control, progress: progress)
-            }
-            photos += page.photos
-            progress(photos.count)
-            start += page.returned
-            if page.returned == 0 || start >= page.total { break }
-        }
-    }
-
-    struct BrowsePage {
-        var folders: [String] = []
-        var photos: [CameraPhoto] = []
-        var returned = 0
-        var total = 0
-    }
-
-    private func browse(_ id: String, start: Int, count: Int, at control: URL) async throws -> BrowsePage {
+    private func browse(_ id: String, start: Int, count: Int, at control: URL) async throws -> CameraPage {
         let body = """
         <?xml version="1.0" encoding="utf-8"?>\
         <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">\
@@ -227,7 +169,7 @@ final class CameraLink {
             note(String(decoding: data.prefix(1500), as: UTF8.self))
             throw CameraError.badAnswer("Browse \(id): status \(status)")
         }
-        guard let page = Self.parseBrowse(data, base: control) else {
+        guard let page = CameraPage.parse(data, base: control) else {
             note(String(decoding: data.prefix(3000), as: UTF8.self))
             throw CameraError.badAnswer("Browse \(id): unreadable")
         }
@@ -237,79 +179,6 @@ final class CameraLink {
         }
         note("  \(page.folders.count) folders, \(page.photos.count) photos (of \(page.total))")
         return page
-    }
-
-    /// Reads a Browse answer. Its `Result` holds a second XML document (DIDL-Lite), escaped inside the first.
-    static func parseBrowse(_ data: Data, base: URL) -> BrowsePage? {
-        guard let soap = XMLNode.parse(data), let resultNode = soap.first("Result") else { return nil }
-        var page = BrowsePage()
-        page.returned = Int(soap.first("NumberReturned")?.trimmedText ?? "") ?? 0
-        page.total = Int(soap.first("TotalMatches")?.trimmedText ?? "") ?? 0
-        let didlText = resultNode.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if didlText.isEmpty { return page }
-        guard let didl = XMLNode.parse(didlText) else { return nil }
-        for node in didl.first("DIDL-Lite")?.children ?? didl.children {
-            switch node.name {
-            case "container":
-                if let id = node.attr("id") { page.folders.append(id) }
-            case "item":
-                if let photo = photo(from: node, base: base) { page.photos.append(photo) }
-            default: break
-            }
-        }
-        return page
-    }
-
-    static func photo(from item: XMLNode, base: URL) -> CameraPhoto? {
-        guard let id = item.attr("id") else { return nil }
-        let cls = item.child("class")?.trimmedText ?? ""
-        var original: CameraPhoto.Rendition?
-        var preview: CameraPhoto.Rendition?
-        var previewRank = -1
-        var thumb: URL?
-        var thumbRank = -1
-        for res in item.children where res.name == "res" {
-            guard let url = URL(string: res.trimmedText, relativeTo: base)?.absoluteURL else { continue }
-            let info = res.attr("protocolInfo") ?? ""
-            let fields = info.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-            let mime = fields.count > 2 ? fields[2].lowercased() : ""
-            let extra = fields.count > 3 ? fields[3].uppercased() : ""
-            let size = res.attr("size").flatMap { Int64($0) }
-            let rendition = CameraPhoto.Rendition(url: url, size: size, mime: mime)
-            if extra.contains("JPEG_TN") || extra.contains("PNG_TN") {
-                if thumbRank < 2 { thumb = url; thumbRank = 2 }
-            } else if extra.contains("JPEG_SM") {
-                if thumbRank < 1 { thumb = url; thumbRank = 1 }
-                if previewRank < 1 { preview = rendition; previewRank = 1 }
-            } else if extra.contains("JPEG_MED") {
-                if previewRank < 2 { preview = rendition; previewRank = 2 }
-            } else if extra.contains("JPEG_LRG") {
-                if previewRank < 3 { preview = rendition; previewRank = 3 }
-            } else if mime.hasPrefix("image/") {
-                original = rendition
-            }
-        }
-        // Only photos: the a7 II's movies, if it ever lists any, are left out.
-        guard cls.contains("imageItem") || original != nil || preview != nil else { return nil }
-        let title = item.child("title")?.trimmedText ?? id
-        let date = item.child("date").flatMap { parseDate($0.trimmedText) }
-        return CameraPhoto(id: id, title: title, date: date, dateText: item.child("date")?.trimmedText,
-                           original: original, preview: preview, thumbnail: thumb)
-    }
-
-    /// Camera dates are local time, usually with no zone ("2026-12-19T10:01:00"); read those in the iPad's zone.
-    static func parseDate(_ text: String) -> Date? {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: text) { return d }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
-        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"] {
-            f.dateFormat = format
-            if let d = f.date(from: text) { return d }
-        }
-        return nil
     }
 
     // MARK: - Downloading

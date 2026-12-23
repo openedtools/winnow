@@ -46,13 +46,16 @@ each one with the usual colors, stars or Reject. A color or stars picks the phot
 brings the photo as shot; *Smaller, faster* brings the camera's own ~2 MP JPEG. *Download*, and they open like a
 card: same grid, labels and Copy.
 
-How it works (`Winnow/Camera/`):
+How it works (`Winnow/Camera/`, with the reading of lists and naming of files in `Sources/WinnowCore/CameraCatalog.swift`,
+where `swift test` covers it):
 - In that mode the camera is its own Wi-Fi network and a UPnP media server, the kind a smart TV reads from.
   Winnow fetches its description (`http://192.168.122.1:64321/DmsDesc.xml`, with fallbacks), then asks its
   ContentDirectory service to *Browse* `PushRoot` (shots picked on the camera) or `PhotoRoot` (the whole card),
   walking into date folders and paging through the list.
 - Each photo comes in several sizes: a thumbnail (for the picker grid), a ~2 MP preview, and the original. Winnow
   downloads the original when the camera offers it, else the largest preview.
+- When the camera goes away partway through the list, Winnow keeps what came, says some photos are missing and offers
+  *Try Again*. A folder it can't read costs only that folder. A download stops after two photos in a row get no answer.
 - Marks made before a download are kept on the device by `CameraMarks` (`camera-marks.json`), saved at every tap, so a
   dropped connection loses nothing: reconnecting brings them back and picks the keepers not yet downloaded. A
   download gives each file its marks, sidecar included. The card itself is never written to or deleted from.

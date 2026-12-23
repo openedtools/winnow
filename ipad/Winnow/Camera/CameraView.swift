@@ -61,6 +61,8 @@ final class CameraSession {
         }
     }
     var photos: [CameraPhoto] = []
+    /// Part of the list didn't come through, so the camera holds more than is shown.
+    private(set) var listIncomplete = false
     var selected: Set<String> = []
     var cameraName = ""
     var logText = ""
@@ -121,7 +123,8 @@ final class CameraSession {
                 let found = try await link.listPhotos { n in Task { @MainActor in
                     if case .listing = self.phase { self.phase = .listing(n) }
                 } }
-                take(found)
+                take(found.photos)
+                listIncomplete = !found.complete
                 closeViewer()
                 phase = .ready
             } catch is CancellationError {
@@ -228,7 +231,7 @@ final class CameraSession {
         phase = .downloading(done: 0, total: chosen.count)
         job = Task {
             let fm = FileManager.default
-            var failed = 0, got = 0
+            var failed = 0, got = 0, unanswered = 0
             do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
                 phase = .failed("Winnow couldn't make a folder for the photos: \(error.localizedDescription)")
                 return
@@ -237,11 +240,11 @@ final class CameraSession {
                 if Task.isCancelled { break }
                 guard let rendition = photo.rendition(size) else { continue }
                 do {
-                    var (target, isNew) = Self.target(for: photo, rendition, in: folder)
+                    var (target, isNew) = CameraFiles.target(for: photo, rendition, in: folder)
                     if isNew {
                         let temp = try await link.download(rendition)
                         // With no size from the camera (RAW previews), only the bytes can tell a repeat.
-                        if rendition.size == nil, let same = Self.alreadyHave(temp, like: target, in: folder) {
+                        if rendition.size == nil, let same = CameraFiles.alreadyHave(temp, like: target, in: folder) {
                             try? fm.removeItem(at: temp)
                             (target, isNew) = (same, false)
                         } else {
@@ -252,6 +255,7 @@ final class CameraSession {
                         }
                     }
                     got += 1
+                    unanswered = 0
                     // The photo is here either way; without its label file, Winnow still has its own record.
                     do { try saved.carry(key(photo), to: target, isNew: isNew) } catch {
                         link.note("Marks of \(photo.title) not written: \(error.localizedDescription)")
@@ -260,6 +264,14 @@ final class CameraSession {
                     if Task.isCancelled { break }
                     failed += 1
                     link.note("Download \(photo.title) failed: \(error.localizedDescription)")
+                    // Twice in a row without an answer: the camera is off or its Wi-Fi is gone. Waiting out the time
+                    // limit for every photo left could take an hour.
+                    unanswered = error is URLError ? unanswered + 1 : 0
+                    if unanswered == 2 {
+                        failed += chosen.count - n - 1
+                        link.note("The camera stopped answering; \(chosen.count - n - 1) photos not tried")
+                        break
+                    }
                 }
                 phase = .downloading(done: n + 1, total: chosen.count)
             }
@@ -271,41 +283,6 @@ final class CameraSession {
                 phase = .failed("None of the photos came through. Check the camera is still in Send to Smartphone and on the same Wi-Fi, then try again.")
             }
         }
-    }
-
-    /// Where a photo goes, and whether it still has to be fetched: the very same photo may already be there.
-    static func target(for photo: CameraPhoto, _ rendition: CameraPhoto.Rendition, in folder: URL) -> (URL, isNew: Bool) {
-        let fm = FileManager.default
-        var name = (photo.title as NSString).lastPathComponent
-        if name.isEmpty { name = "photo.jpg" }
-        // The smaller copy is always a JPEG, also of a RAW: give it a .JPG name so it isn't mistaken for the original.
-        if rendition != photo.original, !["jpg", "jpeg"].contains((name as NSString).pathExtension.lowercased()) {
-            name = ((name as NSString).deletingPathExtension) + ".JPG"
-        }
-        let stem = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var candidate = folder.appendingPathComponent(name)
-        var n = 2
-        while fm.fileExists(atPath: candidate.path) {
-            let have = (try? fm.attributesOfItem(atPath: candidate.path)[.size] as? Int64) ?? -1
-            if let size = rendition.size, have == size { return (candidate, false) }
-            candidate = folder.appendingPathComponent("\(stem) \(n).\(ext)")
-            n += 1
-        }
-        return (candidate, true)
-    }
-
-    /// The file with the same name stem (DSC01234.JPG, DSC01234 2.JPG, …) that already holds exactly these bytes.
-    static func alreadyHave(_ temp: URL, like target: URL, in folder: URL) -> URL? {
-        let fm = FileManager.default
-        let stem = target.deletingPathExtension().lastPathComponent
-        let base = stem.replacingOccurrences(of: #" \d+$"#, with: "", options: .regularExpression)
-        let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.first { name in
-            let s = (name as NSString).deletingPathExtension
-            guard s == base || s.hasPrefix(base + " ") else { return false }
-            return fm.contentsEqual(atPath: folder.appendingPathComponent(name).path, andPath: temp.path)
-        }.map(folder.appendingPathComponent)
     }
 
     func stop() { job?.cancel() }
@@ -519,6 +496,15 @@ private struct CameraGrid: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.top, 12)
+            }
+            if session.listIncomplete {
+                HStack(alignment: .top, spacing: 12) {
+                    Label("The camera stopped partway, so some of its photos are missing here.", systemImage: "exclamationmark.triangle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Try Again") { session.connect() }
+                }
+                .font(.callout).foregroundStyle(.orange)
+                .padding(.horizontal, 16).padding(.top, 12)
             }
             if session.previewOnlyCount > 0 {
                 Label("\(session.previewOnlyCount) of these are RAW photos. The camera sends them only as smaller JPEG previews; for the RAW files, use a card reader.",
