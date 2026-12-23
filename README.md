@@ -41,6 +41,7 @@ so the first launch asks you to confirm:
 | **Auto-advance** | After you label a photo Winnow jumps to the next. Toggle it with the *Auto-advance* chip in the filter bar or `A`. |
 | **Export…** | Copy the shown or selected photos to a folder with progress, size verification, skip-if-already-there and safe renaming. Each file appears only once it is complete, so a pulled card or a full disk never leaves a half-written photo; the copy stops with one plain reason, and running it again finishes the rest. |
 | **Loupe** | `Space`/`E` for a full-window view, `Z` for true 100%, arrow keys to move, neighbors pre-loaded. |
+| **Bursts** | Three or more shots taken within a second of each other show as a strip under the loupe. Zoom stays on the same spot from shot to shot; `K` keeps the one you like and rejects the unmarked rest, in one undo. (Mac, iPhone and iPad.) |
 | **RAW + JPEG pairs** | Shot RAW+JPEG? They appear as one photo and travel together. |
 | **Multi-select** | Click, ⇧-click, ⌘-click, rubber-band, ⌘A. Labels apply to the whole selection. |
 | **Undo / redo** | `⌘Z` / `⇧⌘Z` for every label, rating and reject. |
@@ -55,6 +56,7 @@ so the first launch asks you to confirm:
 | `0` or `-` | Clear label |
 | `⌥1`–`⌥5`, `⌥0` | Star rating, clear rating |
 | `X` or `⌫` | Reject / un-reject |
+| `K` | In the loupe: keep this shot of a burst, reject the rest |
 | `⇧1`–`⇧8` | Filter by color (combine several) |
 | `⇧0` | Clear all filters |
 | `F` | Show labeled photos only |
@@ -140,7 +142,7 @@ Tests/WinnowTests/
 Contributions welcome. Things on the wish list:
 
 - Filmstrip in the loupe, side-by-side compare / survey mode
-- Burst and near-duplicate grouping
+- Burst strip on Windows; near-duplicate grouping
 - Sharpness / focus-peaking overlay and blink detection
 - Rename / ingest with templates, IPTC captioning and keywords
 - Tethered folder watching for live shoots

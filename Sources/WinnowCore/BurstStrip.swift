@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The other shots of the same moment, under the big photo: tap one to see it, then keep the best and reject the rest.
 struct BurstStrip: View {
+    static let height: CGFloat = 104
     let lib: Library
     let ids: [Int]
     let current: Int
@@ -18,6 +19,10 @@ struct BurstStrip: View {
                 Button("Keep This, Reject \(others)") { lib.keepFromBurst(current) }
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .buttonStyle(.bordered).tint(.white)
+                    #if os(iOS)
+                    .keyboardShortcut("k", modifiers: [])        // on the Mac, KeyRouter has it
+                    #endif
+                    .help("Reject the shots of this burst you haven't marked (K)")
                     .opacity(others > 0 ? 1 : 0).disabled(others == 0).accessibilityHidden(others == 0)
             }
             ScrollViewReader { scroll in
@@ -35,7 +40,7 @@ struct BurstStrip: View {
                 .onChange(of: current, initial: true) { _, id in scroll.scrollTo(id, anchor: .center) }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, 14).frame(height: Self.height)
         .frame(maxWidth: 700)
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.9))

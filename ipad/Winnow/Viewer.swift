@@ -75,15 +75,11 @@ struct Viewer: View {
             if let id = lib.cursorID { CopySheet(lib: lib, access: access, outbox: outbox, ids: [id]) }
         }
         .onChange(of: photo?.url, initial: true) { load(photo) }
-        .onAppear { lib.skipsRejectedBurst = true }
         .statusBarHidden()
     }
 
     /// The shots taken with this one. Capture times arrive while the folder loads, so this follows `metaDone`.
-    private var burst: [Int] {
-        let _ = (lib.revision, lib.metaDone)
-        return lib.cursorID.map { lib.burst(around: $0) } ?? []
-    }
+    private var burst: [Int] { lib.currentBurst }
 
     // MARK: The picture
 
@@ -369,7 +365,7 @@ private struct PhotoPages: View {
 /// A hardware keyboard's keys, as hidden buttons with shortcuts: these work without the photos holding keyboard
 /// focus, which on iPad would also swallow the first touch. 1–8 label, 0 clears, X rejects, F and U filter.
 /// On one photo, arrows go to the next or the one before, Z zooms, Space or Esc goes back to the grid.
-/// Command-Delete asks to delete the photo, as on the Mac.
+/// K keeps this shot of a burst and rejects the rest (on the strip's button). Command-Delete asks to delete the photo, as on the Mac.
 /// In the grid, arrows move the white frame in all four directions, and Space or Return opens that photo.
 struct KeyboardKeys: View {
     let lib: Library

@@ -55,16 +55,14 @@ final class BurstTests: TempDirTestCase {
     func testAColorThenMovesPastTheRejectedRest() {
         let lib = library([10, 10, 11, 11, 50], advance: true)
         lib.setSelection([1], cursor: 1)
-        lib.skipsRejectedBurst = true
         lib.keepFromBurst(1)
         lib.setLabel(.green)
         XCTAssertEqual(lib.cursorID, 4)
         XCTAssertEqual(lib.photos[1].label, .green)
     }
 
-    func testWithoutTheSwitchAMarkMovesToTheNextPhotoAsBefore() {
+    func testAMarkMovesToTheNextShotWhenTheRestIsNotRejected() {
         let lib = library([10, 10, 11, 11, 50], advance: true)
-        lib.keepFromBurst(0)
         lib.setLabel(.green)
         XCTAssertEqual(lib.cursorID, 1)
     }

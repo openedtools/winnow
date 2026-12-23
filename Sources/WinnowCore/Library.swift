@@ -87,8 +87,6 @@ final class Library {
     var cursorID: Int?
     /// Bumped whenever the cursor photo's data changes (labels, metadata) so the inspector refreshes.
     var revision = 0
-    /// After a mark, move past the rest of the burst when it is already rejected. On for iPhone and iPad.
-    @ObservationIgnored var skipsRejectedBurst = false
     var labelCounts: [ColorLabel: Int] = [:]
     var labeledCount = 0
     var rejectedCount = 0
@@ -601,10 +599,9 @@ final class Library {
         // position: the next one now sits in the same place.
         guard cursor == marked, let p = posByID[cursor] else { return }
         var step = 1
-        if skipsRejectedBurst {
-            let mates = Set(burst(around: cursor))
-            while p + step < visible.count, mates.contains(visible[p + step]), photos[visible[p + step]].rejected { step += 1 }
-        }
+        // Past the rest of a burst when it has already been rejected.
+        let mates = Set(burst(around: cursor))
+        while p + step < visible.count, mates.contains(visible[p + step]), photos[visible[p + step]].rejected { step += 1 }
         if p + step < visible.count { moveCursor(by: step) }
     }
 
@@ -623,6 +620,12 @@ final class Library {
         while joined(first - 1, first) { first -= 1 }
         while joined(last, last + 1) { last += 1 }
         return last - first >= 2 ? Array(visible[first...last]) : []
+    }
+
+    /// The burst of the photo in front of you, for the screens: reads what changes it, so they redraw.
+    var currentBurst: [Int] {
+        _ = (revision, metaDone)                        // marks, and capture times still arriving
+        return cursorID.map { burst(around: $0) } ?? []
     }
 
     /// The shots `keepFromBurst` would reject: the ones nobody has marked yet.
