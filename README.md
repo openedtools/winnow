@@ -31,7 +31,7 @@ download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET)
 |---|---|
 | **Instant RAW previews** | Uses the camera's embedded JPEG (via ImageIO), ~15–20 ms per frame. Sony ARW, Canon CR2/CR3, Nikon NEF, Fujifilm RAF, Olympus ORF, Panasonic RW2, Adobe DNG and more — anything macOS can read. |
 | **Color labels on the number keys** | `1`–`8` = Red, Orange, Yellow, Green, Blue, Purple, Pink, Gray. Press again to clear. Works on the keypad too. |
-| **Stars and rejects** | `⌥1`–`⌥5` rate, `X` rejects. |
+| **Stars and rejects** | `⌥1`–`⌥5` rate, `X` or `` ` `` (left of `1`) rejects. A color or stars takes a reject back. |
 | **Filter to what you kept** | `F` shows only labeled photos, `U` shows only the *unlabeled* ones (what's left to review or clear off the card). `⇧1`–`⇧8` filter by color. Counts per color on the filter bar. Once a photo has stars, a menu there shows only that many stars and up. |
 | **Drag out** | Drag any selection from the grid into Finder, Lightroom, Capture One… or onto a folder in Winnow's own sidebar. Files are always *copied*. Paired JPEGs and sidecars come along. |
 | **Folder sidebar** | A Finder-style tree (Home, Desktop, Pictures, mounted cards and drives). Click a folder to cull it; drop photos on a folder to copy them there; right-click for *New Folder…*. `⌃⌘S` hides it. |
@@ -53,7 +53,7 @@ download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET)
 | `1`–`8` | Set color label (press again to clear) |
 | `0` or `-` | Clear label |
 | `⌥1`–`⌥5`, `⌥0` | Star rating, clear rating |
-| `X` or `⌫` | Reject / un-reject |
+| `` ` ``, `X` or `⌫` | Reject / un-reject |
 | `K` | In the loupe: keep this shot of a burst, reject the rest |
 | `⇧1`–`⇧8` | Filter by color (combine several) |
 | `⇧0` | Clear all filters |

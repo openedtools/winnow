@@ -149,12 +149,13 @@ public readonly record struct PhotoFilter(
     bool OnlyUnlabeled = false,
     int MinRating = 0,
     bool HideRejected = false,
-    string? FileType = null)
+    string? FileType = null,
+    bool OnlyRejected = false)
 {
     /// <summary><see cref="FileType"/> value meaning "any RAW format".</summary>
     public const string AnyRaw = "RAW";
 
-    public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected || FileType is not null;
+    public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected || OnlyRejected || FileType is not null;
 
     /// <summary>Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.</summary>
     public bool OffersDeleteShown => OnlyUnlabeled && MinRating == 0;
@@ -181,6 +182,7 @@ public readonly record struct PhotoFilter(
     {
         if (!TypeMatches(p)) return false;
         if (HideRejected && p.Rejected) return false;
+        if (OnlyRejected && !p.Rejected) return false;
         if (p.Rating < MinRating) return false;
         if (ColorMask != 0) return p.Label is { } l && HasColor(l);
         if (OnlyLabeled && p.Label is null) return false;

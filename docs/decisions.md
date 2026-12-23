@@ -6,11 +6,20 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: Shift-click selects a range on iPhone and iPad
+Why: asked for by the owner, to delete many photos at once. A plain click opens a photo there, so the first Shift-click picks that photo and starts selecting, and the next one picks everything between. It never starts from the white frame: that could pick photos nobody meant, right before a delete. The photo library keeps picks by Photos' own ids, because places shift when the library changes. The Mac and Windows already had Shift-click.
+
+## 2026-12-23: A color takes a reject back, and rejects get their own filter
+Why: asked for by the owner. Stars already did it; a color means keeping just as much. The same color pressed on a rejected photo takes the reject back and leaves the color. *Rejected* shows only the rejects, and on iPhone and iPad the button to delete them all sits under them. Same rule and filter on the Mac, Windows, iPhone and iPad.
+
+## 2026-12-23: ` rejects too, and X stays
+Why: the owner wanted reject beside the number keys. It is left of 1 on US keyboards; many others have § there, which works as well (not on Windows).
+
 ## 2026-12-23: On a card, keys keep the zoom from photo to photo
 Why: the owner compares neighbors before choosing, and those are not always a burst. The Mac always keeps it. A tapped color still starts the next photo whole outside a burst, since fingers can't swipe on while zoomed in.
 
 ## 2026-12-23: Arrow keys on iPad go through a UIKeyCommand that asks to go first
-Why: on a real iPad with a keyboard, left and right did nothing on a photo shown large, though the same SwiftUI shortcuts worked in the iPhone simulator. The likely cause is iPadOS using arrows to move its own focus; `wantsPriorityOverSystemBehavior` is UIKit's setting for that and SwiftUI has none. Not yet confirmed on an iPad. The Wi-Fi camera viewer uses it too.
+Why: on a real iPad with a keyboard, left and right did nothing on a photo shown large, though the same SwiftUI shortcuts worked in the iPhone simulator. The likely cause is iPadOS using arrows to move its own focus; `wantsPriorityOverSystemBehavior` is UIKit's setting for that and SwiftUI has none. Confirmed on a real iPad the same day. The Wi-Fi camera viewer uses it too.
 
 ## 2026-12-23: The photo library has the same keys as a card
 Why: asked for by the owner, to go back and forth between neighbors with a keyboard before choosing. The grid had no keys at all, and one photo had only left and right. The row rule for up and down moved to `GridMath`, shared with the Mac's grid. The Wi-Fi camera grid still has no arrow keys. Zoomed in, keys keep the zoom and the spot, as on the Mac, to compare the same detail; a tapped color or a swipe starts the next photo whole.

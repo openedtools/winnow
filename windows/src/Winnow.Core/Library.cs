@@ -603,11 +603,11 @@ public sealed class Library : INotifyPropertyChanged
     {
         var ids = TargetIds;
         if (ids.Count == 0) return;
-        bool allHave = label is not null && ids.All(i => Photos[i].Label == label);
+        bool allHave = label is not null && ids.All(i => Photos[i].Label == label && !Photos[i].Rejected);
         ColorLabel? next = toggle && allHave ? null : label;
         int? marked = CursorId;
         var mates = CurrentBurst;                                // before a filter takes the photo away
-        ApplyMarks(ids, photo => photo.Label = next);
+        ApplyMarks(ids, photo => { photo.Label = next; if (next is not null) photo.Rejected = false; });
         Flash(MarkMessage(next is { } l ? l.DisplayName() : "Label cleared", ids.Count));
         AdvanceIfWanted(marked, mates, ids.Count);
     }
@@ -748,6 +748,12 @@ public sealed class Library : INotifyPropertyChanged
         foreach (var id in ids) Persist(id);
         Recount();
         Revision++;
+        if (Filter.OnlyRejected && RejectedCount == 0 && CursorId is { } last)
+        {
+            ClearFilters();                                      // the last reject was taken back: all photos again, on this one
+            SetSelection(new[] { last }, last);
+            return;
+        }
         if (Filter.IsActive) RebuildVisible(preserveCursor: true);
         else ItemsChanged?.Invoke(ids);
     }
@@ -763,14 +769,14 @@ public sealed class Library : INotifyPropertyChanged
     // MARK: Filters
 
     public void ToggleColorFilter(ColorLabel label) =>
-        SetFilter((Filter with { OnlyLabeled = false, OnlyUnlabeled = false }).ToggleColor(label));
+        SetFilter((Filter with { OnlyLabeled = false, OnlyUnlabeled = false, OnlyRejected = false }).ToggleColor(label));
 
     /// <summary>Tells listeners photos were copied out (the export dialog and drags out call this).</summary>
     public void ReportCopied() => PhotosCopied?.Invoke();
 
     public void ToggleLabeledOnly()
     {
-        var f = Filter with { ColorMask = 0, OnlyUnlabeled = false };
+        var f = Filter with { ColorMask = 0, OnlyUnlabeled = false, OnlyRejected = false };
         f = f with { OnlyLabeled = !f.OnlyLabeled };
         SetFilter(f);
         Flash(f.OnlyLabeled ? "Showing labeled photos only" : "Showing all photos");
@@ -779,11 +785,21 @@ public sealed class Library : INotifyPropertyChanged
     /// <summary>The photos you did *not* label — what's left to review or clear off the card.</summary>
     public void ToggleUnlabeledOnly()
     {
-        var f = Filter with { ColorMask = 0, OnlyLabeled = false };
+        var f = Filter with { ColorMask = 0, OnlyLabeled = false, OnlyRejected = false };
         f = f with { OnlyUnlabeled = !f.OnlyUnlabeled };
         SetFilter(f);
         Flash(f.OnlyUnlabeled ? "Showing unlabeled photos only" : "Showing all photos");
     }
+
+    /// <summary>The rejects alone, to look them over before deleting them.</summary>
+    public void ToggleRejectedOnly()
+    {
+        var f = default(PhotoFilter) with { OnlyRejected = !Filter.OnlyRejected };
+        SetFilter(f);
+        Flash(f.OnlyRejected ? "Showing rejected photos only" : "Showing all photos");
+    }
+
+    public void ToggleHideRejected() => SetFilter(Filter with { OnlyRejected = false, HideRejected = !Filter.HideRejected });
 
     public void ToggleAdvance()
     {

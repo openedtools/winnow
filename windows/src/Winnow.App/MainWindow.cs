@@ -800,11 +800,11 @@ public sealed class MainWindow : Window
             case Key.Oem6: BumpThumbs(30); return true;
             case Key.OemPlus or Key.Add: BumpThumbs(30); return true;
         }
-        if (repeat) return key is Key.X or Key.K or Key.F or Key.U or Key.A or Key.E or Key.G or Key.Z or Key.I or Key.R or Key.OemMinus or Key.Subtract;
+        if (repeat) return key is Key.X or Key.Oem3 or Key.K or Key.F or Key.U or Key.A or Key.E or Key.G or Key.Z or Key.I or Key.R or Key.OemMinus or Key.Subtract;
 
         switch (key)
         {
-            case Key.X: lib.ToggleReject(); return true;
+            case Key.X or Key.Oem3: lib.ToggleReject(); return true;       // ` beside 1 on US keyboards
             case Key.K when lib.ViewMode == ViewMode.Loupe:                      // only where the burst is in view
                 if (lib.CursorId is { } kept) lib.KeepFromBurst(kept);
                 return true;

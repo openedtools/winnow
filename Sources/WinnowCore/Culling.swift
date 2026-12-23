@@ -32,11 +32,15 @@ final class Culling {
 
     // MARK: - Marking
 
-    /// `toggle`: a label that every one of these photos already has is taken off instead.
+    /// A color takes a reject back, as stars do. `toggle`: a label that every one of these photos already has is taken
+    /// off instead, unless one of them is rejected.
     func setLabel(_ label: ColorLabel?, toggle: Bool, on ids: [Int], in photos: inout [Photo]) -> Result {
-        let allHave = label != nil && ids.allSatisfy { photos[$0].label == label }
+        let allHave = label != nil && ids.allSatisfy { photos[$0].label == label && !photos[$0].rejected }
         let new = (toggle && allHave) ? nil : label
-        return apply(new.map { $0.name } ?? "Label cleared", to: ids, in: &photos) { $0.label = new }
+        return apply(new.map { $0.name } ?? "Label cleared", to: ids, in: &photos) {
+            $0.label = new
+            if new != nil { $0.rejected = false }
+        }
     }
 
     /// Rating a rejected photo takes the reject back. `toggle` works as for labels.

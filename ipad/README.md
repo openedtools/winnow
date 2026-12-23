@@ -10,10 +10,11 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   it; zoomed in, the same spot stays on screen, to compare focus. *Keep This, Reject N* rejects the others that have
   no marks yet (one Undo), and the next color you give moves past them. Not on an iPhone on its side: no room.
 - **Keyboard:** left and right arrows move between photos, on one photo and in the grid, where up and down move by a
-  row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X rejects,
+  row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X or \` (left of 1) rejects,
   Z zooms, F and U filter. Zoomed in, keys keep the zoom and the spot from photo to photo.
-- **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), then a color, stars, reject or
-  Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.
+- **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), or with a keyboard Shift-click the
+  first and Shift-click the last, then a color, stars, reject,
+  *Delete* or Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.
 - **Filter** by labeled, color or stars. The viewer shows shutter speed, aperture, ISO and focal length.
 - **First-run tips:** the Mac's three (`TipGuide`), worded for touch. *Options ▸ Show Tips Again* repeats them.
 - **Labels** go in XMP sidecars next to each photo on the card, so the Mac app, Lightroom and Bridge see them.
@@ -23,7 +24,8 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   (`photos-marks.json`), since Photos has no place for them. *Delete N Rejected* and the trash button go through iOS's
   own question, into Recently Deleted. RAW comes from the album iOS keeps (`smartAlbumRAW`): asking each photo for its
   file types is slow in a big library. A RAW and JPG shot together are one photo there, and go together.
-  Arrows, Space, Return, Esc, 1–8, X, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
+  *Select* and Shift-click work here too, to delete many at once.
+  Arrows, Space, Return, Esc, 1–8, X or \`, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
   spot from photo to photo, as on the Mac.
 - **Copy:** filter to your picks, then *Copy*. Choose the RAW files exactly as shot, or a JPG of each at 1080, 2048,
   3000 or 4096 pixels on the long side, or full size. They go to the device (Files ▸ On My iPhone or iPad ▸ Winnow)

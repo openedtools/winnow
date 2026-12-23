@@ -56,6 +56,7 @@ struct LibraryView: View {
                             text: job.state == .running ? "\(job.madeJPEGs ? "Making JPG" : "Copying") \(job.done) of \(job.total)…" : "Finishing…")
                 } else if let status = outbox.status { CopyBar(progress: outbox.progress, stop: { outbox.stop() }, text: status) }
                 else if picks != nil { pickBar }
+                else if lib.filter.onlyRejected, lib.rejectedCount > 0 { rejectBar }
                 else if narrow, lib.visibleCount > 0 {
                     PhoneBar(size: $size, count: lib.visibleCount, busy: outbox.busy, select: { picks = Picks() }) { copying = true }
                 }
@@ -168,6 +169,21 @@ struct LibraryView: View {
         }
     }
 
+    /// With only the rejects showing, deleting them is the next step.
+    private var rejectBar: some View {
+        VStack(spacing: 6) {
+            Button(role: .destructive) { deleter.askRejected(in: lib) } label: {
+                Label(lib.rejectedCount == 1 ? "Delete 1 Rejected…" : "Delete All \(lib.rejectedCount) Rejected…", systemImage: "trash").fontWeight(.semibold).monospacedDigit()
+                    .frame(maxWidth: 560)
+            }
+            .buttonStyle(.bordered).controlSize(.large).disabled(!canDelete)
+            Text("Winnow asks first. A color or stars takes a photo out of here.").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+    }
+
     /// Never while photos are being copied: a copy must not lose its originals halfway.
     private var canDelete: Bool { lib.copyJob == nil && !outbox.busy && !deleter.busy }
 
@@ -224,6 +240,9 @@ struct FilterChips: View {
                 if lib.openBurstCount > 0 || lib.filter.openBursts {
                     chip("Bursts \(lib.openBurstCount)", on: lib.filter.openBursts) { lib.toggleOpenBursts() }
                 }
+                if lib.rejectedCount > 0 || lib.filter.onlyRejected {
+                    chip("Rejected \(lib.rejectedCount)", on: lib.filter.onlyRejected) { lib.toggleRejectedOnly() }
+                }
                 Menu {
                     Picker("Stars", selection: Binding(get: { lib.filter.minRating }, set: { stars($0) })) {
                         Text("Any").tag(0)
@@ -251,10 +270,8 @@ struct FilterChips: View {
                         .buttonStyle(.plain)
                     }
                 }
-                if lib.rejectedCount > 0 {
-                    chip("Hide Rejected", on: lib.filter.hideRejected) {
-                        var f = lib.filter; f.hideRejected.toggle(); lib.setFilter(f)
-                    }
+                if lib.rejectedCount > 0, !lib.filter.onlyRejected {
+                    chip("Hide Rejected", on: lib.filter.hideRejected) { lib.toggleHideRejected() }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
@@ -309,7 +326,7 @@ struct PhotoGrid: View {
                             ThumbCell(lib: lib, signals: signals, id: id, current: !covered && picks == nil && id == lib.cursorID, picked: picks.map { $0.ids.contains(id) },
                                       width: cell, covered: covered)
                                 .id(id)
-                                .onTapGesture { if picks != nil { picks?.toggle(id) } else { open(id) } }
+                                .onTapGesture { tapped(id) }
                                 .accessibilityAddTraits(.isButton)
                                 .contextMenu {
                                     if picks != nil {
@@ -340,13 +357,21 @@ struct PhotoGrid: View {
                 }
                 .onAppear { if let c = lib.cursorID { proxy.scrollTo(c, anchor: .center) } }
                 .onChange(of: count, initial: true) { lib.columns = count }        // what up and down arrows move by
+                .background { if !covered { ShiftClicks() } }
                 .background {
-                    if !covered, picks == nil {
-                        KeyboardKeys(lib: lib, inGrid: true, delete: delete) { if let c = lib.cursorID { open(c) } }
+                    if !covered {
+                        KeyboardKeys(lib: lib, inGrid: true, delete: delete, toggle: { if let c = lib.cursorID { open(c) } },
+                                     stopSelecting: picks == nil ? nil : { picks = nil })
                     }
                 }
             }
         }
+    }
+
+    private func tapped(_ id: Int) {
+        let shift = ShiftClicks.take()
+        if picks == nil { if shift { picks = Picks(id) } else { open(id) } }
+        else if shift { picks?.extend(to: id, in: lib.visible) } else { picks?.toggle(id) }
     }
 
     /// Spread two fingers for bigger pictures, close them for more at once. One long pinch can go several steps.

@@ -118,7 +118,7 @@ struct ShortcutsSheet: View {
             ("1 – 8", "Color label (press again to clear)"),
             ("0  or  –", "Clear label"),
             ("⌥1 – ⌥5", "Star rating"),
-            ("X  or  ⌫", "Reject / un-reject"),
+            ("`  or  X  or  ⌫", "Reject / un-reject"),
             ("K", "Keep this shot of a burst, reject the rest (in the loupe)"),
             ("⌘Z  /  ⇧⌘Z", "Undo / redo"),
         ]),
