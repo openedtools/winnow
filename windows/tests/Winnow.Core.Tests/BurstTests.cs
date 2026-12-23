@@ -85,6 +85,42 @@ public class BurstTests : TempDirTests
         Assert.Equal(ColorLabel.Green, lib.Photos[1].Label);
     }
 
+    [Fact]
+    public void KeepingFromASelectedBurstLeavesOnlyTheKeptShotSelected()
+    {
+        var lib = At(false, 10, 10, 11, 11);
+        lib.SetSelection(new[] { 0, 1, 2, 3 }, 1);
+        lib.KeepFromBurst(1);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.Equal(new[] { 1 }, lib.Photos.Where(p => p.Label is not null).Select(p => p.Id));
+    }
+
+    [Theory]
+    [InlineData(new double[] { 10, 10, 11, 11, 50 })]
+    [InlineData(new double[] { 10, 10, 10, 50 })]
+    public void AColorMovesPastTheRejectedRestAlsoWhenAFilterHidesTheKeptShot(double[] seconds)
+    {
+        var lib = At(true, seconds.Select(s => (double?)s).ToArray());
+        lib.ToggleUnlabeledOnly();
+        lib.SetSelection(new[] { 1 }, 1);
+        lib.KeepFromBurst(1);
+        lib.SetLabel(ColorLabel.Green);
+        Assert.Equal(seconds.Length - 1, lib.CursorId);
+    }
+
+    [Fact]
+    public void UndoingAKeepWhileTheKeptShotIsHiddenSelectsOneShot()
+    {
+        var lib = At(false, 10, 10, 11, 11);
+        lib.SetSelection(new[] { 1 }, 1);
+        lib.SetLabel(ColorLabel.Green);
+        lib.KeepFromBurst(1);
+        lib.ToggleUnlabeledOnly();
+        lib.Undo();
+        Assert.Single(lib.Selection);
+        Assert.Empty(Rejected(lib));
+    }
+
     // MARK: staying on the same spot while zoomed
 
     [Fact]
@@ -93,6 +129,7 @@ public class BurstTests : TempDirTests
         double share = ZoomPan.Drag(0, -600, photo: 6000, view: 1200);
         Assert.Equal(-0.1, share, 6);
         Assert.Equal(0, ZoomPan.Clamp(share, photo: 480, view: 1200));     // the thumbnail is drawn in the middle...
+        Assert.Equal(-0.1, ZoomPan.Drag(share, 5, photo: 480, view: 1200));  // ...a stray drag doesn't lose it...
         Assert.Equal(-0.1, ZoomPan.Clamp(share, photo: 6000, view: 1200)); // ...and the photo comes back to the spot
     }
 

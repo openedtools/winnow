@@ -13,7 +13,8 @@ public static class ZoomPan
         return Math.Clamp(share, -most, most);
     }
 
-    /// <summary>The share after dragging by <paramref name="distance"/>, from what is really on screen.</summary>
+    /// <summary>The share after dragging by <paramref name="distance"/>, from what is really on screen. A picture that
+    /// fits has nowhere to go: the share is kept for the bigger copy still loading.</summary>
     public static double Drag(double share, double distance, double photo, double view) =>
-        photo <= 0 ? share : Clamp(Clamp(share, photo, view) + distance / photo, photo, view);
+        photo <= view ? share : Clamp(Clamp(share, photo, view) + distance / photo, photo, view);
 }

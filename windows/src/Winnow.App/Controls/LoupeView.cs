@@ -70,6 +70,9 @@ public sealed class LoupeView : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>Call when the grid takes over: the next zoom starts in the middle again.</summary>
+    public void Leave() => shownZoomed = false;
+
     private void OnPreview(Photo photo, BitmapSource? preview)
     {
         if (!ReferenceEquals(shown, photo)) return;

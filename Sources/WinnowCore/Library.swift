@@ -549,23 +549,22 @@ final class Library {
     private func mark(_ command: (_ ids: [Int], _ photos: inout [Photo]) -> Culling.Result) {
         let ids = targetIDs
         guard !ids.isEmpty else { return }
-        let marked = cursorID
+        let marked = cursorID, mates = currentBurst           // before a filter takes the photo away
         let result = command(ids, &photos)
         marksDidChange(result.changed)
         flash(result.message)
-        advanceIfWanted(from: marked, count: ids.count)
+        advanceIfWanted(from: marked, mates: mates, count: ids.count)
     }
 
-    private func advanceIfWanted(from marked: Int?, count: Int) {
-        guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID else { return }
-        // If a filter just removed this photo, the cursor already landed on the next one. Compare the photo, not its
-        // position: the next one now sits in the same place.
-        guard cursor == marked, let p = posByID[cursor] else { return }
-        var step = 1
+    private func advanceIfWanted(from marked: Int?, mates: [Int], count: Int) {
+        guard Pref.advanceAfterLabel, count == 1, let cursor = cursorID, let p = posByID[cursor] else { return }
+        // If a filter just removed this photo, the next one already sits in its place. Compare the photo, not its
+        // position.
+        var next = cursor == marked ? p + 1 : p
+        let rest = Set(mates)
         // Past the rest of a burst when it has already been rejected.
-        let mates = Set(burst(around: cursor))
-        while p + step < visible.count, mates.contains(visible[p + step]), photos[visible[p + step]].rejected { step += 1 }
-        if p + step < visible.count { moveCursor(by: step) }
+        while next < visible.count, rest.contains(visible[next]), photos[visible[next]].rejected { next += 1 }
+        if next != p, next < visible.count { moveCursor(by: next - p) }
     }
 
     // MARK: - Bursts
@@ -597,12 +596,19 @@ final class Library {
         return burst(around: id).filter { $0 != id && photos[$0].markState.isEmpty }
     }
 
+    /// Whether keeping the photo in front of you would reject anything, for the screens.
+    var canKeepFromBurst: Bool {
+        _ = (revision, metaDone)
+        return cursorID.map { !rejectable(keeping: $0).isEmpty } ?? false
+    }
+
     /// Keeps this shot and rejects the rest of its burst, as one step to undo. Shots already marked are left alone.
     /// Stays on the photo, so it can be given a color next.
     func keepFromBurst(_ id: Int) {
         let others = rejectable(keeping: id)
         guard !others.isEmpty else { return }
         marksDidChange(culling.keep(id, rejecting: others, in: &photos).changed)        // no message: the strip shows it
+        setSelection([id], cursor: id)          // that shot alone: the whole burst may have been selected in the grid
     }
 
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
@@ -623,6 +629,9 @@ final class Library {
         marksDidChange(result.changed)
         if let kept = result.kept, posByID[kept] != nil {
             setSelection([kept], cursor: kept)          // that shot alone, so the next mark can't hit the whole burst
+        } else if result.kept != nil {
+            // The kept shot is hidden by a filter: still never the whole burst.
+            if let first = result.changed.first(where: { posByID[$0] != nil }) { setSelection([first], cursor: first) }
         } else if let first = result.changed.first, posByID[first] != nil {
             setSelection(Set(result.changed.filter { posByID[$0] != nil }), cursor: first)
         }
