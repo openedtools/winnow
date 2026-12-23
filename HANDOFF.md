@@ -18,8 +18,10 @@ For the next person or coding agent picking up Winnow. The ground rules, build a
   checked before they count as safe; a pulled card closes at once and reopens when it is back, with its label
   writes kept (across quits too) until that very card returns; one read of each RAW for its thumbnail and capture
   time; a faster folder scan; deletes that remove the right photos; an O(log n) job scheduler; and shared test
-  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details. Next
-  structural step: issue #14 (one photo identity type, split `Library`).
+  cases in `Tests/SharedFixtures` that both test suites run. Each was red-teamed; see the PRs for details.
+  Structure (issue #14): `PhotoStamp` is the one photo identity, and on the Mac side `Library` (list, selection,
+  filter, sort) hands marks and undo to `Culling` and missing folders and pulled cards to `FolderPresence`. The
+  Windows `Library` is not split yet.
 - **Releases:** the Mac download is signed and notarized on the maintainer's Mac from v0.1.6 on; GitHub builds the
   Windows one, which is unsigned. Steps are in CONTRIBUTING.md. Publishing is the maintainer's call.
 
@@ -29,6 +31,7 @@ Done when each item is checked on real hardware, with the PR or note that checke
 what is wrong. Add an item when a change can only be compile-checked; remove it once verified.
 
 **macOS**
+- [ ] The *Stars* filter menu: appears once a photo is rated, and picking each choice.
 - [ ] The *Type* filter menu lists the right types and counts in a mixed RAW + JPEG folder.
 - [ ] Picking each *Sort* option from the toolbar menu.
 - [ ] A real drag from the grid resting on a closed sidebar folder springs it open, and resting near the edge
@@ -38,6 +41,26 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **A real card pulled mid-copy and mid-label** (#6, #7) on a physical card, not a disk image. Use a throwaway
   card, never one holding unbacked photos.
 
+- [ ] **Copy to Folder ▸ JPG** (mac-jpeg-copy PR): the job is unit-tested and the sheet was checked as a picture. By
+  hand: make JPGs of real RAWs, see the size, and that the sheet doesn't offer to clear the card afterward.
+
+**iPhone and iPad**
+- [ ] **Real camera RAWs on a real iPhone** (phone-culling PR): checked in the simulator with made-up DNG files only.
+  With a card of ARWs: thumbnails appear quickly, zooming in turns sharp, a 3000-pixel JPG really is 3000 pixels.
+- [ ] **Copying a few hundred JPGs on a real iPhone**: it stays awake until done, and doesn't run hot or get closed
+  by iOS for using too much memory.
+
+- [ ] **Save to Photos and Share with real camera RAWs** (phone-share PR): Photos took a made-up DNG in the simulator.
+  Try ARWs, a message, AirDrop, and the share sheet on an iPad.
+- [ ] **The light tap felt when marking** (phone-select PR): the simulator can't vibrate. Try it on an iPhone.
+- [ ] **Looking at camera photos large before choosing** (camera-viewer PR): checked against a stand-in camera only.
+  On a real one: how fast the large picture arrives while swiping, and what *Smaller, faster* really brings.
+- [ ] **Marking over Wi-Fi** (camera-marks PR): on a real camera, mark some photos, switch the camera off, reconnect:
+  the marks are back. Then download: each file opens with its color and stars.
+- [ ] **Wi-Fi marks on the card** (card-marks PR): mark photos over Wi-Fi, then open the same card in a reader. Winnow
+  should offer them. No offer means the camera's date or names don't match the files; the camera report shows both.
+- [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
+
 **Windows**
 - [ ] **First-run tips** (first-run-tips PR): only compile-checked and unit-tested on Windows. On a PC, with a
   fresh `settings.json`, open a folder: tip 1 shows; label 3 photos → tip 2; press F → tip 3; copy → gone.
@@ -45,11 +68,29 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **The v0.1.1 release zip, as downloaded.** Unzip `Winnow-0.1.1-Windows-x64.zip` from the draft release on a
   clean PC: SmartScreen warns (the app is unsigned), the app starts and opens a folder, and `Winnow.exe` →
   Properties → Details shows version 0.1.1. So far only its checksum has been checked.
+- [ ] **The *Stars* filter menu:** appears once a photo is rated, and picking each choice.
 - [ ] **A real touchpad swipe** in the grid and the loupe. Wheel scaling was checked with injected input only.
 - [ ] **100% display scaling.** Runs so far were at 125% and 150%.
 - [ ] **Everything from PRs #6 to #13** is unit-tested and compile-checked on a Mac only. On a PC: Copy to Folder
   (including a read-only photo, a full drive and a pulled card), pulling and reinserting a card while it is open
   (also under another drive letter), the thumbnail `.meta` files beside the cache, and a large folder's scan time.
+- [ ] **Copy to Folder as JPG** (windows-jpeg-copy PR): which picture is used, its size, the capture details and the
+  copy rules are unit-tested with a stand-in for the picture work; `Imaging/JpegRenderer.cs` and the dialog are only
+  compile-checked. On a PC, with copies of real photos:
+  - *RAW files* / *JPG* and the five sizes look right in the dialog, fit at 100% and 150% scaling, and are remembered
+    the next time and after a restart.
+  - Portrait photos (EXIF rotation 6 and 8), mirrored ones (2, 4, 5, 7) and upside down (3) come out upright, once.
+  - The long side has exactly the pixels asked for, and a 3:2 RAW's preview loses its thin black bars.
+  - Explorer ▸ Properties ▸ Details shows the date taken, camera, lens, exposure and place.
+  - Colors match the original for sRGB, for Adobe RGB set in the camera (no profile inside), and for a file with an
+    embedded profile such as Display P3.
+  - HEIC (with the HEIF extension), PNG and 16-bit TIFF photos convert; a portrait HEIC is not turned twice.
+  - Running the same copy twice says *already there* for every photo. This needs the Windows encoder to give the same
+    bytes each time.
+  - A few hundred large photos: time, memory, and *Stop*. A pulled card and a full drive stop with one reason.
+  - Afterwards it never offers to delete anything from the card.
+  - Choosing the originals' own folder through a mapped or `subst` drive letter is not recognized as the same folder.
+    Nothing is overwritten, but the JPGs would land beside the RAWs.
 - [ ] **Change-time cache key** is Mac only: on Windows, a metadata edit that keeps the modified time and size
   (exiftool -P) keeps the old cached capture time until Clear Cache.
 
@@ -88,7 +129,8 @@ against `main`. History only grows. The maintainer merges.
 
 ## Known gaps (not bugs)
 
-- Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW.
+- Windows has no LibRaw: 100% zoom of a RAW shows the embedded preview, not the developed RAW. *Copy as JPG* uses the
+  camera's paired JPEG or that preview, so a RAW without a big enough one comes out smaller; the result says how many.
 - On Windows, a RAW with no usable embedded JPEG shows a grey placeholder unless Microsoft's *Raw Image Extension*
   is installed; HEIC needs the *HEIF Image Extensions*.
 - Windows is dark theme only, with no installer. The Windows app isn't code-signed yet.

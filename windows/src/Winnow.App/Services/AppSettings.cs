@@ -18,6 +18,8 @@ public sealed class AppSettings : ILibrarySettings
         public bool SidebarVisible { get; set; } = true;
         public double SidebarWidth { get; set; } = 230;
         public List<string> Recents { get; set; } = new();
+        public bool CopyAsJpeg { get; set; }       // Copy to Folder: the last choice made
+        public int CopyJpegEdge { get; set; } = CopyFormat.DefaultEdge;     // 0 = the photo's own size
         public int TipStep { get; set; }            // first-run tips: 0 = first tip, 3 = done (TipGuide)
     }
 
@@ -43,6 +45,8 @@ public sealed class AppSettings : ILibrarySettings
     public bool IncludeSubfolders { get => data.IncludeSubfolders; set { data.IncludeSubfolders = value; Changed(); } }
     public bool InspectorVisible { get => data.InspectorVisible; set { data.InspectorVisible = value; Changed(); } }
     public bool SidebarVisible { get => data.SidebarVisible; set { data.SidebarVisible = value; Changed(); } }
+    public bool CopyAsJpeg { get => data.CopyAsJpeg; set { data.CopyAsJpeg = value; Changed(); } }
+    public int CopyJpegEdge { get => CopyFormat.KnownEdge(data.CopyJpegEdge); set { data.CopyJpegEdge = value; Changed(); } }
     public int TipStep { get => data.TipStep; set { data.TipStep = value; Changed(); } }
 
     public double SidebarWidth

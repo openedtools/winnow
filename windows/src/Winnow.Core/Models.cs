@@ -83,11 +83,9 @@ public sealed class Photo
     public string Fingerprint =>
         $"{Name}|{FileSize}|{new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
 
-    /// <summary>Which exact file this is: path, size and modified second. Unlike <see cref="Id"/> (a position that
-    /// shifts when photos are removed) it stays true across a wait, and unlike the path alone it tells two cards'
-    /// DSC00001.ARW apart.</summary>
-    public string Identity =>
-        $"{Path}|{FileSize}|{new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
+    /// <summary>Which exact file this is: path, size and modified second. See <see cref="PhotoStamp"/>.</summary>
+    public PhotoStamp Stamp =>
+        new(Path, FileSize, new DateTimeOffset(Modified.ToUniversalTime()).ToUnixTimeSeconds());
 
     public DateTime SortDate => Captured ?? Modified;
 
@@ -157,6 +155,13 @@ public readonly record struct PhotoFilter(
     public const string AnyRaw = "RAW";
 
     public bool IsActive => ColorMask != 0 || OnlyLabeled || OnlyUnlabeled || MinRating > 0 || HideRejected || FileType is not null;
+
+    /// <summary>Whether "Delete N…" (everything shown) is offered. Never with a star filter on: those are photos you chose to rate.</summary>
+    public bool OffersDeleteShown => OnlyUnlabeled && MinRating == 0;
+
+    /// <summary>The star filter in words: "Any Stars", "★★★ and up", "★★★★★".</summary>
+    public static string StarsTitle(int rating) =>
+        rating <= 0 ? "Any Stars" : new string('★', rating) + (rating < 5 ? " and up" : "");
 
     /// <summary>A photo's type as the filter sees it: its extension in capitals ("ARW", "JPG").</summary>
     public static string TypeOf(Photo p) => FileKinds.Ext(p.Path).ToUpperInvariant();

@@ -247,7 +247,7 @@ public sealed class Library : INotifyPropertyChanged
         CloseFolder();
         PulledFolder = path;
         PulledCursorName = cursorName;
-        PulledStamp = reference is null ? null : PhotoStamp.Of(reference);
+        PulledStamp = reference?.Stamp;
         PulledLabel = openedLabel;
         Flash($"“{VolumeName(root)}” was removed, so its photos were closed. Your labels are saved. Put it back in to carry on.", 8);
         return true;
@@ -704,7 +704,7 @@ public sealed class Library : INotifyPropertyChanged
         var p = Photos[id];
         marks.Set(p.MarkState, p.Fingerprint);
         if (settings.WriteSidecars)
-            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), PhotoStamp.Of(p), p.Label, p.Rating, p.Rejected);
+            sidecars.Enqueue(p.Sidecar ?? XmpSidecar.PathFor(p.Path), p.Stamp, p.Label, p.Rating, p.Rejected);
     }
 
     // MARK: Filters
@@ -789,15 +789,14 @@ public sealed class Library : INotifyPropertyChanged
     /// rejects off the card in one go".</summary>
     public List<Photo> RejectedPhotos() => Photos.Where(p => p.Rejected).ToList();
 
-    /// <summary>Remove photos from the list after their files are gone and re-pack ids.</summary>
     /// <summary>Remove photos from the list after their files are gone and re-pack ids. Matched by
-    /// <see cref="Photo.Identity"/>, not id: a delete finishes later, after another delete renumbered the photos or
+    /// <see cref="Photo.Stamp"/>, not id: a delete finishes later, after another delete renumbered the photos or
     /// another folder was opened.</summary>
-    public void RemovePhotos(ISet<string> deleted)
+    public void RemovePhotos(ISet<PhotoStamp> deleted)
     {
-        if (!Photos.Any(photo => deleted.Contains(photo.Identity))) return;
+        if (!Photos.Any(photo => deleted.Contains(photo.Stamp))) return;
         int oldPos = CursorId is { } c && posByID.TryGetValue(c, out var p) ? p : 0;
-        var survivors = Photos.Where(photo => !deleted.Contains(photo.Identity)).ToList();
+        var survivors = Photos.Where(photo => !deleted.Contains(photo.Stamp)).ToList();
         for (int i = 0; i < survivors.Count; i++) survivors[i].Id = i;
         Photos = survivors;
         undoStack.Clear(); redoStack.Clear();
@@ -829,7 +828,7 @@ public sealed class Library : INotifyPropertyChanged
         {
             try
             {
-                RemovePhotos(outcome.DeletedIdentities);
+                RemovePhotos(outcome.DeletedStamps);
                 var size = Format.Bytes(outcome.Bytes);
                 var verb = mode == DeleteMode.Trash ? "Moved to the Recycle Bin:" : "Deleted";
                 if (outcome.Failures.Count == 0)

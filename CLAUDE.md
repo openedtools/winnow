@@ -32,3 +32,7 @@ The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created when terms or decisions get settled. See `docs/agents/domain.md`.
+
+## Decisions
+
+Read the entries in `docs/decisions.md` that touch what you are changing. Before you finish, add any choice made or approach that failed: dated, why, and what not to retry.

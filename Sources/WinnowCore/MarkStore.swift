@@ -12,13 +12,19 @@ final class MarkStore {
     private let queue = DispatchQueue(label: "winnow.markstore", qos: .utility)
     private var saveScheduled = false
 
-    /// Tests point this at a temp directory so they never touch the user's real data.
+    /// Tests give each library its own store. This is the net under them: a test that reaches a shared store anyway
+    /// lands in a temp directory, never in the user's real data.
     static var directoryOverride: URL?
 
-    private init() {
-        let dir = Self.directoryOverride ?? FileManager.default
+    /// Where Winnow keeps its own records (marks.json, unwritten-sidecars.json).
+    static var defaultDirectory: URL {
+        directoryOverride ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Winnow", isDirectory: true)
+    }
+
+    init(directory: URL? = nil) {
+        let dir = directory ?? Self.defaultDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("marks.json")
         if let data = try? Data(contentsOf: fileURL),

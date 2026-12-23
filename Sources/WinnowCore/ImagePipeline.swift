@@ -33,8 +33,16 @@ final class ImagePipeline {
     static func decodeWorkers(cores: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
         min(12, max(4, cores))
     }
+    #if os(iOS)
+    /// As many pixels as the longest iPad screen has. Five previews (the photo and two either side) then fit in the
+    /// smaller cache below; at 4096 they would push each other out and every swipe would decode again.
+    static let previewPixels = 2800
+    #else
     static let previewPixels = 4096
+    #endif
 
+    /// Images and their jobs are keyed by `PhotoStamp.key` (path, size and modified second), not the path alone: a job
+    /// still running for card A's DSC00001.ARW must not hand its picture to card B's.
     private let thumbCache = NSCache<NSString, ImageBox>()
     private let previewCache = NSCache<NSString, ImageBox>()
     private let fullCache = NSCache<NSString, ImageBox>()
@@ -53,14 +61,22 @@ final class ImagePipeline {
     private let waitLock = NSLock()
     private let diskDir: URL
 
-    private init() {
+    /// - Parameter directory: where thumbnails are cached; the app's own cache folder unless a test says otherwise.
+    init(directory: URL? = nil) {
+        #if os(iOS)
+        // An iPad has far less memory to spare than a Mac, and iOS ends apps that use too much.
+        thumbCache.totalCostLimit = 120 * 1024 * 1024
+        previewCache.totalCostLimit = 160 * 1024 * 1024
+        fullCache.totalCostLimit = 200 * 1024 * 1024
+        #else
         thumbCache.totalCostLimit = 220 * 1024 * 1024
         previewCache.totalCostLimit = 400 * 1024 * 1024
         fullCache.totalCostLimit = 700 * 1024 * 1024
+        #endif
         fullCache.countLimit = 3
 
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        diskDir = caches.appendingPathComponent("Winnow/thumbs", isDirectory: true)
+        diskDir = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Winnow/thumbs", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
         DispatchQueue.global(qos: .utility).async { [diskDir] in Self.trimDiskCache(diskDir) }
     }
@@ -68,16 +84,16 @@ final class ImagePipeline {
     // MARK: - Thumbnails (grid)
 
     func cachedThumbnail(_ photo: Photo) -> CGImage? {
-        thumbCache.object(forKey: Self.memoryKey(photo))?.image
+        thumbCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadThumbnail(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "t|" + (Self.memoryKey(photo) as String)   // a job for another card's same path must not answer this one
-        if let hit = thumbCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "t|" + photo.stamp.key   // a job for another card's same path must not answer this one
+        if let hit = thumbCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
             let image = makeThumbnail(photo)
             if let image {
-                thumbCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                thumbCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -86,26 +102,26 @@ final class ImagePipeline {
     /// The capture time and size the thumbnail job found, if it has run for this photo.
     func cachedMeta(_ photo: Photo) -> PhotoMeta? {
         metaLock.lock(); defer { metaLock.unlock() }
-        return metaByPath[Self.memoryKey(photo) as String]
+        return metaByPath[photo.stamp.key]
     }
 
     private func remember(_ meta: PhotoMeta, for photo: Photo) {
-        metaLock.lock(); metaByPath[Self.memoryKey(photo) as String] = meta; metaLock.unlock()
+        metaLock.lock(); metaByPath[photo.stamp.key] = meta; metaLock.unlock()
     }
 
     // MARK: - Previews (loupe)
 
     func cachedPreview(_ photo: Photo) -> CGImage? {
-        previewCache.object(forKey: Self.memoryKey(photo))?.image
+        previewCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadPreview(_ photo: Photo, priority: Int, completion: @escaping (CGImage?) -> Void) {
-        let key = "p|" + (Self.memoryKey(photo) as String)
-        if let hit = previewCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "p|" + photo.stamp.key
+        if let hit = previewCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         enqueue(key: key, priority: priority, scheduler: scheduler, completion: completion) { [self] in
-            let image = Self.decode(photo.url, maxPixel: Self.previewPixels, always: false)
+            let image = Self.quickPicture(photo, maxPixel: Self.previewPixels)
             if let image {
-                previewCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                previewCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -113,26 +129,26 @@ final class ImagePipeline {
 
     /// Drops queued preview jobs that aren't in `keep` (paths) — used while arrowing quickly.
     func cancelPreviews(except keep: Set<String>) {
-        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(Self.path(fromJobKey: $0)) }
+        let removed = scheduler.cancel { $0.hasPrefix("p|") && !keep.contains(PhotoStamp.path(fromKey: $0.dropFirst(2))) }
         dropWaiters(removed)
     }
 
     // MARK: - Full resolution (100% zoom / focus check)
 
     func cachedFull(_ photo: Photo) -> CGImage? {
-        fullCache.object(forKey: Self.memoryKey(photo))?.image
+        fullCache.object(forKey: photo.stamp.key as NSString)?.image
     }
 
     func loadFull(_ photo: Photo, completion: @escaping (CGImage?) -> Void) {
-        let key = "f|" + (Self.memoryKey(photo) as String)
-        if let hit = fullCache.object(forKey: Self.memoryKey(photo)) { completion(hit.image); return }
+        let key = "f|" + photo.stamp.key
+        if let hit = fullCache.object(forKey: photo.stamp.key as NSString) { completion(hit.image); return }
         // Only the newest request matters — drop any older ones still waiting.
         let removed = fullScheduler.cancel { $0 != key }
         dropWaiters(removed)
         enqueue(key: key, priority: Priority.current, scheduler: fullScheduler, completion: completion) { [self] in
-            let image = Self.decode(photo.url, maxPixel: 16000, always: true)
+            let image = PhotoRenderer.fullPicture(photo.url, isRAW: photo.isRAW, maxPixel: 16000)
             if let image {
-                fullCache.setObject(ImageBox(image), forKey: Self.memoryKey(photo), cost: ImageBox(image).cost)
+                fullCache.setObject(ImageBox(image), forKey: photo.stamp.key as NSString, cost: ImageBox(image).cost)
             }
             return image
         }
@@ -157,21 +173,6 @@ final class ImagePipeline {
     }
 
     // MARK: - Housekeeping
-
-    /// Path alone is not a photo's identity: every camera card has a /DCIM/100MSDCF/DSC00001.ARW. Size and modified
-    /// time tell two cards' files apart, as the disk cache key already does.
-    /// Previews and full-size images use it too: a job still running for card A's DSC00001.ARW must not hand its
-    /// picture to card B's.
-    static func memoryKey(_ photo: Photo) -> NSString {
-        "\(photo.url.path)|\(photo.fileSize)|\(Int(photo.modified.timeIntervalSince1970))" as NSString
-    }
-
-    /// "p|/Volumes/X/A.ARW|1234|1700000000" → "/Volumes/X/A.ARW" (a path may itself contain "|").
-    static func path(fromJobKey key: String) -> String {
-        var rest = Substring(key.dropFirst(2))
-        for _ in 0..<2 { if let bar = rest.lastIndex(of: "|") { rest = rest[..<bar] } }
-        return String(rest)
-    }
 
     func resetForNewFolder() {
         // Kept across folders: it is keyed by path, size and modified time, so reopening a folder reuses it.
@@ -241,7 +242,8 @@ final class ImagePipeline {
         // One open of the RAW for both the thumbnail and its capture time and size.
         guard let src = CGImageSourceCreateWithURL(photo.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
-        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, Self.thumbOptions(maxPixel: Self.thumbPixels, always: false) as CFDictionary) else { return nil }
+        guard let img = Self.embedded(photo, maxPixel: Self.thumbPixels)
+                ?? CGImageSourceCreateThumbnailAtIndex(src, 0, Self.thumbOptions(maxPixel: Self.thumbPixels, always: false) as CFDictionary) else { return nil }
         var stored: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.82]
         if let props {
             let meta = ExifReader.meta(from: props)
@@ -294,6 +296,22 @@ final class ImagePipeline {
         ]
         options[always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
         return options
+    }
+
+    /// The picture for looking, not for measuring focus: the JPEG inside a RAW, or the photo itself scaled down.
+    private static func quickPicture(_ photo: Photo, maxPixel: Int) -> CGImage? {
+        embedded(photo, maxPixel: maxPixel) ?? decode(photo.url, maxPixel: maxPixel, always: false)
+    }
+
+    /// On iPhone and iPad Winnow finds the JPEG inside the RAW itself, as the Windows app does, instead of trusting
+    /// ImageIO to use it: ImageIO may develop the whole RAW without saying so, which a phone can't do while scrolling.
+    /// The Mac keeps ImageIO, timed there on real cards. nil sends the caller to ImageIO.
+    private static func embedded(_ photo: Photo, maxPixel: Int) -> CGImage? {
+        #if os(iOS)
+        return photo.isRAW ? PhotoRenderer.embeddedPreview(photo.url, maxPixel: maxPixel) : nil
+        #else
+        return nil
+        #endif
     }
 
     /// `always: false` → use the embedded preview when the file has one (fast path for RAW).

@@ -146,21 +146,26 @@ public static class ExifReader
         if (TiffReader.TryOpen(buf, 0, length) is { } tiff)
             return Parse(tiff, null, firstIfdIsExif: false);
 
-        // Fujifilm RAF: a header points at the embedded JPEG, whose APP1 holds the EXIF.
-        if (StartsWith(buf, "FUJIFILMCCD-RAW") && length > 92)
-        {
-            uint off = BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(84, 4));
-            return off + 4 < length ? FromJpeg(buf, length, (int)off) : null;
-        }
-
-        // Plain JPEG
-        if (buf[0] == 0xFF && buf[1] == 0xD8) return FromJpeg(buf, length, 0);
+        // Fujifilm RAF or a plain JPEG
+        if (JpegStart(buf, length) is { } soi) return FromJpeg(buf, length, soi);
 
         // Canon CR3 (ISO-BMFF): CMT1 = IFD0, CMT2 = EXIF IFD, each a little TIFF of its own.
         if (length > 12 && buf[4] == (byte)'f' && buf[5] == (byte)'t' && buf[6] == (byte)'y' && buf[7] == (byte)'p')
             return FromCr3(buf, length);
 
         return null;
+    }
+
+    /// <summary>Where the JPEG whose APP1 holds the EXIF starts: 0 for a plain JPEG; in a Fujifilm RAF, where the
+    /// header points. Null for anything else.</summary>
+    internal static int? JpegStart(byte[] buf, int length)
+    {
+        if (StartsWith(buf, "FUJIFILMCCD-RAW") && length > 92)
+        {
+            uint off = BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(84, 4));
+            return (long)off + 4 < length ? (int)off : null;
+        }
+        return length > 1 && buf[0] == 0xFF && buf[1] == 0xD8 ? 0 : null;
     }
 
     private static ExifDetail? FromJpeg(byte[] buf, int length, int soi)
@@ -189,7 +194,7 @@ public static class ExifReader
         return d;
     }
 
-    private static (int Start, int End)? FindBox(byte[] buf, int length, string name)
+    internal static (int Start, int End)? FindBox(byte[] buf, int length, string name)
     {
         var needle = Encoding.ASCII.GetBytes(name);
         int from = 4;

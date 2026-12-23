@@ -72,6 +72,8 @@ public sealed class ImagePipeline : IPhotoPipeline
     public const int PreviewPixels = 4096;
     public const int FullPixels = 16000;
 
+    /// <summary>Images, metadata and their jobs are keyed by <see cref="PhotoStamp.Key"/> (path, size and modified
+    /// second), not the path alone: a job still running for card A's DSC00001.ARW can't hand its picture to card B's.</summary>
     private readonly ByteLru thumbs = new(220L << 20);
     private readonly ByteLru previews = new(400L << 20);
     private readonly ByteLru fulls = new(700L << 20, countLimit: 3);
@@ -97,19 +99,19 @@ public sealed class ImagePipeline : IPhotoPipeline
 
     // MARK: Cache peeks (UI thread, no work)
 
-    public BitmapSource? CachedThumbnail(Photo photo) => thumbs.Get(MetaKey(photo));
-    public BitmapSource? CachedPreview(Photo photo) => previews.Get(MetaKey(photo));
-    public BitmapSource? CachedFull(Photo photo) => fulls.Get(MetaKey(photo));
+    public BitmapSource? CachedThumbnail(Photo photo) => thumbs.Get(photo.Stamp.Key);
+    public BitmapSource? CachedPreview(Photo photo) => previews.Get(photo.Stamp.Key);
+    public BitmapSource? CachedFull(Photo photo) => fulls.Get(photo.Stamp.Key);
 
     // MARK: Thumbnails (grid)
 
     public void LoadThumbnailImage(Photo photo, int priority, Action<BitmapSource?> done)
     {
-        if (thumbs.Get(MetaKey(photo)) is { } hit) { done(hit); return; }
-        Enqueue("t|" + MetaKey(photo), priority, scheduler, done, () =>
+        if (thumbs.Get(photo.Stamp.Key) is { } hit) { done(hit); return; }
+        Enqueue("t|" + photo.Stamp.Key, priority, scheduler, done, () =>
         {
             var image = MakeThumbnail(photo);
-            if (image is not null) thumbs.Set(MetaKey(photo), image);
+            if (image is not null) thumbs.Set(photo.Stamp.Key, image);
             return image;
         });
     }
@@ -118,11 +120,11 @@ public sealed class ImagePipeline : IPhotoPipeline
 
     public void LoadPreviewImage(Photo photo, int priority, Action<BitmapSource?> done)
     {
-        if (previews.Get(MetaKey(photo)) is { } hit) { done(hit); return; }
-        Enqueue("p|" + MetaKey(photo), priority, scheduler, done, () =>
+        if (previews.Get(photo.Stamp.Key) is { } hit) { done(hit); return; }
+        Enqueue("p|" + photo.Stamp.Key, priority, scheduler, done, () =>
         {
             var image = Decode(photo, PreviewPixels);
-            if (image is not null) previews.Set(MetaKey(photo), image);
+            if (image is not null) previews.Set(photo.Stamp.Key, image);
             return image;
         });
     }
@@ -130,7 +132,7 @@ public sealed class ImagePipeline : IPhotoPipeline
     /// <summary>Drops queued preview jobs whose photo isn't in <paramref name="keepPaths"/> — used while arrowing quickly.</summary>
     public void CancelPreviews(ISet<string> keepPaths)
     {
-        var removed = scheduler.Cancel(key => key.StartsWith("p|") && !keepPaths.Contains(PathOfJobKey(key)));
+        var removed = scheduler.Cancel(key => key.StartsWith("p|") && !keepPaths.Contains(PhotoStamp.PathOfKey(key[2..])));
         DropWaiters(removed);
     }
 
@@ -138,14 +140,14 @@ public sealed class ImagePipeline : IPhotoPipeline
 
     public void LoadFullImage(Photo photo, Action<BitmapSource?> done)
     {
-        if (fulls.Get(MetaKey(photo)) is { } hit) { done(hit); return; }
-        var key = "f|" + MetaKey(photo);
+        if (fulls.Get(photo.Stamp.Key) is { } hit) { done(hit); return; }
+        var key = "f|" + photo.Stamp.Key;
         // Only the newest request matters — drop any older ones still waiting.
         DropWaiters(fullScheduler.Cancel(k => k != key));
         Enqueue(key, Priority.Current, fullScheduler, done, () =>
         {
             var image = Decode(photo, FullPixels);
-            if (image is not null) fulls.Set(MetaKey(photo), image);
+            if (image is not null) fulls.Set(photo.Stamp.Key, image);
             return image;
         });
     }
@@ -165,20 +167,7 @@ public sealed class ImagePipeline : IPhotoPipeline
         if (metas.Count > 100_000) metas.Clear();
     }
 
-    public PhotoMeta? CachedMeta(Photo photo) => metas.TryGetValue(MetaKey(photo), out var m) ? m : null;
-
-    /// <summary>"p|C:\\A.ARW|1234|1700000000" → "C:\\A.ARW".</summary>
-    private static string PathOfJobKey(string key)
-    {
-        var rest = key[2..];
-        for (int i = 0; i < 2; i++) { int bar = rest.LastIndexOf('|'); if (bar >= 0) rest = rest[..bar]; }
-        return rest;
-    }
-
-    /// <summary>Path, size and modified time: thumbnails, previews, full-size images and their jobs are keyed by it,
-    /// so a job still running for card A's DSC00001.ARW can't hand its picture to card B's.</summary>
-    private static string MetaKey(Photo photo) =>
-        $"{photo.Path}|{photo.FileSize}|{new DateTimeOffset(photo.Modified.ToUniversalTime()).ToUnixTimeSeconds()}";
+    public PhotoMeta? CachedMeta(Photo photo) => metas.TryGetValue(photo.Stamp.Key, out var m) ? m : null;
 
     public void LoadThumbnail(Photo photo, int priority, Action<bool> done) =>
         LoadThumbnailImage(photo, priority, image => done(image is not null));
@@ -186,13 +175,13 @@ public sealed class ImagePipeline : IPhotoPipeline
     public void LoadMeta(Photo photo, int priority, Action<PhotoMeta?> done)
     {
         var path = photo.Path;
-        metaScheduler.Submit("m|" + MetaKey(photo), priority, () =>
+        metaScheduler.Submit("m|" + photo.Stamp.Key, priority, () =>
         {
             var meta = SafeMeta(path);
             // An older cached thumbnail has no .meta beside it: add one, so the next open doesn't read the RAW again.
             if (meta is { } m)
             {
-                metas[MetaKey(photo)] = m;
+                metas[photo.Stamp.Key] = m;
                 var cachePath = DiskPath(photo);
                 var metaPath = Path.ChangeExtension(cachePath, ".meta");
                 if (File.Exists(cachePath) && !File.Exists(metaPath)) try { ThumbMeta.Save(m, metaPath); } catch { }
@@ -295,7 +284,7 @@ public sealed class ImagePipeline : IPhotoPipeline
         var metaPath = Path.ChangeExtension(cachePath, ".meta");
         if (File.Exists(cachePath) && ImageDecoder.FromFile(cachePath, 0, 1) is { } cached)
         {
-            if (ThumbMeta.Load(metaPath) is { } stored) metas[MetaKey(photo)] = stored;    // older cache: no .meta, read the RAW
+            if (ThumbMeta.Load(metaPath) is { } stored) metas[photo.Stamp.Key] = stored;    // older cache: no .meta, read the RAW
             return ImageDecoder.Detached(cached);
         }
 
@@ -306,7 +295,7 @@ public sealed class ImagePipeline : IPhotoPipeline
         // Read now, while the file's first bytes are fresh in memory, instead of in a separate pass later.
         if (SafeMeta(photo.Path) is { } meta)
         {
-            metas[MetaKey(photo)] = meta;
+            metas[photo.Stamp.Key] = meta;
             try { ThumbMeta.Save(meta, metaPath); } catch { }
         }
         return image;

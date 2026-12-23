@@ -103,7 +103,7 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
     private func library(_ photos: [Photo]) -> Library {
         Pref.register()
         UserDefaults.standard.set(false, forKey: "writeSidecars")
-        let lib = Library()
+        let lib = newLibrary()
         lib.photos = photos
         lib.folderURL = dir
         lib.recount()
@@ -120,7 +120,7 @@ final class LibraryDeleteAndCopyTests: RealFilesTestCase {
         try touch("IMG_0001.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
         try touch("IMG_0002.ARW", in: dir.appendingPathComponent("day2", isDirectory: true))
 
-        let lib = Library()
+        let lib = newLibrary()
         lib.open(dir, deepFallback: false)
         waitUntil { !lib.isScanning && lib.hasPhotos }
         XCTAssertEqual(lib.photos.count, 1, "only the photo sitting directly in the folder")

@@ -21,8 +21,15 @@ internal static class JpegScanner
     /// compressed RAW data on Canon and DNG files are rejected, as are arithmetic-coded streams.</summary>
     internal static Status Probe(ReadOnlySpan<byte> b, int start, out Info info)
     {
-        info = default;
         int p = start + 2;
+        return Walk(b, start, ref p, out info);
+    }
+
+    /// <summary><paramref name="p"/> is left where the walk ended, so <see cref="Scan"/> can tell when a file is
+    /// wasting its time.</summary>
+    private static Status Walk(ReadOnlySpan<byte> b, int start, ref int p, out Info info)
+    {
+        info = default;
         int width = 0, height = 0;
         bool sawSof = false, sawSos = false;
 
@@ -41,7 +48,8 @@ internal static class JpegScanner
                 info = new Info(start, p, width, height);
                 return Status.Ok;
             }
-            if (m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD8)) continue;   // standalone markers
+            if (m == 0xD8) return Status.Invalid;                       // another JPEG starts: this one never ended
+            if (m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD7)) continue;   // standalone markers
 
             if (p + 2 > b.Length) return Status.Truncated;
             int len = BinaryPrimitives.ReadUInt16BigEndian(b.Slice(p, 2));
@@ -68,7 +76,7 @@ internal static class JpegScanner
                 while (true)
                 {
                     int idx = b.Slice(p).IndexOf((byte)0xFF);
-                    if (idx < 0) return Status.Truncated;
+                    if (idx < 0) { p = b.Length; return Status.Truncated; }
                     p += idx;
                     if (p + 1 >= b.Length) return Status.Truncated;
                     byte n = b[p + 1];
@@ -87,17 +95,22 @@ internal static class JpegScanner
         truncated = false;
         var found = new List<Info>();
         int pos = 0;
-        while (pos + 3 <= b.Length)
+        // A damaged or hostile file can hold millions of false starts that each lead to the end. Real files stay far
+        // below this limit, and giving up only means no quick preview.
+        long budget = b.Length * 16L;
+        while (pos + 3 <= b.Length && budget > 0)
         {
             int idx = b.Slice(pos).IndexOf(Signature);
             if (idx < 0) break;
             int s = pos + idx;
-            var status = Probe(b, s, out var info);
+            int reached = s + 2;
+            var status = Walk(b, s, ref reached, out var info);
+            budget -= reached - s;
             if (status == Status.Ok) { found.Add(info); pos = info.End; }
             else
             {
                 if (status == Status.Truncated) truncated = true;
-                pos = s + 3;
+                pos = s + 2;            // not 3: in FF D8 FF D8 FF the next start begins at this one's last byte
             }
         }
         return found;
