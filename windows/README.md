@@ -49,7 +49,7 @@ Windows uses `Ctrl` where the Mac app uses `⌘`, and `Alt` where it uses `⌥`.
 |---|---|
 | `1`–`8`, `0`/`-` | Color label / clear |
 | `Alt+1`–`Alt+5` | Star rating |
-| `X`, `Delete` | Reject |
+| `` ` ``, `X`, `Delete` | Reject |
 | `F`, `U`, `A` | Labeled only, Unlabeled only, auto-advance on/off |
 | `Shift+1`–`Shift+8`, `Shift+0` | Filter by color / clear filters |
 | `←` `→` `↑` `↓` (`Shift` extends) | Move |

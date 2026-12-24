@@ -15,8 +15,8 @@ public sealed class FilterBar : Border
     private readonly Library lib;
     private readonly Coalescer refresh;
 
-    private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), advance = new(), delete = new();
-    private readonly TextBlock allCount, labeledCount, unlabeledCount, showing, typeLabel, starsLabel, deleteRejectedLabel;
+    private readonly Chip all = new(), labeled = new(), unlabeled = new(), hideRejected = new(), rejected = new(), advance = new(), delete = new();
+    private readonly TextBlock allCount, labeledCount, unlabeledCount, rejectedCount, showing, typeLabel, starsLabel, deleteRejectedLabel;
     private readonly Chip typeChip = new(), starsChip = new(), deleteRejected = new();
 
     /// <summary>Delete every rejected photo in the folder (offered whenever there are any).</summary>
@@ -46,9 +46,14 @@ public sealed class FilterBar : Border
         unlabeled.Click += lib.ToggleUnlabeledOnly;
         unlabeled.ToolTip = "Everything you haven't labeled — the photos to review or clear off the card (U)";
 
+        (rejected, rejectedCount) = Setup(rejected, "Rejected");
+        rejected.Click += lib.ToggleRejectedOnly;
+        rejected.ToolTip = "Only the photos you rejected, to look over before deleting them";
+
         left.Children.Add(all);
         left.Children.Add(labeled);
         left.Children.Add(unlabeled);
+        left.Children.Add(rejected);
         left.Children.Add(Divider());
 
         foreach (var label in ColorLabels.All)
@@ -67,7 +72,7 @@ public sealed class FilterBar : Border
         hideRejected.Glyph("", 14);
         hideRejected.Padding = new Thickness(8, 4, 8, 4);
         hideRejected.ToolTip = "Hide rejected photos";
-        hideRejected.Click += () => lib.SetFilter(lib.Filter with { HideRejected = !lib.Filter.HideRejected });
+        hideRejected.Click += lib.ToggleHideRejected;
         left.Children.Add(hideRejected);
 
         // File type: a menu of the types in this folder with their counts (ARW 120, JPG 14…), plus "All RAW".
@@ -191,6 +196,9 @@ public sealed class FilterBar : Border
         labeledCount.Text = lib.LabeledCount.ToString();
         unlabeled.Active = filter.OnlyUnlabeled && filter.ColorMask == 0;
         unlabeledCount.Text = lib.UnlabeledCount.ToString();
+        rejected.Active = filter.OnlyRejected;
+        rejectedCount.Text = lib.RejectedCount.ToString();
+        rejected.Visibility = lib.RejectedCount > 0 || filter.OnlyRejected ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var (label, parts) in colors)
         {

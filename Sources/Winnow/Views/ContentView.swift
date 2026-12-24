@@ -197,6 +197,11 @@ struct FilterBar: View {
             }
             .help("Everything you haven't labeled — the photos to review or clear off the card (U)")
 
+            if lib.rejectedCount > 0 || lib.filter.onlyRejected {
+                chip(title: "Rejected", count: lib.rejectedCount, active: lib.filter.onlyRejected) { lib.toggleRejectedOnly() }
+                    .help("Only the photos you rejected, to look over before deleting them")
+            }
+
             Divider().frame(height: 16).padding(.horizontal, 2)
 
             ForEach(ColorLabel.allCases) { label in
@@ -206,7 +211,7 @@ struct FilterBar: View {
             Divider().frame(height: 16).padding(.horizontal, 2)
 
             Button {
-                var f = lib.filter; f.hideRejected.toggle(); lib.setFilter(f)
+                lib.toggleHideRejected()
             } label: {
                 Label("Hide rejected", systemImage: lib.filter.hideRejected ? "eye.slash.fill" : "eye.slash")
                     .labelStyle(.iconOnly)

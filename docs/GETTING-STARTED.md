@@ -74,7 +74,7 @@ Click the first photo, then:
 | Mark a keeper | `1` (red). Use `2`–`8` for other colors if you want groups, like "best" and "maybe" |
 | Remove a mark | press the same number again |
 | Give stars | `⌥1`–`⌥5` on a Mac, `Alt+1`–`Alt+5` on Windows |
-| Reject | `X` |
+| Reject | `X`, or `` ` `` left of `1` |
 | Undo a mistake | `⌘Z` on a Mac, `Ctrl+Z` on Windows |
 
 After you mark a photo, Winnow jumps to the next one on its own, so you can keep one finger on the number

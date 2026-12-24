@@ -118,6 +118,35 @@ public class LibraryTests : TempDirTests
         Assert.False(lib.Photos[0].Rejected);                     // rating a rejected photo un-rejects it
     }
 
+    [Fact]
+    public void AColorTakesARejectBack()
+    {
+        var lib = NewLibrary(10).Lib;
+        lib.SetLabel(ColorLabel.Green); lib.ToggleReject();
+        lib.SetLabel(ColorLabel.Green);
+        Assert.False(lib.Photos[0].Rejected);
+        Assert.Equal(ColorLabel.Green, lib.Photos[0].Label);      // the reject goes, not the color
+        lib.ToggleReject(); lib.SetLabel(null, toggle: false);
+        Assert.True(lib.Photos[0].Rejected);                      // clearing a color is no reason to keep a photo
+    }
+
+    [Fact]
+    public void RejectedOnly()
+    {
+        var lib = NewLibrary(10).Lib;
+        foreach (var id in new[] { 1, 4 }) { lib.Click(id, false, false); lib.ToggleReject(); }
+        lib.ToggleRejectedOnly();
+        Assert.Equal(new[] { 1, 4 }, lib.Visible);
+        lib.ToggleHideRejected();
+        Assert.DoesNotContain(1, lib.Visible);
+        lib.ToggleRejectedOnly();
+        lib.SetSelection(new[] { 1 }, 1); lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(new[] { 4 }, lib.Visible);
+        lib.SetSelection(new[] { 4 }, 4); lib.ToggleReject();
+        Assert.False(lib.Filter.IsActive);                        // nothing rejected any more: all photos again
+        Assert.Equal(4, lib.CursorId);
+    }
+
     // MARK: undo
 
     [Fact]

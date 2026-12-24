@@ -108,6 +108,33 @@ final class LibraryTests: TempDirTestCase {
         XCTAssertFalse(lib.photos[0].rejected, "rating a rejected photo un-rejects it")
     }
 
+    func testAColorTakesARejectBack() {
+        let lib = makeLibrary()
+        lib.setLabel(.green); lib.toggleReject()
+        lib.setLabel(.green)
+        XCTAssertFalse(lib.photos[0].rejected)
+        XCTAssertEqual(lib.photos[0].label, .green, "the same color again takes the reject back, not the color")
+        lib.toggleReject(); lib.setLabel(nil, toggle: false)
+        XCTAssertTrue(lib.photos[0].rejected, "clearing a color is no reason to keep a photo")
+        lib.undo(); lib.undo(); lib.undo()
+        XCTAssertTrue(lib.photos[0].rejected, "undo brings the reject back")
+    }
+
+    func testRejectedOnly() {
+        let lib = makeLibrary()
+        for id in [1, 4] { lib.click(id: id, shift: false, command: false); lib.toggleReject() }
+        lib.toggleRejectedOnly()
+        XCTAssertEqual(lib.visible, [1, 4])
+        lib.toggleHideRejected()
+        XCTAssertFalse(lib.visible.contains(1), "hiding them replaces showing only them")
+        lib.toggleRejectedOnly()
+        lib.setSelection([1], cursor: 1); lib.setLabel(.red)
+        XCTAssertEqual(lib.visible, [4], "a color takes it out of the list")
+        lib.setSelection([4], cursor: 4); lib.toggleReject()
+        XCTAssertFalse(lib.filter.isActive, "nothing rejected any more: all photos again")
+        XCTAssertEqual(lib.cursorID, 4)
+    }
+
     // MARK: undo
 
     func testUndoAndRedoRestoreExactPreviousState() {
