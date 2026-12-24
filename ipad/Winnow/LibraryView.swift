@@ -104,6 +104,7 @@ struct LibraryView: View {
                         }))
                         Toggle("Include Subfolders", isOn: Binding(get: { Pref.includeSubfolders }, set: { _ in lib.toggleSubfolders() }))
                         Button("Show Tips Again") { tips.handle(.showAgain) }
+                        Button("Keyboard Shortcuts") { lib.showShortcuts = true }
                         if lib.rejectedCount > 0 {
                             Divider()
                             Button("Delete \(lib.rejectedCount) Rejected…", systemImage: "trash", role: .destructive) { deleter.askRejected(in: lib) }

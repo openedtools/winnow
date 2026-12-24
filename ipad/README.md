@@ -11,7 +11,7 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   no marks yet (one Undo), and the next color you give moves past them. Not on an iPhone on its side: no room.
 - **Keyboard:** left and right arrows move between photos, on one photo and in the grid, where up and down move by a
   row. Space or Return opens the photo with the white frame, Space or Esc goes back. 1–8 label, 0 clears, X or \` (left of 1) rejects,
-  Z zooms, F and U filter. Zoomed in, keys keep the zoom and the spot from photo to photo.
+  Z zooms, F and U filter, ? lists every key. With a keyboard attached, a keyboard button opens that list too. Zoomed in, keys keep the zoom and the spot from photo to photo.
 - **Several at once:** *Select*, tap photos (press and hold one for *Select to Here*), or with a keyboard Shift-click the
   first and Shift-click the last. If you moved to a photo with the arrows or opened it, one Shift-click selects from there. Then a color, stars, reject,
   *Delete* or Copy for all of them. A photo a filter hides is let go, so only what is on screen is ever marked or copied.
@@ -27,6 +27,7 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   *Select* and Shift-click work here too, to delete many at once; screenshots also have *Select All*.
   *Taken Together* shows photos taken within 3 seconds of each other (`TakenTogether.swift`), with a strip of that moment
   under the large photo. *Keep This, Reject N* (K) rejects the others that have no marks yet and goes to the next moment.
+  *Reject Both* or *Reject All N* (Shift with X or \`) rejects the ones without marks, this photo too. Bursts on a card have it as well.
   *Go On Where You Left Off* opens the photo looked at last time, or the next older one if it was deleted.
   Arrows, Space, Return, Esc, 1–8, X or \`, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
   spot from photo to photo, as on the Mac.

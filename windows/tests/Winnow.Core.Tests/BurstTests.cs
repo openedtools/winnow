@@ -66,6 +66,28 @@ public class BurstTests : TempDirTests
     }
 
     [Fact]
+    public void RejectingAWholeBurstLeavesMarkedShotsAndMovesOn()
+    {
+        var lib = At(true, 10, 10, 11, 11, 50);
+        lib.Photos[1].Rating = 3;
+        lib.SetSelection(new[] { 2 }, 2);
+        lib.RejectBurst(2);
+        Assert.Equal(new[] { 0, 2, 3 }, Rejected(lib));
+        Assert.Equal(4, lib.CursorId);                           // past the burst
+        lib.Undo();
+        Assert.Empty(Rejected(lib));
+        Assert.Equal(new[] { 2 }, Sorted(lib.Selection));        // one step, back where it was
+    }
+
+    [Fact]
+    public void RejectingAWholeBurstNeedsABurst()
+    {
+        var lib = At(false, 10, 50, 90);
+        lib.RejectBurst(0);
+        Assert.Empty(Rejected(lib));
+    }
+
+    [Fact]
     public void ARejectedShotCannotBeTheOneToKeep()
     {
         var lib = At(false, 10, 10, 10);

@@ -37,6 +37,8 @@ final class PhotosSession: NSObject {
     /// The last photo picked, where "to here" starts.
     @ObservationIgnored private var lastPicked: String?
     var problem: String?
+    /// The list of keys is up.
+    var showingKeys = false
     /// Which delete iOS is being asked about; nil when none is waiting.
     private(set) var waiting: Int?
     var deleting: Bool { waiting != nil }
@@ -236,11 +238,21 @@ final class PhotosSession: NSObject {
 
     /// Keeps this photo and rejects the others of its moment nobody has marked, as one step to undo.
     func keep(_ asset: PHAsset) {
-        let others = rejectable(keeping: asset)
-        guard !others.isEmpty else { return }
-        undos.append(Step(at: asset.localIdentifier, old: Dictionary(uniqueKeysWithValues: others.map { ($0, .none) })))
+        reject(rejectable(keeping: asset), at: asset)
+    }
+
+    /// The photos `rejectMoment` would reject.
+    func unmarked(with asset: PHAsset) -> [String] { together.unmarked(with: asset.localIdentifier, marks: marks) }
+
+    /// Rejects every photo of this moment nobody has marked, this one too, as one step to undo.
+    func rejectMoment(_ asset: PHAsset) { reject(unmarked(with: asset), at: asset) }
+
+    /// Only for photos without marks: undo gives them none back.
+    private func reject(_ ids: [String], at asset: PHAsset) {
+        guard !ids.isEmpty else { return }
+        undos.append(Step(at: asset.localIdentifier, old: Dictionary(uniqueKeysWithValues: ids.map { ($0, .none) })))
         canUndo = true
-        set(Dictionary(uniqueKeysWithValues: others.map { ($0, MarkState(label: nil, rating: 0, rejected: true)) }))
+        set(Dictionary(uniqueKeysWithValues: ids.map { ($0, MarkState(label: nil, rating: 0, rejected: true)) }))
     }
 
     /// Where the next moment starts, after the one this place is in.
@@ -390,6 +402,7 @@ struct PhotosView: View {
                         else { Button("Close") { session.close(); dismiss() } }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
+                        if session.picked == nil { KeysButton { session.showingKeys = true } }
                         // Only here: screenshots are often all clutter, and other photos deserve a look first.
                         if session.picked != nil, session.kind == .screenshots {
                             Button("Select All") { session.pickAll() }.disabled(session.picked?.count == session.assets.count)
@@ -403,6 +416,7 @@ struct PhotosView: View {
         }
         .accessibilityHidden(session.viewing != nil)
         .overlay { if session.viewing != nil { PhotosViewer(session: session) } }
+        .sheet(isPresented: $session.showingKeys) { KeysSheet(place: .photos) }
         .task { await session.open() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { session.covered() } }
         .alert("That didn't work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) { } message: {
@@ -562,6 +576,7 @@ private struct PhotosGrid: View {
                        if let to = GridMath.row(from: at, by: rows, columns: columns, count: session.assets.count) { session.place(to) }
                    },
                    toggle: { if session.asset(session.cursor) != nil { session.viewing = session.cursor } },
+                   showKeys: { session.showingKeys = true },
                    undo: { if let back = session.undo() { session.place(back) } },
                    stopSelecting: session.picked == nil ? nil : { session.stopSelecting() })
     }
@@ -706,7 +721,7 @@ private struct PhotosViewer: View {
             VStack(spacing: 0) {
                 topBar
                 pages
-                if session.kind == .together, heightClass != .compact { TogetherStrip(session: session, keep: keep) }
+                if session.kind == .together, heightClass != .compact { TogetherStrip(session: session, keep: keep, rejectAll: rejectAll) }
                 MarkBar(marks: asset.map { session.marks[$0.localIdentifier] ?? .none }) { mark($0) }
             }
         }
@@ -716,7 +731,7 @@ private struct PhotosViewer: View {
         }
         .background {
             PhotosKeys(viewer: true, mark: { mark($0, comparing: true) }, move: { move($0, comparing: true) }, row: { move($0, comparing: true) },
-                       toggle: session.closeViewer, zoom: { toggleZoom(at: CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)) })
+                       toggle: session.closeViewer, showKeys: { session.showingKeys = true }, zoom: { toggleZoom(at: CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)) })
         }
     }
 
@@ -788,6 +803,7 @@ private struct PhotosViewer: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 0)
+            KeysButton { session.showingKeys = true }
             icon("trash", "Delete this photo") { if let asset { session.delete(asset) } }.disabled(session.deleting)
             icon("arrow.uturn.backward", "Undo") { undo() }.disabled(!session.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
@@ -808,8 +824,19 @@ private struct PhotosViewer: View {
 
     /// On to the next moment: this one is decided.
     private func keep() {
-        guard let asset, let at = session.viewing, !session.rejectable(keeping: asset).isEmpty else { return }
+        guard let asset, !session.rejectable(keeping: asset).isEmpty else { return }
         session.keep(asset)
+        goToNextMoment()
+    }
+
+    private func rejectAll() {
+        guard let asset, !session.unmarked(with: asset).isEmpty else { return }
+        session.rejectMoment(asset)
+        goToNextMoment()
+    }
+
+    private func goToNextMoment() {
+        guard let at = session.viewing else { return }
         if let next = session.nextMoment(after: at) { withAnimation(Self.slide) { session.viewing = next } }
     }
 
@@ -830,21 +857,29 @@ private struct PhotosViewer: View {
 private struct TogetherStrip: View {
     let session: PhotosSession
     let keep: () -> Void
+    let rejectAll: () -> Void
 
     var body: some View {
         let asset = session.asset(session.viewing)
         let run = asset.map { session.together.run(of: $0.localIdentifier) } ?? []
-        let others = asset.map { session.rejectable(keeping: $0).count } ?? 0
+        let others = asset.map { session.rejectable(keeping: $0).count } ?? 0, all = asset.map { session.unmarked(with: $0).count } ?? 0
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 if let asset, let n = run.firstIndex(of: asset.localIdentifier) {
-                    Label("\(n + 1) of \(run.count) taken together", systemImage: "square.stack")
+                    Label("\(n + 1) of \(run.count)", systemImage: "square.stack")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 0)
                 // Its place stays when there is nothing left to reject, so the strip never jumps.
-                Button("Keep This, Reject \(others)", action: keep)
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                // With this photo marked to keep, it would do the same as the button beside it.
+                if all != others {
+                    Button(action: rejectAll) { HStack(spacing: 6) { Text(TakenTogether.rejectAllTitle(all, of: run.count)); KeyHint(key: "⇧X") } }
+                        .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                        .buttonStyle(.bordered).tint(.red)
+                        .background { RejectAllKeys(reject: rejectAll) }
+                }
+                Button(action: keep) { HStack(spacing: 6) { Text("Keep This, Reject \(others)"); KeyHint(key: "K") } }
+                    .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     .buttonStyle(.bordered).tint(.white).keyboardShortcut("k", modifiers: [])
                     .opacity(others > 0 ? 1 : 0).disabled(others == 0).accessibilityHidden(others == 0)
             }
@@ -889,6 +924,7 @@ private struct PhotosKeys: View {
     let row: (Int) -> Void
     /// Between the grid and the one photo.
     let toggle: () -> Void
+    let showKeys: () -> Void
     /// The viewer has a button for this, with the same key.
     var undo: (() -> Void)?
     var zoom: (() -> Void)?
@@ -920,6 +956,7 @@ private struct PhotosKeys: View {
             key(.upArrow) { row(-1) }
             key(.space, toggle)
             key(viewer ? .escape : .return, toggle)
+            KeysListKey(show: showKeys)
             if let zoom { key("z", zoom) }
             if let undo { Button("", action: undo).keyboardShortcut("z", modifiers: .command) }
         }

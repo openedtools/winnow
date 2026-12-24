@@ -637,6 +637,22 @@ final class Library {
         if posByID[id] != nil { setSelection([id], cursor: id) }       // that shot alone: the whole burst may have been selected in the grid
     }
 
+    /// The shots `rejectBurst` would reject: every one of this burst, this one too, that nobody has marked.
+    func unmarkedInBurst(_ id: Int) -> [Int] { burst(around: id).filter { photos[$0].markState.isEmpty } }
+
+    /// Whether there is a burst in front of you with anything left to reject, for the screens.
+    var canRejectBurst: Bool { currentBurst.contains { photos[$0].markState.isEmpty } }
+
+    /// Rejects the whole burst, as one step to undo, and moves on as after any mark. Shots already marked are left alone.
+    func rejectBurst(_ id: Int) {
+        let all = unmarkedInBurst(id), mates = burst(around: id)
+        guard !all.isEmpty else { return }
+        marksDidChange(culling.keep(id, rejecting: all, in: &photos).changed)
+        flash("Rejected \(all.count) photo\(all.count == 1 ? "" : "s")")
+        if posByID[id] != nil { setSelection([id], cursor: id) }
+        advanceIfWanted(from: id, mates: mates, count: 1)
+    }
+
     /// Gives several photos marks made somewhere else, as one step to undo. A photo marked here since is left alone.
     /// By file rather than id: deleting photos renumbers them.
     func addMarks(_ marks: [URL: MarkState]) {

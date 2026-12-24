@@ -16,6 +16,7 @@ public sealed class ShortcutsDialog : DialogBase
             ("Alt+1 – Alt+5", "Star rating"),
             ("`  or  X  or  Delete", "Reject / un-reject"),
             ("K", "Keep this shot of a burst, reject the rest (in the loupe)"),
+            ("Shift+X", "Reject the whole burst (in the loupe)"),
             ("Ctrl+Z  /  Ctrl+Y", "Undo / redo"),
         }),
         ("FIND YOUR KEEPERS", new[]

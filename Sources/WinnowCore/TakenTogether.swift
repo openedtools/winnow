@@ -35,7 +35,17 @@ struct TakenTogether: Equatable {
     /// itself is rejected.
     func rejectable(keeping id: String, marks: [String: MarkState]) -> [String] {
         guard marks[id]?.rejected != true else { return [] }
-        return run(of: id).filter { $0 != id && (marks[$0] ?? .none).isEmpty }
+        return unmarked(with: id, marks: marks).filter { $0 != id }
+    }
+
+    /// What rejecting the whole moment would reject: every photo of it, this one too, that nobody has marked.
+    func unmarked(with id: String, marks: [String: MarkState]) -> [String] {
+        run(of: id).filter { (marks[$0] ?? .none).isEmpty }
+    }
+
+    /// What the button for that says. Never "all" when marked photos stay.
+    static func rejectAllTitle(_ count: Int, of total: Int) -> String {
+        count < total ? "Reject \(count) Unmarked" : total == 2 ? "Reject Both" : "Reject All \(total)"
     }
 
     /// Forgets deleted photos. A photo left alone is no longer a moment.

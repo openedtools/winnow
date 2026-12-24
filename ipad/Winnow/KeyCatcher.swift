@@ -78,6 +78,18 @@ struct KeyCatcher: UIViewRepresentable {
 /// X, and the key left of 1 so rejecting sits beside the colors: ` on US keyboards, § on many others.
 enum RejectKeys { static let all: [Character] = ["x", "`", "§"] }
 
+/// The same keys with Shift reject every photo taken together. On the button that does it, so they work only beside it.
+struct RejectAllKeys: View {
+    let reject: () -> Void
+
+    var body: some View {
+        Group {
+            ForEach(RejectKeys.all + ["~"], id: \.self) { Button("", action: reject).keyboardShortcut(KeyEquivalent($0), modifiers: .shift) }
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// Whether Shift was held when the last tap or click began. SwiftUI's own `modifiers(.shift)` does not exist on iOS,
 /// so this asks the touch's event and the `KeyCatcher` in front; in the simulator only the second one knows.
 /// Watches the whole window and never takes a touch. Put one behind each grid.

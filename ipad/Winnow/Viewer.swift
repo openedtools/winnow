@@ -279,6 +279,7 @@ struct Viewer: View {
             }
             Spacer()
             HStack(spacing: 2) {
+                KeysButton { lib.showShortcuts = true }
                 Button { if let photo { deleter.ask([photo], in: lib) } } label: {
                     Image(systemName: "trash").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
                 }
@@ -413,6 +414,7 @@ struct KeyboardKeys: View {
             ForEach(RejectKeys.all, id: \.self) { k in key(KeyEquivalent(k)) { moving(); lib.toggleReject() } }
             key(KeyEquivalent("f")) { lib.toggleLabeledOnly() }
             key(KeyEquivalent("u")) { lib.toggleUnlabeledOnly() }
+            KeysListKey { lib.showShortcuts = true }
             key(.rightArrow) { move(1) }
             key(.leftArrow) { move(-1) }
             key(.downArrow) { row(1) }

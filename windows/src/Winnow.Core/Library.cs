@@ -691,6 +691,23 @@ public sealed class Library : INotifyPropertyChanged
         SetSelection(new[] { id }, id);         // that shot alone: the whole burst may have been selected in the grid
     }
 
+    /// <summary>The shots <see cref="RejectBurst"/> would reject: every one of this burst, this one too, that nobody has
+    /// marked.</summary>
+    public IReadOnlyList<int> UnmarkedInBurst(int id) => Burst(id).Where(i => Photos[i].MarkState.IsEmpty).ToList();
+
+    /// <summary>Rejects the whole burst, as one step to undo, and moves on as after any mark. Shots already marked are
+    /// left alone.</summary>
+    public void RejectBurst(int id)
+    {
+        var all = UnmarkedInBurst(id);
+        var mates = Burst(id);
+        if (all.Count == 0) return;
+        ApplyMarks(all, photo => photo.Rejected = true, kept: id);
+        Flash($"Rejected {all.Count} photo{(all.Count == 1 ? "" : "s")}");
+        if (posByID.ContainsKey(id)) SetSelection(new[] { id }, id);
+        AdvanceIfWanted(id, mates, 1);
+    }
+
     private void ApplyMarks(IReadOnlyList<int> ids, Action<Photo> mutate, int? kept = null)
     {
         var changes = new List<MarkChange>();

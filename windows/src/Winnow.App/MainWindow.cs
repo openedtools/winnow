@@ -767,7 +767,7 @@ public sealed class MainWindow : Window
                 break;
             case Key.Back:
             case Key.Delete: if (!repeat) lib.ToggleReject(); break;
-            default: handled = Letter(key, repeat); break;
+            default: handled = Letter(key, shift, repeat); break;
         }
         e.Handled = handled;
     }
@@ -791,7 +791,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    private bool Letter(Key key, bool repeat)
+    private bool Letter(Key key, bool shift, bool repeat)
     {
         // Plain letter keys never repeat (a held key must not label or reject a whole run of photos).
         switch (key)
@@ -804,6 +804,9 @@ public sealed class MainWindow : Window
 
         switch (key)
         {
+            case Key.X or Key.Oem3 when shift && lib.ViewMode == ViewMode.Loupe && lib.CurrentBurst.Count > 0:
+                if (lib.CursorId is { } here) lib.RejectBurst(here);
+                return true;
             case Key.X or Key.Oem3: lib.ToggleReject(); return true;       // ` beside 1 on US keyboards
             case Key.K when lib.ViewMode == ViewMode.Loupe:                      // only where the burst is in view
                 if (lib.CursorId is { } kept) lib.KeepFromBurst(kept);
