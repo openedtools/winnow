@@ -32,10 +32,11 @@ public sealed class FilterBar : Border
         Background = Theme.Bar;
         BorderBrush = Theme.Hairline;
         BorderThickness = new Thickness(0, 0, 0, 1);
-        Height = 38;
+        MinHeight = 38;
         Padding = new Thickness(14, 0, 14, 0);
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // Wraps to a second row in a narrow window, so the chips never slide under the buttons on the right.
+        var left = new WrapPanel { Margin = new Thickness(0, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center };
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
 
         (all, allCount) = Setup(all, "All");
@@ -131,6 +132,9 @@ public sealed class FilterBar : Border
         right.Children.Add(advance);
 
         var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(right, 1);
         grid.Children.Add(left);
         grid.Children.Add(right);
         Child = grid;

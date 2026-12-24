@@ -251,12 +251,20 @@ public sealed class ExportJob(IJpegRenderer? renderer = null)
         var data = made.Data;
         return Place(photo.Stem + ".jpg", photo.Path, folder, data.Length,
             isSame: target => SameBytes(target, data),
+            isFree: target => !NameBelongsToAnother(target),
             write: partial =>
             {
                 using (var fs = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) fs.Write(data);
                 try { File.SetLastWriteTimeUtc(partial, photo.Modified.ToUniversalTime()); } catch { }
             });
     }
+
+    /// <summary>Another photo or marks file with this name (DSC00001.ARW, DSC00001.xmp) is already there. Both would share
+    /// one marks file, so the new JPG would overwrite that photo's labels and look like its other half.</summary>
+    private static bool NameBelongsToAnother(string target) =>
+        Directory.EnumerateFiles(System.IO.Path.GetDirectoryName(target)!)
+            .Any(f => !System.IO.Path.GetFileName(f).StartsWith('.')
+                   && string.Equals(System.IO.Path.GetFileNameWithoutExtension(f), System.IO.Path.GetFileNameWithoutExtension(target), StringComparison.OrdinalIgnoreCase));
 
     private static bool SameBytes(string path, byte[] data)
     {
@@ -266,8 +274,10 @@ public sealed class ExportJob(IJpegRenderer? renderer = null)
 
     /// <summary>Puts one file into <paramref name="folder"/> as <paramref name="name"/>: written under a hidden name,
     /// flushed, size-checked, then renamed. Never replaces a file. <paramref name="isSame"/> says whether a file already
-    /// under that name is this very one (then it is left as it is); any other file keeps its name and this one gets "-1".</summary>
-    private static CopyResult Place(string name, string source, string folder, long size, Func<string, bool> isSame, Action<string> write)
+    /// under that name is this very one (then it is left as it is); any other file keeps its name and this one gets "-1".
+    /// So does a name nothing uses yet when <paramref name="isFree"/> says no.</summary>
+    private static CopyResult Place(string name, string source, string folder, long size, Func<string, bool> isSame, Action<string> write,
+                                    Func<string, bool>? isFree = null)
     {
         var target = System.IO.Path.Combine(folder, name);
         int counter = 1;
@@ -277,13 +287,14 @@ public sealed class ExportJob(IJpegRenderer? renderer = null)
             {
                 // Same name already there. An earlier copy of this very file is skipped.
                 // Anything else (another shoot's DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
-                if (File.Exists(target))
+                bool exists = File.Exists(target);
+                if (exists || isFree?.Invoke(target) == false)
                 {
                     // The destination is the card's own folder: "already there" would be the original itself, and the
                     // job would look safe with nothing copied. Stop instead.
-                    if (SamePath(source, target))
+                    if (exists && SamePath(source, target))
                         return new CopyResult.Stop(OriginalsLiveHere(folder));
-                    if (isSame(target)) return new CopyResult.Skipped(target);
+                    if (exists && isSame(target)) return new CopyResult.Skipped(target);
                     target = System.IO.Path.Combine(folder,
                         $"{System.IO.Path.GetFileNameWithoutExtension(name)}-{counter}{System.IO.Path.GetExtension(name)}");
                     counter++;
