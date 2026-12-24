@@ -140,4 +140,37 @@ public class BurstTests : TempDirTests
         Assert.Equal(0.4, edge, 6);
         Assert.Equal(0.3, ZoomPan.Drag(edge, -600, photo: 6000, view: 1200), 6);
     }
+
+    // MARK: where the cursor goes
+
+    [Theory, InlineData(true), InlineData(false)]
+    public void TakingARejectBackInTheRejectedFilterGoesToTheNextReject(bool withAColor)
+    {
+        var lib = At(true, 10, 10, 10, 10, 50);
+        lib.SelectAll(); lib.ToggleReject(); lib.ToggleRejectedOnly();
+        lib.SetSelection(new[] { 1 }, 1);
+        if (withAColor) lib.SetLabel(ColorLabel.Green); else lib.ToggleReject();
+        Assert.Equal(2, lib.CursorId);
+    }
+
+    [Fact]
+    public void ShiftAfterPickingAShotInTheStripStartsFromThatShot()
+    {
+        var lib = At(false, 10, 10, 10, 10, 10, 10);
+        lib.MoveCursor(0);
+        lib.SetSelection(new[] { 3 }, 3);           // what a click in the strip does
+        lib.MoveCursor(1, extend: true);
+        Assert.Equal(new[] { 3, 4 }, lib.TargetIds);
+    }
+
+    [Theory, InlineData(1, 3), InlineData(3, 1)]    // the cursor at either end of the selection
+    public void MarkingSeveralUnderAFilterGoesToTheNextOneNotPastIt(int from, int to)
+    {
+        var lib = At(true, 10, 20, 30, 40, 50, 60, 70, 80);
+        lib.ToggleUnlabeledOnly();
+        lib.SetSelection(new[] { from }, from);
+        lib.MoveCursor(to - from, extend: true);
+        lib.SetLabel(ColorLabel.Red);
+        Assert.Equal(4, lib.CursorId);
+    }
 }

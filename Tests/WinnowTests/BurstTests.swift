@@ -156,4 +156,33 @@ final class BurstTests: TempDirTestCase {
         lib.setSelection([7], cursor: 7); lib.toggleReject()
         XCTAssertEqual(lib.openBurstCount, 0)
     }
+
+    func testTakingARejectBackInTheRejectedFilterGoesToTheNextReject() {
+        for command in [{ $0.toggleReject() }, { $0.setLabel(.green) }] as [(Library) -> Void] {
+            let lib = library([10, 10, 10, 10, 50], advance: true)
+            lib.selectAll(); lib.toggleReject(); lib.toggleRejectedOnly()
+            lib.setSelection([1], cursor: 1)
+            command(lib)
+            XCTAssertEqual(lib.cursorID, 2)
+        }
+    }
+
+    func testShiftAfterPickingAShotInTheStripStartsFromThatShot() {
+        let lib = library([10, 10, 10, 10, 10, 10])
+        lib.moveCursor(by: 0)
+        lib.setSelection([3], cursor: 3)            // what a tap in the strip does
+        lib.moveCursor(by: 1, extend: true)
+        XCTAssertEqual(lib.selection, [3, 4])
+    }
+
+    func testMarkingSeveralUnderAFilterGoesToTheNextOneNotPastIt() {
+        for (from, to) in [(1, 3), (3, 1)] {        // the cursor at either end of the selection
+            let lib = library([10, 20, 30, 40, 50, 60, 70, 80], advance: true)
+            lib.toggleUnlabeledOnly()
+            lib.setSelection([from], cursor: from)
+            lib.moveCursor(by: to - from, extend: true)
+            lib.setLabel(.red)
+            XCTAssertEqual(lib.cursorID, 4)
+        }
+    }
 }

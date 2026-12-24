@@ -83,7 +83,27 @@ internal sealed class ExifCopy
             if (Part("CMT2") is { } cmt2) copy.TakeExif(cmt2, cmt2.FirstIfd);
             if (Part("CMT4") is { } cmt4) Take(cmt4, cmt4.FirstIfd, tag => tag <= 0x1F, copy.gps);
         }
+        else if (HeifExif(buf, length) is { } heif)
+        {
+            copy = new ExifCopy(heif.Little);
+            copy.TakeMain(heif);
+        }
         return copy is null || copy.IsEmpty && !copy.AdobeRgb ? null : copy;
+    }
+
+    /// <summary>HEIC and HEIF keep the same details as a JPEG, right after the letters "Exif" and two zeros.</summary>
+    private static TiffReader? HeifExif(byte[] buf, int length)
+    {
+        if (!buf.AsSpan(4, 4).SequenceEqual("ftyp"u8)) return null;
+        var mark = "Exif\0\0"u8;
+        for (int from = 8; from < length - mark.Length;)
+        {
+            int i = buf.AsSpan(from, length - from).IndexOf(mark);
+            if (i < 0) return null;
+            from += i + mark.Length;
+            if (TiffReader.TryOpen(buf, from, length) is { } tiff && tiff.ReadIfd(tiff.FirstIfd, out _) is { Count: > 0 }) return tiff;
+        }
+        return null;
     }
 
     private void TakeMain(TiffReader t)

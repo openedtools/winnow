@@ -382,6 +382,7 @@ public sealed class Library : INotifyPropertyChanged
     public void RebuildVisible(bool preserveCursor, bool scroll = true)
     {
         int? oldPos = CursorId is { } oc && posByID.TryGetValue(oc, out var op) ? op : null;
+        var before = visible;
 
         IEnumerable<int> ids = Enumerable.Range(0, Photos.Count).Where(i => Filter.Matches(Photos[i]));
         ids = Sort switch
@@ -400,8 +401,10 @@ public sealed class Library : INotifyPropertyChanged
         int? cursor = CursorId;
         if (cursor is { } c && !posByID.ContainsKey(c))
         {
-            // The cursor photo was filtered out: land on whatever now sits at its old position.
-            cursor = visible.Count == 0 ? null : visible[Math.Min(oldPos ?? 0, visible.Count - 1)];
+            // The cursor photo was filtered out: land on the next one after it that is still shown. Its old position
+            // won't do: photos before it may have gone too, when several were marked at once.
+            int next = oldPos is { } from ? before.FindIndex(from, posByID.ContainsKey) : -1;
+            cursor = next >= 0 ? before[next] : visible.Count == 0 ? null : visible[Math.Min(oldPos ?? 0, visible.Count - 1)];
             selection = cursor is { } nc ? new HashSet<int> { nc } : new HashSet<int>();
         }
         else if (!preserveCursor && cursor is null)
@@ -450,6 +453,7 @@ public sealed class Library : INotifyPropertyChanged
         selection = new HashSet<int>(ids);
         CursorId = cursor;
         SelectionCount = selection.Count;
+        if (cursor is { } alone && selection.Count == 1 && selection.Contains(alone)) anchor = alone;    // a Shift selection starts from the photo you are on
         var changed = new HashSet<int>(old);
         changed.SymmetricExceptWith(selection);
         if (oldCursor is { } oc) changed.Add(oc);
@@ -645,9 +649,9 @@ public sealed class Library : INotifyPropertyChanged
         // If a filter just removed this photo, the next one already sits in its place. Compare the photo, not its
         // position.
         int next = cursor == marked ? p + 1 : p;
-        // Past the rest of a burst when it has already been rejected.
+        // Past the rest of a burst when it has already been rejected, unless rejects are what is being looked over.
         var rest = mates.ToHashSet();
-        while (next < visible.Count && rest.Contains(visible[next]) && Photos[visible[next]].Rejected) next++;
+        while (!Filter.OnlyRejected && next < visible.Count && rest.Contains(visible[next]) && Photos[visible[next]].Rejected) next++;
         if (next != p && next < visible.Count) MoveCursor(next - p);
     }
 

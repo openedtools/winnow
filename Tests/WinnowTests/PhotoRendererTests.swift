@@ -226,4 +226,20 @@ final class PhotoRendererTests: TempDirTestCase {
             XCTAssertNotNil((props["{Exif}"] as? [String: Any])?["ExposureTime"])
         }
     }
+
+    /// A JPG called DSC00001 beside another shoot's DSC00001.ARW would write its marks into that photo's file.
+    func testAnotherPhotosMarksAndNameAreLeftAlone() throws {
+        let dest = dir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try Data("another photo".utf8).write(to: dest.appendingPathComponent("dsc00001.ARW"))
+        try XMPSidecar.write(to: dest.appendingPathComponent("dsc00001.xmp"), label: .red, rating: 5, rejected: false)
+        let marks = try Data(contentsOf: dest.appendingPathComponent("dsc00001.xmp"))
+        var p = try rawPhoto(FakeRaw.tiff(ifd0: FakeRaw.cameraIfd0(), exif: FakeRaw.cameraExif(), preview: quadrants(1500, 1000)))
+        p.label = .green
+        XCTAssertEqual(run(p, longEdge: 900, to: dest).copied, 1)
+        XCTAssertEqual(run(p, longEdge: 900, to: dest).skipped, 1, "found again under its new name")
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("dsc00001.xmp")), marks)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dest.path).sorted(),
+                       ["DSC00001-1.jpg", "DSC00001-1.xmp", "dsc00001.ARW", "dsc00001.xmp"])
+    }
 }
