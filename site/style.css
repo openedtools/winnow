@@ -59,6 +59,12 @@ kbd { font: 600 .82em ui-monospace, SFMono-Regular, Menlo, monospace; background
 .devices img { min-width: 0; border: 6px solid #2a2e37; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
 .devices .ipad { width: 72%; border-radius: 22px; }
 .devices .iphone { width: 22%; border-radius: clamp(14px, 3vw, 34px); }
+.split.phones { grid-template-columns: 1fr 1fr; }
+.phones .devices { margin-top: 0; gap: clamp(.8rem, 2vw, 1.6rem); }
+.phones .devices .iphone { width: 46%; height: auto; }
+.phones ul { padding-left: 1.1rem; margin: 1.2rem 0; color: var(--muted); font-size: 1.05rem; }
+.phones li { margin-bottom: .6rem; }
+.phones li b { color: var(--ink); font-weight: 600; }
 .after { color: var(--muted); margin-top: 2rem; }
 
 footer { border-top: 1px solid var(--line); padding: 2.5rem clamp(1.25rem, 5vw, 3rem) 3rem; text-align: center; color: var(--muted); font-size: .92rem; }
@@ -67,7 +73,7 @@ footer a { color: var(--muted); }
 
 @media (max-width: 760px) {
   .top nav a:not(:last-child) { display: none; }
-  .split, .split.flip { grid-template-columns: 1fr; }
+  .split, .split.flip, .split.phones { grid-template-columns: 1fr; }
   .split.flip > div:first-child { order: 0; }
 }
 .cards ol li { margin-bottom: .45rem; }
