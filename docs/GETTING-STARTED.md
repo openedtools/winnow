@@ -93,7 +93,8 @@ A simple first system: press `1` on anything you'd show a friend, and skip every
 With the keepers showing, select them all (`⌘A` / `Ctrl+A`), then either:
 
 - drag them onto a folder in Finder, Explorer, or Winnow's own folder list, or
-- choose **Copy to Folder…** (`⌘E` on a Mac, `Ctrl+E` on Windows) and pick a folder.
+- choose **Copy to Folder…** (`⌘E` on a Mac, `Ctrl+E` on Windows) and pick a folder. Choose *JPG* there if you
+  want smaller pictures to send or post.
 
 They are copies; the originals stay where they were. If you shot RAW+JPEG, the JPEG comes along, and so do
 the sidecars with your marks.

@@ -210,17 +210,29 @@ final class ExportJob {
         let data = made.data
         return place(photo.stem + ".jpg", from: photo.url, into: folder, size: data.count) { target in
             (try? Data(contentsOf: target)) == data
+        } isFree: { target in
+            !nameBelongsToAnother(target)
         } write: { partial in
             try data.write(to: partial)
             try? FileManager.default.setAttributes([.modificationDate: photo.modified], ofItemAtPath: partial.path)
         }
     }
 
+    /// Another photo or marks file with this name (DSC00001.ARW, DSC00001.xmp) is already there. Both would share one
+    /// marks file, so the new JPG would overwrite that photo's labels and look like its other half.
+    private static func nameBelongsToAnother(_ target: URL) -> Bool {
+        let stem = target.deletingPathExtension().lastPathComponent
+        let there = (try? FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)) ?? []
+        return there.contains { !$0.hasPrefix(".") && ($0 as NSString).deletingPathExtension.caseInsensitiveCompare(stem) == .orderedSame }
+    }
+
     /// Puts one file into `folder` as `name`: written under a hidden name, flushed, size-checked, then renamed.
     /// Never replaces a file. `isSame` says whether a file already under that name is this very one (then it is
-    /// left as it is); any other file keeps its name and this one gets "-1".
+    /// left as it is); any other file keeps its name and this one gets "-1". So does a name nothing uses yet when
+    /// `isFree` says no.
     private static func place(_ name: String, from source: URL, into folder: URL, size: Int,
-                              isSame: (URL) -> Bool, write: (URL) throws -> Void) -> CopyResult {
+                              isSame: (URL) -> Bool, isFree: (URL) -> Bool = { _ in true },
+                              write: (URL) throws -> Void) -> CopyResult {
         let fm = FileManager.default
         let wanted = folder.appendingPathComponent(name)
         do {
@@ -229,13 +241,14 @@ final class ExportJob {
             while true {
                 // Same name already there: an earlier copy of this very file is skipped. Anything else (another shoot's
                 // DSC00001.ARW, an older half copy) is kept, and this one gets a new name.
-                if fm.fileExists(atPath: target.path) {
+                let exists = fm.fileExists(atPath: target.path)
+                if exists || !isFree(target) {
                     // The destination is the card's own folder (or a link to it): "already there" would be the original
                     // itself, and the job would look safe with nothing copied. Stop instead.
-                    if Self.sameFile(source, target) {
+                    if exists, Self.sameFile(source, target) {
                         return .stop("“\(folderName(folder))” is where the originals already are. Choose a different folder.")
                     }
-                    if isSame(target) { return .skipped(target) }
+                    if exists, isSame(target) { return .skipped(target) }
                     target = folder.appendingPathComponent("\(wanted.deletingPathExtension().lastPathComponent)-\(counter).\(wanted.pathExtension)")
                     counter += 1
                     continue

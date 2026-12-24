@@ -464,7 +464,10 @@ struct ThumbCell: View {
             HStack(spacing: 4) {
                 Text(photo?.name ?? "").font(.caption2.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
-                if let r = photo?.rating, r > 0 { Text(String(repeating: "★", count: r)).font(.caption2) }
+                if let r = photo?.rating, r > 0 {
+                    // Five stars don't fit beside the name on a small picture: "5★" there.
+                    Text(width < 170 ? "\(r)★" : String(repeating: "★", count: r)).font(.caption2).lineLimit(1).fixedSize()
+                }
             }
             .padding(.horizontal, 7).padding(.vertical, 5)
             .foregroundStyle(photo?.label?.textSwiftUIColor ?? Color.secondary)

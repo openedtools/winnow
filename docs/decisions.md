@@ -6,6 +6,10 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-23: A new JPG never shares a name with another photo's files
+Why: `DSC00001.jpg` made beside another shoot's `DSC00001.ARW` wrote its marks into that photo's `DSC00001.xmp`, and the next scan took the two for a pair. The JPG is now called `DSC00001-1.jpg`. This also happens beside your own copied RAW of the same photo, on purpose: telling them apart isn't worth the risk.
+Don't retry: leaving the name and skipping the marks. The JPG would still pair with the other RAW, and deleting one would delete both.
+
 ## 2026-12-23: A Shift-click starts from the white frame, if you put it there
 Why: the owner didn't expect to need a Shift-click just to mark the start. After the arrow keys or opening a photo, one Shift-click selects from that photo. The frame sits on the first photo by itself, and moves by itself after a delete or a new filter; from there a Shift-click still picks one photo, so nothing unmeant is selected right before a delete. Replaces "never starts from the white frame" below.
 
