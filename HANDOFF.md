@@ -66,6 +66,17 @@ what is wrong. Add an item when a change can only be compile-checked; remove it 
 - [ ] **A long download from the camera** keeps the screen on until it ends, and the screen sleeps again after.
 
 **Windows**
+- [ ] **0.1.8, most important first.** Use a copy of a card, never the only copy.
+  1. Folder with RAW and JPG, some photos rated, some rejected, default window size: no filter bar buttons overlap.
+  2. *Copy to Folder* as JPG with upright (portrait) photos: they come out upright, at the size chosen.
+  3. Copy a camera JPG shot in Adobe RGB as JPG: the colors match the original.
+  4. Open a burst large: the strip shows, a click switches shots, the arrow keys still work.
+  5. `K`, then Ctrl+Z: the other shots are rejected, then all come back.
+  6. At 100%, drag to a face and press the arrow keys: the view stays on the face.
+  7. Run the same JPG copy twice: the second says *already there*.
+  8. Copy window at 150% scaling with JPG chosen: the Copy button stays on screen.
+  9. *Rejected* filter: only rejects show; take the last one back and all photos return.
+  10. Make 200 large JPGs and press Stop: the window keeps responding and no half files remain.
 - [ ] **Bursts** (win-bursts PR): never run, only compiled and unit-tested. On a PC, open a burst in the loupe: the
   strip shows under the photo, a click changes shots, `K` and the button reject the rest, one Ctrl+Z brings them back.
   At 100%, drag to a face, then press the arrow keys: the face stays put, also as the sharper copy arrives.
