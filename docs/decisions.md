@@ -6,6 +6,13 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-24: "Taken Together" on iPhone and iPad goes by time, 3 seconds from one photo to the next
+Why: near copies fill a phone's library, and the owner likes Winnow most for cleaning that up. It never looks at the pictures, so it only puts photos side by side: all of a moment's photos show in a strip, and "Keep This, Reject N" marks the unmarked others as one step to undo. Nothing is deleted without iOS's own question. Longer than 3 seconds joins different scenes. Screenshots are left out. The burst rule for cards (three or more within a second) stays as it is. Chosen by Claude.
+Don't retry: leaving screenshots out in the Photos search itself (`(mediaSubtypes & x) == 0`). It finds no photos at all; ask each photo instead.
+
+## 2026-12-24: The photo library offers to go on where you left off, and Select All only for screenshots
+Why: a big library takes more than one sitting. It is an offer, so the library still opens on the newest photos. If that photo was deleted, it goes to the next older one. Select All stays out of the other filters: those photos deserve a look first. No Mac or Windows match: the photo library is only on iPhone and iPad. Chosen by Claude.
+
 ## 2026-12-23: A new JPG never shares a name with another photo's files
 Why: `DSC00001.jpg` made beside another shoot's `DSC00001.ARW` wrote its marks into that photo's `DSC00001.xmp`, and the next scan took the two for a pair. The JPG is now called `DSC00001-1.jpg`. This also happens beside your own copied RAW of the same photo, on purpose: telling them apart isn't worth the risk.
 Don't retry: leaving the name and skipping the marks. The JPG would still pair with the other RAW, and deleting one would delete both.

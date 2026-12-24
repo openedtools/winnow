@@ -6,12 +6,13 @@ import Photos
 @MainActor @Observable
 final class PhotosSession: NSObject {
     enum Kind: String, CaseIterable, Identifiable {
-        case raw, all, screenshots, rejected
+        case raw, all, together, screenshots, rejected
         var id: String { rawValue }
         var name: String {
             switch self {
             case .raw: "RAW"
-            case .all: "All Photos"
+            case .all: "All"
+            case .together: "Taken Together"
             case .screenshots: "Screenshots"
             case .rejected: "Rejected"
             }
@@ -26,7 +27,7 @@ final class PhotosSession: NSObject {
     private(set) var counts: [Kind: Int] = [:]
     private(set) var marks: [String: MarkState] = [:]
     /// The place in `assets` of the photo shown large.
-    var viewing: Int? { didSet { if let viewing { place(viewing) } } }
+    var viewing: Int? { didSet { if let viewing { place(viewing); remember() } } }
     /// The place with the white frame in the grid: the last photo looked at, or where the arrow keys went.
     private(set) var cursor: Int?
     /// The person put the frame there, and the same photo is still in it. Only then may a Shift-click start from it.
@@ -44,10 +45,20 @@ final class PhotosSession: NSObject {
     @ObservationIgnored private var attempts = 0
 
     @ObservationIgnored private let store = CameraMarks(file: MarkStore.defaultDirectory.appendingPathComponent("photos-marks.json"))
-    @ObservationIgnored private var undos: [(id: String, marks: MarkState)] = []
+    /// One step to undo: the photos it changed, as they were, and the one to go back to.
+    private struct Step { let at: String; var old: [String: MarkState] }
+    @ObservationIgnored private var undos: [Step] = []
     private(set) var canUndo = false
     @ObservationIgnored let images = PHCachingImageManager()
     @ObservationIgnored private var watching = false
+    /// Near copies, found in the background: a big library takes a moment to go through.
+    private(set) var together = TakenTogether()
+    @ObservationIgnored private var search: Task<Void, Never>?
+    /// The photo looked at last time, offered until one is opened.
+    private(set) var leftOff: LeftOff?
+    @ObservationIgnored private var begun = false
+
+    struct LeftOff { let kind: Kind, id: String, date: Date }
 
     // MARK: Opening
 
@@ -63,11 +74,48 @@ final class PhotosSession: NSObject {
         if !watching { PHPhotoLibrary.shared().register(self); watching = true }
         count()
         show((counts[.raw] ?? 0) > 0 ? .raw : .all)
+        offerToGoOn()
     }
 
     func close() {
         if watching { PHPhotoLibrary.shared().unregisterChangeObserver(self); watching = false }
+        search?.cancel()
         images.stopCachingImagesForAllAssets()
+    }
+
+    // MARK: Going on where it stopped
+
+    private static let placeKey = "photosLeftOff"
+
+    /// A big library takes more than one sitting. Rejected is only for checking before a delete, so it isn't a place.
+    private func remember() {
+        begun = true
+        leftOff = nil
+        if kind != .rejected, let asset = asset(viewing) {
+            UserDefaults.standard.set([kind.rawValue, asset.localIdentifier, String(asset.creationDate?.timeIntervalSince1970 ?? 0)], forKey: Self.placeKey)
+        }
+    }
+
+    private func offerToGoOn() {
+        guard !begun, leftOff == nil, let saved = UserDefaults.standard.stringArray(forKey: Self.placeKey), saved.count == 3,
+              let kind = Kind(rawValue: saved[0]), kind != .together || counts[.together] != nil, let time = Double(saved[2]) else { return }
+        let last = LeftOff(kind: kind, id: saved[1], date: Date(timeIntervalSince1970: time))
+        if let place = place(of: last, in: fetch(kind)), place > 0 { leftOff = last }       // the first photo is where it opens anyway
+    }
+
+    /// That photo, or the next older one when it was deleted: rejecting and deleting is the usual end of a sitting.
+    private func place(of last: LeftOff, in assets: PHFetchResult<PHAsset>) -> Int? {
+        if let asset = PHAsset.fetchAssets(withLocalIdentifiers: [last.id], options: nil).firstObject {
+            let found = assets.index(of: asset)
+            if found != NSNotFound { return found }
+        }
+        return GridMath.place(at: last.date, count: assets.count) { assets.object(at: $0).creationDate ?? .distantPast }
+    }
+
+    func goOn() {
+        guard let leftOff else { return }
+        show(leftOff.kind)
+        if let at = place(of: leftOff, in: assets) { viewing = at } else { self.leftOff = nil }
     }
 
     func show(_ kind: Kind) {
@@ -80,7 +128,37 @@ final class PhotosSession: NSObject {
         counts[kind] = assets.count
     }
 
-    private func count() { for kind in Kind.allCases { counts[kind] = fetch(kind).count } }
+    private func count() {
+        for kind in Kind.allCases where kind != .together { counts[kind] = fetch(kind).count }
+        findTogether()
+    }
+
+    private func findTogether() {
+        search?.cancel()
+        let first = counts[.together] == nil
+        search = Task {
+            if !first { try? await Task.sleep(for: .seconds(1)) }         // iCloud can bring changes many times a second
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .userInitiated) { Self.goThroughLibrary() }.value
+            guard !Task.isCancelled else { return }
+            together = found
+            counts[.together] = found.count
+            if kind == .together, viewing == nil { reload() }               // nothing jumps while a photo is open
+            offerToGoOn()
+        }
+    }
+
+    nonisolated private static func goThroughLibrary() -> TakenTogether {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        var shots: [(id: String, date: Date?)] = []
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
+            // Asked here: Photos finds nothing at all when its own search is told to leave screenshots out.
+            if !asset.mediaSubtypes.contains(.photoScreenshot) { shots.append((asset.localIdentifier, asset.creationDate)) }
+        }
+        return TakenTogether(shots)
+    }
 
     private func fetch(_ kind: Kind) -> PHFetchResult<PHAsset> {
         let options = PHFetchOptions()
@@ -94,6 +172,7 @@ final class PhotosSession: NSObject {
             let albums = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumRAW, options: nil)
             guard let album = albums.firstObject else { return PHFetchResult() }
             return PHAsset.fetchAssets(in: album, options: options)
+        case .together: return PHAsset.fetchAssets(withLocalIdentifiers: together.ids, options: options)
         case .screenshots:
             options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 image, NSPredicate(format: "(mediaSubtypes & %d) != 0", PHAssetMediaSubtype.photoScreenshot.rawValue)])
@@ -111,6 +190,13 @@ final class PhotosSession: NSObject {
     /// Starts over with nothing picked.
     func select() { picked = []; lastPicked = nil }
     func stopSelecting() { picked = nil; lastPicked = nil }
+
+    func pickAll() {
+        var all: Set<String> = []
+        assets.enumerateObjects { asset, _, _ in all.insert(asset.localIdentifier) }
+        picked = all
+        lastPicked = nil
+    }
 
     func pick(_ asset: PHAsset) {
         let id = asset.localIdentifier
@@ -140,24 +226,47 @@ final class PhotosSession: NSObject {
 
     func mark(_ asset: PHAsset, _ mark: Mark) {
         let id = asset.localIdentifier, old = marks[id] ?? .none
-        undos.append((id, old))
+        undos.append(Step(at: id, old: [id: old]))
         canUndo = true
-        set(old.applying(mark), for: id)
+        set([id: old.applying(mark)])
+    }
+
+    /// The photos `keep` would reject.
+    func rejectable(keeping asset: PHAsset) -> [String] { together.rejectable(keeping: asset.localIdentifier, marks: marks) }
+
+    /// Keeps this photo and rejects the others of its moment nobody has marked, as one step to undo.
+    func keep(_ asset: PHAsset) {
+        let others = rejectable(keeping: asset)
+        guard !others.isEmpty else { return }
+        undos.append(Step(at: asset.localIdentifier, old: Dictionary(uniqueKeysWithValues: others.map { ($0, .none) })))
+        canUndo = true
+        set(Dictionary(uniqueKeysWithValues: others.map { ($0, MarkState(label: nil, rating: 0, rejected: true)) }))
+    }
+
+    /// Where the next moment starts, after the one this place is in.
+    func nextMoment(after place: Int) -> Int? {
+        guard let id = asset(place)?.localIdentifier else { return nil }
+        let run = Set(together.run(of: id))
+        return (place + 1..<max(place + 1, assets.count)).first { !run.contains(assets.object(at: $0).localIdentifier) }
     }
 
     /// Takes back the last mark and says where that photo is, if it is in view.
     func undo() -> Int? {
         guard let last = undos.popLast() else { return nil }
         canUndo = !undos.isEmpty
-        set(last.marks, for: last.id)
-        return index(of: last.id)
+        set(last.old)
+        return index(of: last.at)
     }
 
-    private func set(_ new: MarkState, for id: String) {
-        let wasRejected = marks[id]?.rejected ?? false
-        marks[id] = new.isEmpty ? nil : new
-        if new.rejected != wasRejected { counts[.rejected] = max(0, (counts[.rejected] ?? 0) + (new.rejected ? 1 : -1)) }
-        if !store.set(new.isEmpty ? nil : .init(marks: new, pending: false), for: id) {
+    private func set(_ changes: [String: MarkState]) {
+        var all = marks, rejected = counts[.rejected] ?? 0
+        for (id, new) in changes {
+            if new.rejected != (all[id]?.rejected ?? false) { rejected += new.rejected ? 1 : -1 }
+            all[id] = new.isEmpty ? nil : new
+        }
+        marks = all
+        counts[.rejected] = max(0, rejected)
+        if !store.set(changes.mapValues { $0.isEmpty ? nil : .init(marks: $0, pending: false) }) {
             problem = "That mark couldn't be saved. This \(ThisDevice.name) may be out of space."
         }
     }
@@ -170,7 +279,7 @@ final class PhotosSession: NSObject {
 
     func closeViewer() {
         viewing = nil
-        if kind == .rejected { show(.rejected) }          // ones taken back leave only now, so nothing jumps mid-swipe
+        if kind == .rejected || kind == .together { reload() }          // ones taken back leave only now, so nothing jumps mid-swipe
     }
 
     // MARK: Deleting
@@ -207,9 +316,16 @@ final class PhotosSession: NSObject {
             defer { if waiting == attempt { waiting = nil } }
             do {
                 try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list as NSArray) }
-                undos.removeAll { ids.contains($0.id) }
+                let gone = Set(ids)
+                undos = undos.compactMap { step in
+                    var step = step
+                    step.old = step.old.filter { !gone.contains($0.key) }
+                    return step.old.isEmpty ? nil : step
+                }
                 canUndo = !undos.isEmpty
-                for id in ids where marks[id] != nil { set(.none, for: id) }
+                set(Dictionary(uniqueKeysWithValues: ids.filter { marks[$0] != nil }.map { ($0, .none) }))
+                together.remove(gone)
+                counts[.together] = together.count
                 if wasPicked { stopSelecting() }
                 refresh()
                 if locked > 0 { problem = "\(locked) stayed: Photos doesn't let other apps delete synced or shared photos." }
@@ -225,10 +341,12 @@ final class PhotosSession: NSObject {
     func covered() { if deleting { asked = true } }
 
     /// The library changed, here or in Photos. The photo being looked at stays; if it left, its neighbor takes over.
-    private func refresh() {
+    private func refresh() { count(); reload() }
+
+    private func reload() {
         let here = viewing ?? cursor, looking = viewing != nil, id = asset(here)?.localIdentifier
-        count()
         assets = fetch(kind)
+        counts[kind] = assets.count
         if let old = picked, !old.isEmpty {                 // never keep hold of a photo that is no longer in view
             var still: Set<String> = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(old), options: nil).enumerateObjects { asset, _, _ in
@@ -264,7 +382,7 @@ struct PhotosView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(session.picked.map { $0.isEmpty ? "Tap photos to select" : "\($0.count) selected" } ?? "On This \(ThisDevice.name)")
+                .navigationTitle(session.picked.map { $0.isEmpty ? "Select Photos" : "\($0.count) selected" } ?? "On This \(ThisDevice.name)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -272,6 +390,10 @@ struct PhotosView: View {
                         else { Button("Close") { session.close(); dismiss() } }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
+                        // Only here: screenshots are often all clutter, and other photos deserve a look first.
+                        if session.picked != nil, session.kind == .screenshots {
+                            Button("Select All") { session.pickAll() }.disabled(session.picked?.count == session.assets.count)
+                        }
                         if session.picked == nil { Button("Select") { session.select() }.disabled(session.assets.count == 0) }
                         Menu {
                             Picker("Thumbnails", selection: $size) { ForEach(ThumbSize.allCases) { Text($0.name).tag($0) } }
@@ -309,6 +431,7 @@ struct PhotosView: View {
                     Text("You let Winnow see only some photos. To cull them all, choose Full Access in Settings ▸ Winnow ▸ Photos.")
                         .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
                 }
+                if session.picked == nil, let last = session.leftOff { goOn(last) }
                 if session.assets.count == 0 { empty } else { PhotosGrid(session: session, size: $size) }
             }
             .safeAreaInset(edge: .bottom) {
@@ -319,33 +442,69 @@ struct PhotosView: View {
         }
     }
 
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(PhotosSession.Kind.allCases) { kind in
-                    let on = session.kind == kind
-                    Button { session.show(kind) } label: {
-                        Text("\(kind.name) \((session.counts[kind] ?? 0).formatted())")
-                            .font(.callout.weight(.semibold)).monospacedDigit()
-                            .padding(.horizontal, 14).frame(minHeight: 38)
-                            .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
-                            .foregroundStyle(on ? Color.white : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
+    private func goOn(_ last: PhotosSession.LeftOff) -> some View {
+        Button { session.goOn() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.forward.circle.fill").foregroundStyle(.tint)
+                Text("Go On Where You Left Off").fontWeight(.semibold)
+                Spacer(minLength: 0)
+                Text(last.date.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .font(.callout).lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.bottom, 8)
+    }
+
+    private var chips: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) { ForEach(PhotosSession.Kind.allCases) { chip($0) } }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+            .onChange(of: session.kind) { _, kind in withAnimation { scroll.scrollTo(kind.id, anchor: .center) } }
         }
     }
 
+    private func chip(_ kind: PhotosSession.Kind) -> some View {
+        let on = session.kind == kind
+        return Button { session.show(kind) } label: {
+            Text(kind.name + (session.counts[kind].map { " \($0.formatted())" } ?? ""))
+                .font(.callout.weight(.semibold)).monospacedDigit()
+                .padding(.horizontal, 14).frame(minHeight: 38)
+                .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+                .foregroundStyle(on ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     private var empty: some View {
-        ContentUnavailableView {
-            Label(session.kind == .rejected ? "Nothing rejected" : session.kind == .raw ? "No RAW photos" : "No photos", systemImage: "photo.on.rectangle")
-        } description: {
-            if session.kind == .raw { Text("There are no RAW photos in this \(ThisDevice.name)'s library that Winnow may see.") }
+        Group {
+            if session.counts[session.kind] == nil { ProgressView("Looking for photos taken together…") }
+            else {
+                ContentUnavailableView {
+                    Label(nothing, systemImage: "photo.on.rectangle")
+                } description: {
+                    if session.kind == .raw { Text("There are no RAW photos in this \(ThisDevice.name)'s library that Winnow may see.") }
+                    if session.kind == .together { Text("Photos taken within a few seconds of each other show here, so you can keep the best one.") }
+                }
+            }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private var nothing: String {
+        switch session.kind {
+        case .rejected: "Nothing rejected"
+        case .raw: "No RAW photos"
+        case .together: "No photos taken together"
+        case .screenshots: "No screenshots"
+        case .all: "No photos"
+        }
     }
 
     private func deleteBar(_ title: String, _ delete: @escaping () -> Void) -> some View {
@@ -421,6 +580,8 @@ private struct PhotosGrid: View {
     private func tile(_ asset: PHAsset, _ n: Int, _ side: CGFloat) -> some View {
         let marks = session.marks[asset.localIdentifier] ?? .none
         let picked = session.picked.map { $0.contains(asset.localIdentifier) }
+        let run = session.kind == .together ? session.together.run(of: asset.localIdentifier) : []
+        let starts = run.first == asset.localIdentifier         // shows where one moment ends and the next begins
         return Button {
             if ShiftClicks.take() { session.pick(to: n) } else if picked != nil { session.pick(asset) } else { session.viewing = n }
         } label: {
@@ -430,6 +591,12 @@ private struct PhotosGrid: View {
                 .frame(width: side, height: side).clipped()
                 .opacity(marks.rejected ? 0.35 : 1)
                 .overlay(alignment: .topLeading) { MarkBadge(marks: marks).padding(5) }
+                .overlay(alignment: .bottomLeading) {
+                    if starts {
+                        Label("\(run.count)", systemImage: "square.stack").font(.caption.weight(.semibold)).monospacedDigit()
+                            .padding(4).background(.black.opacity(0.6), in: Capsule()).padding(5)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if let picked {
                         Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.title3)
@@ -449,7 +616,7 @@ private struct PhotosGrid: View {
             else { Button("Select", systemImage: "checkmark.circle") { session.pick(asset) } }
         }
         .accessibilityAddTraits(picked == true ? .isSelected : [])
-        .accessibilityLabel("Photo, \(asset.creationDate?.formatted(date: .long, time: .shortened) ?? "no date")\(marks.rejected ? ", rejected" : "")")
+        .accessibilityLabel("Photo, \(asset.creationDate?.formatted(date: .long, time: .shortened) ?? "no date")\(marks.rejected ? ", rejected" : "")\(starts ? ", first of \(run.count) taken together" : "")")
     }
 }
 
@@ -526,6 +693,9 @@ private struct PhotosViewer: View {
     /// The next photo keeps the zoom and the spot, as on the Mac: a key went there, to compare the same detail.
     @State private var comparing = false
 
+    /// An iPhone on its side has no room for the strip.
+    @Environment(\.verticalSizeClass) private var heightClass
+
     private static var slide: Animation { .spring(response: 0.25, dampingFraction: 0.95) }
     private var here: Int { session.viewing ?? 0 }
     private var asset: PHAsset? { session.asset(session.viewing) }
@@ -536,6 +706,7 @@ private struct PhotosViewer: View {
             VStack(spacing: 0) {
                 topBar
                 pages
+                if session.kind == .together, heightClass != .compact { TogetherStrip(session: session, keep: keep) }
                 MarkBar(marks: asset.map { session.marks[$0.localIdentifier] ?? .none }) { mark($0) }
             }
         }
@@ -635,6 +806,13 @@ private struct PhotosViewer: View {
         if Pref.advanceAfterLabel { move(1, comparing: comparing) }
     }
 
+    /// On to the next moment: this one is decided.
+    private func keep() {
+        guard let asset, let at = session.viewing, !session.rejectable(keeping: asset).isEmpty else { return }
+        session.keep(asset)
+        if let next = session.nextMoment(after: at) { withAnimation(Self.slide) { session.viewing = next } }
+    }
+
     private func undo() {
         if let back = session.undo() { withAnimation(Self.slide) { session.viewing = back } }
     }
@@ -644,6 +822,61 @@ private struct PhotosViewer: View {
         self.comparing = comparing && zoom > 1
         // Zoomed in, the next photo takes this one's place at once: sliding would lose the spot.
         withAnimation(self.comparing ? nil : Self.slide) { session.viewing = here + step }
+    }
+}
+
+/// The photos of one moment, under the large one: tap one to see it, then keep the best. All of them show, so nothing is
+/// rejected unseen.
+private struct TogetherStrip: View {
+    let session: PhotosSession
+    let keep: () -> Void
+
+    var body: some View {
+        let asset = session.asset(session.viewing)
+        let run = asset.map { session.together.run(of: $0.localIdentifier) } ?? []
+        let others = asset.map { session.rejectable(keeping: $0).count } ?? 0
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                if let asset, let n = run.firstIndex(of: asset.localIdentifier) {
+                    Label("\(n + 1) of \(run.count) taken together", systemImage: "square.stack")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+                // Its place stays when there is nothing left to reject, so the strip never jumps.
+                Button("Keep This, Reject \(others)", action: keep)
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .buttonStyle(.bordered).tint(.white).keyboardShortcut("k", modifiers: [])
+                    .opacity(others > 0 ? 1 : 0).disabled(others == 0).accessibilityHidden(others == 0)
+            }
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 6) { ForEach(run, id: \.self) { thumb($0, current: $0 == asset?.localIdentifier) } }
+                }
+                .frame(height: 52)
+                .onChange(of: asset?.localIdentifier, initial: true) { _, id in if let id { scroll.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(maxWidth: 700).frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial.opacity(0.9))
+    }
+
+    @ViewBuilder private func thumb(_ id: String, current: Bool) -> some View {
+        if let at = session.index(of: id), let asset = session.asset(at) {
+            let marks = session.marks[id] ?? .none
+            Button { session.viewing = at } label: {
+                AssetImage(asset: asset, pixels: 156, fill: true, manager: session.images)
+                    .frame(width: 52, height: 52).clipped()
+                    .opacity(marks.rejected ? 0.35 : 1)
+                    .overlay(alignment: .topTrailing) { MarkBadge(marks: marks).scaleEffect(0.8, anchor: .topTrailing) }
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.accentColor, lineWidth: current ? 3 : 0))      // white is lost on a pale photo
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Photo \(at + 1)\(marks.rejected ? ", rejected" : "")")
+            .accessibilityAddTraits(current ? .isSelected : [])
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Where a zoomed photo sits. Offsets are from the middle of the view, in points, applied after scaling.
 enum ZoomMath {
@@ -36,6 +37,16 @@ enum SwipeMath {
 }
 
 enum GridMath {
+    /// The first of `count` photos, newest first, taken at `date` or before. Nil when all are newer.
+    static func place(at date: Date, count: Int, dates: (Int) -> Date) -> Int? {
+        var low = 0, high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if dates(middle) > date { low = middle + 1 } else { high = middle }
+        }
+        return low < count ? low : nil
+    }
+
     /// Where up and down arrows go from place `at` in a grid. Nil when already on the first or last row. Down into a
     /// last row that is too short lands on its last photo.
     static func row(from at: Int, by rows: Int, columns: Int, count: Int) -> Int? {

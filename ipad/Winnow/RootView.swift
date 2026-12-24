@@ -99,7 +99,7 @@ struct PadWelcome: View {
                 Spacer(minLength: 60)
                 Image("Mark").resizable().scaledToFit().frame(width: 120, height: 120)
                 Text("Winnow").font(.largeTitle.weight(.bold))
-                Text("Plug in your card reader, then choose the card. Winnow finds the photos inside it. Or take them from your camera over Wi-Fi.")
+                Text("Plug in your card reader, then choose the card. Winnow finds the photos inside it. Or take them from your camera over Wi-Fi, or clean up the photos already on this \(ThisDevice.name).")
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
                 Button { picking = true } label: {
                     Label("Open a Card or Folder", systemImage: "sdcard").font(.title3.weight(.semibold))

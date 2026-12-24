@@ -71,8 +71,12 @@ final class CameraMarks {
 
     /// Returns false when it couldn't be saved to disk.
     @discardableResult
-    func set(_ entry: Entry?, for key: String) -> Bool {
-        entries[key] = entry
+    func set(_ entry: Entry?, for key: String) -> Bool { set([key: entry]) }
+
+    /// Several at once, written to disk once. A nil entry forgets that photo's marks.
+    @discardableResult
+    func set(_ changes: [String: Entry?]) -> Bool {
+        for (key, entry) in changes { entries[key] = entry }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(entries).write(to: file, options: .atomic)
