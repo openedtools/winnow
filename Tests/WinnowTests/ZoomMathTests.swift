@@ -2,6 +2,17 @@ import XCTest
 @testable import Winnow
 
 final class ZoomMathTests: XCTestCase {
+    func testAPlaceIsFoundByDateWhenItsPhotoIsGone() {
+        let dates = [90.0, 70, 70, 40, 10].map { Date(timeIntervalSince1970: $0) }
+        func place(_ t: Double) -> Int? { GridMath.place(at: Date(timeIntervalSince1970: t), count: dates.count) { dates[$0] } }
+        XCTAssertEqual(place(95), 0)
+        XCTAssertEqual(place(70), 1)
+        XCTAssertEqual(place(60), 3)
+        XCTAssertEqual(place(10), 4)
+        XCTAssertNil(place(5))
+        XCTAssertNil(GridMath.place(at: dates[0], count: 0) { dates[$0] })
+    }
+
     private let view = CGSize(width: 400, height: 800)
     private var fitted: CGSize { ZoomMath.fitted(CGSize(width: 6000, height: 4000), in: view) }
 

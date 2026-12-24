@@ -32,6 +32,13 @@ final class CameraMarksTests: TempDirTestCase {
         XCTAssertFalse(MarkState.none.isKeeper)
     }
 
+    func testSeveralMarksAreSavedAndForgottenTogether() {
+        let marks = CameraMarks(file: store)
+        XCTAssertTrue(marks.set(["a": .init(marks: red, pending: false), "b": .init(marks: green, pending: false)]))
+        XCTAssertTrue(marks.set(["a": nil, "c": .init(marks: red, pending: false)]))
+        XCTAssertEqual(CameraMarks(file: store).all.mapValues(\.marks), ["b": green, "c": red])
+    }
+
     func testMarksSurviveClosingTheApp() {
         let key = CameraMarks.key(model: "ILCE-7M2", title: "DSC1.JPG", date: "2026-12-20T10:00:00", size: 5)
         XCTAssertTrue(CameraMarks(file: store).set(.init(marks: red, pending: true), for: key))

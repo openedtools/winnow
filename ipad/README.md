@@ -24,7 +24,10 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   (`photos-marks.json`), since Photos has no place for them. *Delete N Rejected* and the trash button go through iOS's
   own question, into Recently Deleted. RAW comes from the album iOS keeps (`smartAlbumRAW`): asking each photo for its
   file types is slow in a big library. A RAW and JPG shot together are one photo there, and go together.
-  *Select* and Shift-click work here too, to delete many at once.
+  *Select* and Shift-click work here too, to delete many at once; screenshots also have *Select All*.
+  *Taken Together* shows photos taken within 3 seconds of each other (`TakenTogether.swift`), with a strip of that moment
+  under the large photo. *Keep This, Reject N* (K) rejects the others that have no marks yet and goes to the next moment.
+  *Go On Where You Left Off* opens the photo looked at last time, or the next older one if it was deleted.
   Arrows, Space, Return, Esc, 1–8, X or \`, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
   spot from photo to photo, as on the Mac.
 - **Copy:** filter to your picks, then *Copy*. Choose the RAW files exactly as shot, or a JPG of each at 1080, 2048,
