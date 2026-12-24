@@ -23,6 +23,8 @@ public sealed class BurstStrip : Border
     private readonly TextBlock counter = new() { FontSize = 11, Foreground = Theme.Secondary, VerticalAlignment = VerticalAlignment.Center };
     private readonly Chip keep = new() { Active = true, ToolTip = "Reject the shots of this burst you haven't marked (K)", HorizontalAlignment = HorizontalAlignment.Right };
     private readonly TextBlock keepText;
+    private readonly Chip rejectAll = new() { Active = true, ActiveForeground = Theme.Danger, ToolTip = "Reject every shot of this burst you haven't marked (Shift+X)", Margin = new Thickness(0, 0, 8, 0) };
+    private readonly TextBlock rejectAllText;
     private readonly StackPanel shots = new() { Orientation = Orientation.Horizontal };
     private readonly ScrollViewer scroll;
     private int? current;
@@ -37,9 +39,15 @@ public sealed class BurstStrip : Border
         keepText = keep.Label("", 12.5);
         keep.Click += () => { if (lib.CursorId is { } id) lib.KeepFromBurst(id); };
 
+        rejectAllText = rejectAll.Label("", 12.5);
+        rejectAll.Click += () => { if (lib.CursorId is { } id) lib.RejectBurst(id); };
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(rejectAll);
+        buttons.Children.Add(keep);
         var header = new Grid { Height = 28, Margin = new Thickness(0, 0, 0, 8) };
         header.Children.Add(counter);
-        header.Children.Add(keep);
+        header.Children.Add(buttons);
 
         scroll = new ScrollViewer
         {
@@ -75,9 +83,12 @@ public sealed class BurstStrip : Border
         }
         foreach (BurstShot shot in shots.Children) shot.Update(shot.Photo.Id == id);
 
-        int at = place - start, others = lib.Rejectable(id).Count;
+        int at = place - start, others = lib.Rejectable(id).Count, all = lib.UnmarkedInBurst(id).Count;
         counter.Text = $"{place + 1} of {burst.Count} in this burst";
         keepText.Text = $"Keep This, Reject {others}";
+        rejectAllText.Text = all < burst.Count ? $"Reject {all} Unmarked" : $"Reject All {all}";
+        // With this shot marked to keep, it would do the same as the button beside it.
+        rejectAll.Visibility = all != others ? Visibility.Visible : Visibility.Collapsed;
         // Its place stays when there is nothing left to reject, so the strip never jumps.
         keep.Visibility = others > 0 ? Visibility.Visible : Visibility.Hidden;
 

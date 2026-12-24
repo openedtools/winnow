@@ -50,6 +50,36 @@ final class BurstTests: TempDirTestCase {
         XCTAssertEqual(lib.selection, [2])
     }
 
+    func testRejectingAWholeBurstLeavesMarkedShotsAndMovesOn() {
+        let lib = library([10, 10, 11, 11, 50], advance: true)
+        lib.photos[1].rating = 3
+        lib.setSelection([2], cursor: 2)
+        XCTAssertTrue(lib.canRejectBurst)
+        lib.rejectBurst(2)
+        XCTAssertEqual(lib.photos.map(\.rejected), [true, false, true, true, false])
+        XCTAssertEqual(lib.cursorID, 4, "past the burst")
+        lib.undo()
+        XCTAssertFalse(lib.photos.contains(where: \.rejected))
+        XCTAssertEqual(lib.selection, [2], "one step, back where it was")
+    }
+
+    func testRejectingAWholeBurstWhileAFilterHidesRejects() {
+        let lib = library([10, 10, 10, 50], advance: true)
+        lib.toggleUnlabeledOnly()
+        lib.toggleHideRejected()
+        lib.setSelection([1], cursor: 1)
+        lib.rejectBurst(1)
+        XCTAssertEqual(lib.visible, [3])
+        XCTAssertEqual(lib.selection, [3])
+    }
+
+    func testRejectingAWholeBurstNeedsABurst() {
+        let lib = library([10, 50, 90])
+        XCTAssertFalse(lib.canRejectBurst)
+        lib.rejectBurst(0)
+        XCTAssertFalse(lib.photos.contains(where: \.rejected))
+    }
+
     func testUndoingOneMarkGoesBackToThatShotOfTheBurst() {
         let lib = library([10, 10, 11, 11], advance: true)
         lib.setLabel(.green)

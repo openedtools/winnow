@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-24: Reject a whole moment or burst, and a list of keys on iPhone and iPad
+Why: asked for by the owner. Often none of the near copies is worth keeping. It rejects only photos without marks, as one step to undo, and the button says so ("Reject 2 Unmarked") when some stay. Shift with the reject key, on every platform. The Mac and Windows already listed their keys under ?; iPhone and iPad now do too, and show them only with a keyboard attached.
+
 ## 2026-12-24: "Taken Together" on iPhone and iPad goes by time, 3 seconds from one photo to the next
 Why: near copies fill a phone's library, and the owner likes Winnow most for cleaning that up. It never looks at the pictures, so it only puts photos side by side: all of a moment's photos show in a strip, and "Keep This, Reject N" marks the unmarked others as one step to undo. Nothing is deleted without iOS's own question. Longer than 3 seconds joins different scenes. Screenshots are left out. The burst rule for cards (three or more within a second) stays as it is. Chosen by Claude.
 Don't retry: leaving screenshots out in the Photos search itself (`(mediaSubtypes & x) == 0`). It finds no photos at all; ask each photo instead.

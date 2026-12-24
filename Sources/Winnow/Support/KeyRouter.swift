@@ -7,6 +7,7 @@ import AppKit
 ///   ⌥1–⌥5      star rating                             ⌥0         clear rating
 ///   ` / X / ⌫  reject                                  F / U      labeled-only / unlabeled-only filter
 ///   K          keep this shot of a burst, reject the rest (loupe)
+///   ⇧X         reject the whole burst (loupe)
 ///   A          toggle auto-advance after labeling
 ///   ⇧1–⇧8      filter by one color                     ⇧0         clear filters
 ///   ← → ↑ ↓    move (⇧ extends selection)              Space / E  loupe ⇄ grid
@@ -83,7 +84,9 @@ enum KeyRouter {
         // ── letters ────────────────────────────────────────────────────────
         guard mods.isEmpty || shift, let ch = e.charactersIgnoringModifiers?.lowercased(), !repeating else { return false }
         switch ch {
-        case "x", "`", "§": lib.toggleReject()                                       // left of 1: ` on US keyboards, § on many others
+        case "x", "`", "§", "~", "±":
+            if shift, loupe, !lib.currentBurst.isEmpty { if let id = lib.cursorID { lib.rejectBurst(id) } }
+            else if ch != "~", ch != "±" { lib.toggleReject() }                      // left of 1: ` on US keyboards, § on many others
         case "k": if loupe, let id = lib.cursorID { lib.keepFromBurst(id) }        // only where the burst is in view
         case "f": lib.toggleLabeledOnly()
         case "u": lib.toggleUnlabeledOnly()

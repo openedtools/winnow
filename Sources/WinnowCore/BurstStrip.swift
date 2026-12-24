@@ -15,20 +15,44 @@ struct BurstStrip: View {
     private var place: String {
         // Short: on an iPhone it shares the line with the button.
         "\((ids.firstIndex(of: current) ?? 0) + 1) of \(ids.count)"
-            + (focus.sharp.isEmpty ? " in this burst" : !isSharp(current) ? " · Softer" : focus.sharp.count == 1 ? " · Sharpest" : " · Sharp")
+            + (focus.sharp.isEmpty ? " in burst" : !isSharp(current) ? " · Softer" : focus.sharp.count == 1 ? " · Sharpest" : " · Sharp")
     }
 
     var body: some View {
         let _ = lib.revision                 // the marks on these shots changed
-        let others = lib.rejectable(keeping: current).count
+        let others = lib.rejectable(keeping: current).count, all = lib.unmarkedInBurst(current).count
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Label(place, systemImage: "square.stack.3d.down.right")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 // Its place stays when there is nothing left to reject, so the strip never jumps.
-                Button("Keep This, Reject \(others)") { lib.keepFromBurst(current) }
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                // With this shot marked to keep, it would do the same as the button beside it.
+                if all != others {
+                    Button { lib.rejectBurst(current) } label: {
+                        HStack(spacing: 6) {
+                            Text(TakenTogether.rejectAllTitle(all, of: ids.count))
+                            #if os(iOS)
+                            KeyHint(key: "⇧X")
+                            #endif
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    .buttonStyle(.bordered).tint(.red)
+                    #if os(iOS)
+                    .background { RejectAllKeys { lib.rejectBurst(current) } }
+                    #endif
+                    .help("Reject every shot of this burst you haven't marked (⇧X)")
+                }
+                Button { lib.keepFromBurst(current) } label: {
+                    HStack(spacing: 6) {
+                        Text("Keep This, Reject \(others)")
+                        #if os(iOS)
+                        KeyHint(key: "K")
+                        #endif
+                    }
+                }
+                    .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     .buttonStyle(.bordered).tint(.white)
                     #if os(iOS)
                     .keyboardShortcut("k", modifiers: [])        // on the Mac, KeyRouter has it

@@ -122,6 +122,8 @@ struct WinnowCommands: Commands {
             Button("Reject / Un-reject    X") { lib.toggleReject() }
             Button("Keep This Shot, Reject Rest of Burst    K") { if let id = lib.cursorID { lib.keepFromBurst(id) } }
                 .disabled(lib.viewMode != .loupe || !lib.canKeepFromBurst)
+            Button("Reject Whole Burst    ⇧X") { if let id = lib.cursorID { lib.rejectBurst(id) } }
+                .disabled(lib.viewMode != .loupe || !lib.canRejectBurst)
             Divider()
             Button("Show Only Labeled    F") { lib.toggleLabeledOnly() }
             Button("Show Only Unlabeled    U") { lib.toggleUnlabeledOnly() }

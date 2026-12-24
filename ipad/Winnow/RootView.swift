@@ -36,6 +36,7 @@ struct RootView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { access.open(url, in: lib) }
         }
+        .sheet(isPresented: $lib.showShortcuts) { KeysSheet(place: .card) }
         .sheet(item: $outbox.sharing) { ShareSheet(files: $0.files).presentationDetents([.medium, .large]) }
         .alert("Winnow can't add to Photos", isPresented: $outbox.needsPermission) {
             Button("Open Settings") {

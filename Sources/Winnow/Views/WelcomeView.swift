@@ -120,6 +120,7 @@ struct ShortcutsSheet: View {
             ("⌥1 – ⌥5", "Star rating"),
             ("`  or  X  or  ⌫", "Reject / un-reject"),
             ("K", "Keep this shot of a burst, reject the rest (in the loupe)"),
+            ("⇧X", "Reject the whole burst (in the loupe)"),
             ("⌘Z  /  ⇧⌘Z", "Undo / redo"),
         ]),
         ("Find your keepers", [

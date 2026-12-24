@@ -56,6 +56,7 @@ download (Windows 10 or 11, 64-bit; nothing to install, it carries its own .NET)
 | `⌥1`–`⌥5`, `⌥0` | Star rating, clear rating |
 | `` ` ``, `X` or `⌫` | Reject / un-reject |
 | `K` | In the loupe: keep this shot of a burst, reject the rest |
+| `⇧X` | In the loupe: reject the whole burst |
 | `⇧1`–`⇧8` | Filter by color (combine several) |
 | `⇧0` | Clear all filters |
 | `F` | Show labeled photos only |

@@ -36,6 +36,17 @@ final class TakenTogetherTests: XCTestCase {
         XCTAssertEqual(found.rejectable(keeping: "4", marks: [:]), [])
     }
 
+    func testRejectingAllLeavesMarkedPhotosAlone() {
+        let found = TakenTogether(shots([1, 2, 3, 90]))
+        XCTAssertEqual(found.unmarked(with: "1", marks: [:]), ["0", "1", "2"])
+        XCTAssertEqual(found.unmarked(with: "1", marks: ["0": red]), ["1", "2"])
+        XCTAssertEqual(found.unmarked(with: "1", marks: ["1": reject]), ["0", "2"], "this one is rejected already")
+        XCTAssertEqual(found.unmarked(with: "3", marks: [:]), [], "taken alone")
+        XCTAssertEqual(TakenTogether.rejectAllTitle(2, of: 2), "Reject Both")
+        XCTAssertEqual(TakenTogether.rejectAllTitle(5, of: 5), "Reject All 5")
+        XCTAssertEqual(TakenTogether.rejectAllTitle(2, of: 3), "Reject 2 Unmarked")
+    }
+
     func testDeletedPhotosLeaveTheirMoment() {
         var found = TakenTogether(shots([1, 2, 3, 50, 51]))
         found.remove(["1", "3"])
