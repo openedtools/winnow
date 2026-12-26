@@ -28,6 +28,9 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
   *Taken Together* shows photos taken within 3 seconds of each other (`TakenTogether.swift`), with a strip of that moment
   under the large photo. *Keep This, Reject N* (K) rejects the others that have no marks yet and goes to the next moment.
   *Reject Both* or *Reject All N* (Shift with X or \`) rejects the ones without marks, this photo too. Bursts on a card have it as well.
+  Once something is marked, a second row of chips shows only your colors (several at once), stars or rejects, with Undo
+  and *Clear* beside them: rejects, colors and stars, or all marks at once, never the photos. With colors or stars picked
+  out, Clear is only for the photos shown. A card has the same under *Options ▸ Clear Marks*, for the whole folder.
   *Go On Where You Left Off* opens the photo looked at last time, or the next older one if it was deleted.
   Arrows, Space, Return, Esc, 1–8, X or \`, Z and ⌘Z work here as they do on a card. Zoomed in, the arrow keys stay on the same
   spot from photo to photo, as on the Mac.

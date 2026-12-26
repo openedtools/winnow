@@ -12,6 +12,7 @@ struct LibraryView: View {
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var copying = false
+    @State private var clearing: ClearMarks?
     /// Photos picked to label or copy together; nil when not selecting.
     @State private var picks: Picks?
     /// The white frame is where the person put it, with the arrow keys or by opening a photo. It sits on the first photo
@@ -105,6 +106,8 @@ struct LibraryView: View {
                         Toggle("Include Subfolders", isOn: Binding(get: { Pref.includeSubfolders }, set: { _ in lib.toggleSubfolders() }))
                         Button("Show Tips Again") { tips.handle(.showAgain) }
                         Button("Keyboard Shortcuts") { lib.showShortcuts = true }
+                        Menu("Clear Marks") { ForEach(ClearMarks.allCases) { what in Button(what.title) { clearing = what } } }
+                            .disabled(!lib.hasPhotos)
                         if lib.rejectedCount > 0 {
                             Divider()
                             Button("Delete \(lib.rejectedCount) Rejected…", systemImage: "trash", role: .destructive) { deleter.askRejected(in: lib) }
@@ -122,6 +125,7 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $copying) { CopySheet(lib: lib, access: access, outbox: outbox, ids: pickedIDs ?? lib.visible) }
+            .clearMarksAlert($clearing, count: { $0.count(in: lib.markTally) }) { lib.clearMarks($0) }
             .task(id: lib.isScanning) { await findWiFiMarks() }
             // A filter can hide picked photos, and re-reading the folder renumbers them all.
             .onChange(of: signals.reloads) { picks?.keep(lib.visible) }

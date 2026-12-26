@@ -662,6 +662,18 @@ final class Library {
         flash(result.message)
     }
 
+    /// How many photos in the folder have each mark, shown or hidden by a filter.
+    var markTally: MarkTally { MarkTally(photos.lazy.map(\.markState)) }
+
+    /// Takes marks off every photo in the folder, shown or hidden by a filter, as one step to undo.
+    func clearMarks(_ what: ClearMarks) {
+        let ids = photos.indices.filter { what.applied(to: photos[$0].markState) != photos[$0].markState }
+        guard !ids.isEmpty else { return }
+        let result = culling.clear(what, on: ids, in: &photos)
+        marksDidChange(result.changed)
+        flash(result.message)
+    }
+
     func undo() { showReplay(culling.undo(in: &photos)) }
     func redo() { showReplay(culling.redo(in: &photos)) }
 

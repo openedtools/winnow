@@ -69,6 +69,11 @@ final class Culling {
         return Result(changed: changed, message: "Marks added to \(ids.count) photo\(ids.count == 1 ? "" : "s")")
     }
 
+    /// Takes marks off, as one step to undo.
+    func clear(_ what: ClearMarks, on ids: [Int], in photos: inout [Photo]) -> Result {
+        apply("Marks cleared", to: ids, in: &photos) { $0.markState = what.applied(to: $0.markState) }
+    }
+
     private func apply(_ text: String, to ids: [Int], keeping kept: Int? = nil, in photos: inout [Photo], _ mutate: (inout Photo) -> Void) -> Result {
         var changes: [Change] = []
         for id in ids {
