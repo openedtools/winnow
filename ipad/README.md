@@ -59,6 +59,8 @@ where `swift test` covers it):
   downloads the original when the camera offers it, else the largest preview.
 - When the camera goes away partway through the list, Winnow keeps what came, says some photos are missing and offers
   *Try Again*. A folder it can't read costs only that folder. A download stops after two photos in a row get no answer.
+- Photos downloaded before are dimmed with a small arrow, and *Select New* picks the rest. `CameraHistory` remembers
+  them by name, date and size (`camera-downloaded.txt`), also after the downloads are deleted.
 - Marks made before a download are kept on the device by `CameraMarks` (`camera-marks.json`), saved at every tap, so a
   dropped connection loses nothing: reconnecting brings them back and picks the keepers not yet downloaded. A
   download gives each file its marks, sidecar included. The card itself is never written to or deleted from.
