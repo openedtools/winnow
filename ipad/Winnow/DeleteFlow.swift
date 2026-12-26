@@ -16,6 +16,35 @@ final class DeleteFlow {
     /// How many photos are being deleted right now; 0 when none.
     private(set) var deleting = 0
     var busy: Bool { deleting > 0 }
+    /// While copied photos are checked and deleted one by one: how many are done, and a way to stop.
+    private(set) var checked: Int?
+    @ObservationIgnored private var stopping = StopFlag()
+
+    func stop() { stopping.set() }
+
+    /// Deletes copied photos that are exactly the same as their copies. The caller has asked.
+    func clear(_ receipts: [CopyReceipt], in lib: Library, done: @escaping () -> Void) {
+        guard !busy, !receipts.isEmpty else { return }
+        let flag = StopFlag()
+        stopping = flag
+        deleting = receipts.count
+        checked = 0
+        lib.deleteCopied(receipts, goOn: { !flag.isSet }) { [weak self] n in
+            self?.checked = n
+        } done: { [weak self] _ in
+            self?.deleting = 0
+            self?.checked = nil
+            done()
+        }
+    }
+
+    /// Set from the screen, read by the thread that deletes.
+    private final class StopFlag {
+        private var value = false
+        private let lock = NSLock()
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func set() { lock.lock(); value = true; lock.unlock() }
+    }
 
     func ask(_ photos: [Photo], in lib: Library, rejects: Bool = false) {
         guard !photos.isEmpty, !busy, let folder = lib.folderURL else { return }
@@ -70,7 +99,15 @@ struct DeleteQuestions: ViewModifier {
                 if flow.busy {
                     ZStack {
                         Color.black.opacity(0.5).ignoresSafeArea()
-                        ProgressView("Deleting \(flow.deleting == 1 ? "the photo" : "\(flow.deleting) photos")… Keep the card plugged in.")
+                        VStack(spacing: 16) {
+                            if let checked = flow.checked {
+                                ProgressView(value: Double(checked), total: Double(flow.deleting)).frame(maxWidth: 280)
+                                Text("Checking and deleting \(min(checked + 1, flow.deleting)) of \(flow.deleting)… Keep the card plugged in.")
+                                Button("Stop") { flow.stop() }.buttonStyle(.bordered)
+                            } else {
+                                ProgressView("Deleting \(flow.deleting == 1 ? "the photo" : "\(flow.deleting) photos")… Keep the card plugged in.")
+                            }
+                        }
                             .multilineTextAlignment(.center)
                             .padding(24)
                             .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

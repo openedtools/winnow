@@ -108,6 +108,8 @@ final class Library {
     var unlabeledCount = 0
     /// A drag-to-folder copy that is running (or just finished).
     var copyJob: ExportJob?
+    /// What the last copy put where, for `clearable`. Set to nil to stop offering it.
+    var copied: CopiedPhotos?
 
     // MARK: Plain state
     @ObservationIgnored var photos: [Photo] = []
@@ -218,6 +220,7 @@ final class Library {
         gridScrolledDown = false
         pipeline.resetForNewFolder()
         photos = []
+        copied = nil
         culling.forgetUndo()
         folderURL = nil
         filter = PhotoFilter()
@@ -731,9 +734,44 @@ final class Library {
                 self.flash("Copied \(n) \(what)\(n == 1 ? "" : "s") to \(name)" + (job.skipped > 0 ? " (\(job.skipped) already there)" : "")
                            + (smaller.isEmpty ? "" : "." + smaller), duration: smaller.isEmpty ? 2.5 : 8)
             }
+            if !job.receipts.isEmpty { self.copied = CopiedPhotos(receipts: job.receipts, destination: folder) }
             self.copyJob = nil
         }
+        copied = nil
         job.start(photos: chosen, to: folder, options: options)
+    }
+
+    /// The photos of the last copy of originals, while this folder stays open.
+    struct CopiedPhotos {
+        let receipts: [CopyReceipt]
+        let destination: URL
+    }
+
+    /// Those of the last copy that are still here, with the same marks: marks made since are not on the copy.
+    var clearable: [CopyReceipt] {
+        guard let copied else { return [] }
+        let now = Dictionary(photos.map { ($0.stamp, $0.markState) }, uniquingKeysWith: { a, _ in a })
+        return copied.receipts.filter { now[$0.photo.stamp] == $0.photo.markState }
+    }
+
+    /// Checks each photo against its copy and deletes the ones that match, for good. `done` gets how many went.
+    func deleteCopied(_ receipts: [CopyReceipt], goOn: @escaping () -> Bool, progress: @escaping (Int) -> Void,
+                      done: @escaping (CardCleaner.Outcome) -> Void) {
+        sidecars.flush()                                               // no half-written sidecars racing the delete
+        DispatchQueue.global(qos: .userInitiated).async {
+            // By place in `receipts`: photo ids may have been handed out again since the copy.
+            let numbered = receipts.enumerated().map { n, r in var p = r.photo; p.id = n; return CopyReceipt(photo: p, files: r.files) }
+            let outcome = CardCleaner.deleteCopied(numbered, goOn: goOn) { n in DispatchQueue.main.async { progress(n) } }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.copied = nil
+                self.removePhotos(Set(outcome.deleted.map { receipts[$0].photo.stamp }))
+                let n = outcome.deleted.count, kept = outcome.failures.count
+                self.flash("Checked and deleted \(n) photo\(n == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: outcome.bytes, countStyle: .file))"
+                           + (kept > 0 ? ". \(kept) problem\(kept == 1 ? "" : "s") (\(outcome.failures[0]))" : ""), duration: kept > 0 ? 8 : 3)
+                done(outcome)
+            }
+        }
     }
 
     // MARK: - Deleting from disk

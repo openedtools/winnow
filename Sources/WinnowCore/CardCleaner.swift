@@ -104,6 +104,63 @@ enum CardCleaner {
         }
     }
 
+    // MARK: - Only what is safely copied
+
+    /// Deletes each photo only after reading it and its copy from start to end and finding them the same. A photo
+    /// whose copy is missing, changed or can't be read stays, and is reported. `goOn` is asked between photos and
+    /// between chunks; once it says no, nothing more is deleted.
+    static func deleteCopied(_ receipts: [CopyReceipt], remover: Remover = defaultRemover, goOn: () -> Bool = { true },
+                             progress: ((Int) -> Void)? = nil) -> Outcome {
+        var outcome = Outcome()
+        for (index, receipt) in receipts.enumerated() {
+            guard goOn() else { break }
+            progress?(index)
+            let name = receipt.photo.name
+            guard receipt.files.first?.original == receipt.photo.url,
+                  Set(receipt.files.map(\.original)) == Set([receipt.photo.url] + receipt.photo.companions) else {
+                outcome.failures.append("\(name): not all of its files were copied")
+                continue
+            }
+            guard receipt.files.allSatisfy({ sameBytes($0.original, $0.copy, goOn: goOn) }), labelsCopied(receipt) else {
+                if goOn() { outcome.failures.append("\(name): its copy isn't exactly the same") }
+                continue
+            }
+            guard goOn() else { break }
+            let one = delete([receipt.photo], mode: .permanent, remover: remover)
+            outcome.deleted.formUnion(one.deleted)
+            outcome.failures += one.failures
+            outcome.bytes += one.bytes
+        }
+        return outcome
+    }
+
+    /// A labels file goes with its photo, so there must be one beside the copy too.
+    private static func labelsCopied(_ receipt: CopyReceipt) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: (receipt.photo.sidecar ?? XMPSidecar.url(for: receipt.photo.url)).path) else { return true }
+        return fm.fileExists(atPath: XMPSidecar.url(for: receipt.files[0].copy).path)
+    }
+
+    /// Every byte of two different files is equal. The same file under two names is not a copy.
+    static func sameBytes(_ a: URL, _ b: URL, goOn: () -> Bool = { true }) -> Bool {
+        guard !ExportJob.sameFile(a, b), let fa = try? FileHandle(forReadingFrom: a) else { return false }
+        defer { try? fa.close() }
+        guard let fb = try? FileHandle(forReadingFrom: b) else { return false }
+        defer { try? fb.close() }
+        // From the drives themselves: what is still in memory from the copy would prove nothing.
+        _ = fcntl(fa.fileDescriptor, F_NOCACHE, 1)
+        _ = fcntl(fb.fileDescriptor, F_NOCACHE, 1)
+        let chunk = 4 << 20
+        while goOn() {
+            let equal: Bool? = autoreleasepool {
+                guard let da = try? fa.read(upToCount: chunk) ?? Data(), let db = try? fb.read(upToCount: chunk) ?? Data(), da == db else { return false }
+                return da.isEmpty ? true : nil
+            }
+            if let equal { return equal }
+        }
+        return false
+    }
+
     /// "Untitled", the volume a file lives on, and whether it looks like removable media.
     static func volumeInfo(for url: URL) -> (name: String, external: Bool) {
         let values = try? url.resourceValues(forKeys: [.volumeNameKey, .volumeIsInternalKey, .volumeIsRootFileSystemKey])

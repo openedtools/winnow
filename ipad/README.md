@@ -28,6 +28,8 @@ The same engine as the Mac app (`Sources/WinnowCore`, compiled into this app as 
 - **Delete:** the trash button on one photo, *Select* for several, or *Options ▸ Delete Rejected*. Winnow always asks
   first (`DeleteFlow.swift`), and a RAW takes its paired JPG and labels file with it. iOS has no Trash on a memory card,
   so it is for good. Not possible while photos are being copied.
+- **Clear a card:** after copying originals, Winnow offers to delete them from the card. It reads every photo and its
+  copy from start to end first, and keeps any that differ (`CardCleaner.deleteCopied`).
 - **Thumbnail size:** five steps, by pinching the grid or from *Options*; an iPhone also has − and + at the bottom,
   from five photos across to one.
 
