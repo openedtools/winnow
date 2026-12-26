@@ -2,7 +2,7 @@
 
 <img src="docs/icon.png" width="120" align="right" alt="Winnow icon">
 
-**A fast, free photo culler for macOS.** Point it at a card or a folder of RAW files, fly through the
+**A fast, free photo culler for Mac and Windows, coming soon to iPhone and iPad.** Point it at a card or a folder of RAW files, fly through the
 embedded previews, tap `1` for red, filter down to what you kept, and drag the keepers out to a folder.
 
 Winnow is built for the first pass of a shoot: thousands of frames in, a few hundred keepers out, in
@@ -15,6 +15,7 @@ your keepers and copy them out, step by step.
 - Opens a folder instantly; thumbnails come from the JPEG preview already inside every RAW file.
 - MIT licensed. Free forever.
 - **Windows:** a native WPF version lives in [`windows/`](windows/README.md), with the same keys and the same sidecars.
+- **iPhone and iPad:** coming soon to the App Store, in testing now. The app lives in [`ipad/`](ipad/README.md) and shares its engine with the Mac app.
 
 ## Download
 

@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-26: The site says "coming soon to the App Store", not "with Apple for review"
+Why: the iPhone and iPad app has not been submitted yet, and the site only says what is true. No App Store badge until there is a page to link to. The places to change on launch day are named in a comment at the top of `site/index.html`.
+
 ## 2026-12-23: A new JPG never shares a name with another photo's files
 Why: `DSC00001.jpg` made beside another shoot's `DSC00001.ARW` wrote its marks into that photo's `DSC00001.xmp`, and the next scan took the two for a pair. The JPG is now called `DSC00001-1.jpg`. This also happens beside your own copied RAW of the same photo, on purpose: telling them apart isn't worth the risk.
 Don't retry: leaving the name and skipping the marks. The JPG would still pair with the other RAW, and deleting one would delete both.

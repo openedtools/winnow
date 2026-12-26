@@ -30,8 +30,13 @@ kbd { font: 600 .82em ui-monospace, SFMono-Regular, Menlo, monospace; background
 .btn.win { background: linear-gradient(135deg, #e7e3dd, #bfc6d4); box-shadow: 0 6px 22px rgba(0, 0, 0, .3); }
 .btn:hover { transform: translateY(-2px); box-shadow: 0 10px 28px rgba(233, 132, 106, .4); }
 .btn small { font-weight: 500; font-size: .78rem; opacity: .75; }
-.version { color: var(--muted); font-size: .9rem; margin: 1rem 0 3rem; }
+.version { color: var(--muted); font-size: .9rem; margin: 1rem 0 1.2rem; }
 .version a { color: var(--muted); }
+.soon { display: inline-block; margin-bottom: 3rem; padding: .5rem 1.1rem; border: 1px solid #4a4150; border-radius: 99px; background: rgba(30, 33, 40, .7); color: var(--ink); font-size: .95rem; text-decoration: none; }
+.soon:hover { border-color: var(--sun); }
+.soon b, .tag { color: var(--sun); font-weight: 650; }
+.soon b { margin-right: .35rem; }
+.tag { margin: 0 0 .5rem; font-size: .95rem; }
 .window { border-radius: 12px; overflow: hidden; border: 1px solid #343843; box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .03); }
 .hero .window { max-width: 1180px; margin: 0 auto; transform: translateY(2.5rem); }
 
