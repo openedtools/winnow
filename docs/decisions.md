@@ -6,6 +6,9 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-26: The photo library filters by color, and marks can be cleared all at once
+Why: asked for by the owner. Colors could be given there but not picked out again. The marks get a row of their own, because behind the other chips nobody would find them. Clearing asks first, is one Undo and never touches a photo. With colors or stars picked out it clears only what is shown. Not on the Mac or Windows: there Select All and the clear keys (0, Alt or Option with 0, X with only rejects showing) do it.
+
 ## 2026-12-24: Reject a whole moment or burst, and a list of keys on iPhone and iPad
 Why: asked for by the owner. Often none of the near copies is worth keeping. It rejects only photos without marks, as one step to undo, and the button says so ("Reject 2 Unmarked") when some stay. Shift with the reject key, on every platform. The Mac and Windows already listed their keys under ?; iPhone and iPad now do too, and show them only with a keyboard attached.
 

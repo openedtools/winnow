@@ -6,14 +6,17 @@ import Photos
 @MainActor @Observable
 final class PhotosSession: NSObject {
     enum Kind: String, CaseIterable, Identifiable {
-        case raw, all, together, screenshots, rejected
+        case raw, all, together, screenshots, labeled, rejected
         var id: String { rawValue }
+        /// Goes by what the person marked, not by what the photo is.
+        var byMarks: Bool { self == .labeled || self == .rejected }
         var name: String {
             switch self {
             case .raw: "RAW"
             case .all: "All"
             case .together: "Taken Together"
             case .screenshots: "Screenshots"
+            case .labeled: "Labeled"
             case .rejected: "Rejected"
             }
         }
@@ -22,10 +25,17 @@ final class PhotosSession: NSObject {
 
     private(set) var access = Access.unknown
     private(set) var kind = Kind.all
+    /// Which colors and stars `labeled` shows.
+    private(set) var filter = MarkFilter()
+    /// Where turning a filter by marks off goes back to.
+    @ObservationIgnored private var before = Kind.all
     /// Newest first. Photos hands these out as they are asked for, so a library of any size opens at once.
     private(set) var assets = PHFetchResult<PHAsset>()
     private(set) var counts: [Kind: Int] = [:]
     private(set) var marks: [String: MarkState] = [:]
+    /// Of the marked photos Winnow can still see: some may have been deleted in Photos.
+    private(set) var tally = MarkTally()
+    @ObservationIgnored private var present: Set<String> = []
     /// The place in `assets` of the photo shown large.
     var viewing: Int? { didSet { if let viewing { place(viewing); remember() } } }
     /// The place with the white frame in the grid: the last photo looked at, or where the arrow keys went.
@@ -89,11 +99,11 @@ final class PhotosSession: NSObject {
 
     private static let placeKey = "photosLeftOff"
 
-    /// A big library takes more than one sitting. Rejected is only for checking before a delete, so it isn't a place.
+    /// A big library takes more than one sitting. Photos picked out by their marks come and go, so those aren't a place.
     private func remember() {
         begun = true
         leftOff = nil
-        if kind != .rejected, let asset = asset(viewing) {
+        if !kind.byMarks, let asset = asset(viewing) {
             UserDefaults.standard.set([kind.rawValue, asset.localIdentifier, String(asset.creationDate?.timeIntervalSince1970 ?? 0)], forKey: Self.placeKey)
         }
     }
@@ -120,19 +130,53 @@ final class PhotosSession: NSObject {
         if let at = place(of: leftOff, in: assets) { viewing = at } else { self.leftOff = nil }
     }
 
-    func show(_ kind: Kind) {
+    func show(_ kind: Kind, _ filter: MarkFilter = MarkFilter()) {
         let framed = asset(cursor)?.localIdentifier
-        if kind != self.kind { cursor = nil; if picked != nil { select() } }
+        if kind != self.kind || filter != self.filter { cursor = nil; if picked != nil { select() } }
+        if !kind.byMarks { before = kind }
         self.kind = kind
+        self.filter = filter
         assets = fetch(kind)
         if let at = cursor, at >= assets.count { cursor = assets.count == 0 ? nil : assets.count - 1 }
         if asset(cursor)?.localIdentifier != framed { placed = false }
-        counts[kind] = assets.count
+        if !kind.byMarks { counts[kind] = assets.count }
     }
 
+    /// A chip for marks: tapped again it goes back to where the person was.
+    func toggle(_ kind: Kind) { if self.kind == kind, filter == MarkFilter() { show(before) } else { show(kind) } }
+
+    /// Several colors can be on at once, as on a card.
+    func toggle(_ color: ColorLabel) {
+        var new = filter
+        if new.colors.remove(color) == nil { new.colors.insert(color) }
+        showMarked(new)
+    }
+
+    func showStars(_ atLeast: Int) {
+        var new = filter
+        new.minRating = atLeast
+        showMarked(new)
+    }
+
+    private func showMarked(_ filter: MarkFilter) { if filter == MarkFilter() { show(before) } else { show(.labeled, filter) } }
+
     private func count() {
-        for kind in Kind.allCases where kind != .together { counts[kind] = fetch(kind).count }
+        for kind in Kind.allCases where kind != .together && !kind.byMarks { counts[kind] = fetch(kind).count }
+        present = ids(PHAsset.fetchAssets(withLocalIdentifiers: Array(marks.keys), options: nil))
+        countMarks()
         findTogether()
+    }
+
+    private func countMarks() {
+        tally = MarkTally(marks.lazy.filter { self.present.contains($0.key) }.map(\.value))
+        counts[.labeled] = tally.labeled
+        counts[.rejected] = tally.rejected
+    }
+
+    private func ids(_ assets: PHFetchResult<PHAsset>) -> Set<String> {
+        var all: Set<String> = []
+        assets.enumerateObjects { asset, _, _ in all.insert(asset.localIdentifier) }
+        return all
     }
 
     private func findTogether() {
@@ -179,6 +223,8 @@ final class PhotosSession: NSObject {
             options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 image, NSPredicate(format: "(mediaSubtypes & %d) != 0", PHAssetMediaSubtype.photoScreenshot.rawValue)])
             return PHAsset.fetchAssets(with: options)
+        case .labeled:
+            return PHAsset.fetchAssets(withLocalIdentifiers: marks.filter { filter.matches($0.value) }.map(\.key), options: options)
         case .rejected:
             return PHAsset.fetchAssets(withLocalIdentifiers: marks.filter(\.value.rejected).map(\.key), options: options)
         }
@@ -194,9 +240,7 @@ final class PhotosSession: NSObject {
     func stopSelecting() { picked = nil; lastPicked = nil }
 
     func pickAll() {
-        var all: Set<String> = []
-        assets.enumerateObjects { asset, _, _ in all.insert(asset.localIdentifier) }
-        picked = all
+        picked = ids(assets)
         lastPicked = nil
     }
 
@@ -267,17 +311,37 @@ final class PhotosSession: NSObject {
         guard let last = undos.popLast() else { return nil }
         canUndo = !undos.isEmpty
         set(last.old)
+        if kind.byMarks, viewing == nil { reload() }
         return index(of: last.at)
     }
 
+    /// The marked photos a clear is about: the ones shown while colors or stars are picked out, else all of them.
+    private var clearable: [String: MarkState] {
+        let shown = filter == MarkFilter() ? present : ids(assets)
+        return marks.filter { shown.contains($0.key) }
+    }
+    func clearCount(_ what: ClearMarks) -> Int { what.count(in: MarkTally(clearable.values)) }
+
+    /// Takes marks off many photos, as one step to undo. No photo is touched.
+    func clear(_ what: ClearMarks) {
+        let old = clearable.filter { what.applied(to: $0.value) != $0.value }
+        guard !old.isEmpty else { return }
+        undos.append(Step(at: asset(cursor)?.localIdentifier ?? "", old: old))
+        canUndo = true
+        set(old.mapValues(what.applied))
+        guard kind.byMarks else { return }
+        reload()
+        if assets.count == 0 { show(before) }
+    }
+
     private func set(_ changes: [String: MarkState]) {
-        var all = marks, rejected = counts[.rejected] ?? 0
+        var all = marks
         for (id, new) in changes {
-            if new.rejected != (all[id]?.rejected ?? false) { rejected += new.rejected ? 1 : -1 }
             all[id] = new.isEmpty ? nil : new
+            present.insert(id)
         }
         marks = all
-        counts[.rejected] = max(0, rejected)
+        countMarks()
         if !store.set(changes.mapValues { $0.isEmpty ? nil : .init(marks: $0, pending: false) }) {
             problem = "That mark couldn't be saved. This \(ThisDevice.name) may be out of space."
         }
@@ -291,7 +355,7 @@ final class PhotosSession: NSObject {
 
     func closeViewer() {
         viewing = nil
-        if kind == .rejected || kind == .together { reload() }          // ones taken back leave only now, so nothing jumps mid-swipe
+        if kind.byMarks || kind == .together { reload() }          // ones taken back leave only now, so nothing jumps mid-swipe
     }
 
     // MARK: Deleting
@@ -358,7 +422,7 @@ final class PhotosSession: NSObject {
     private func reload() {
         let here = viewing ?? cursor, looking = viewing != nil, id = asset(here)?.localIdentifier
         assets = fetch(kind)
-        counts[kind] = assets.count
+        if !kind.byMarks { counts[kind] = assets.count }
         if let old = picked, !old.isEmpty {                 // never keep hold of a photo that is no longer in view
             var still: Set<String> = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(old), options: nil).enumerateObjects { asset, _, _ in
@@ -387,6 +451,9 @@ extension PhotosSession: PHPhotoLibraryChangeObserver {
 
 struct PhotosView: View {
     @State private var session = PhotosSession()
+    @State private var clearing: ClearMarks?
+    /// An iPhone on its side has no height for a second row of chips.
+    @Environment(\.verticalSizeClass) private var heightClass
     @AppStorage(ThumbSize.key) private var size = ThumbSize.medium
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -417,6 +484,7 @@ struct PhotosView: View {
         .accessibilityHidden(session.viewing != nil)
         .overlay { if session.viewing != nil { PhotosViewer(session: session) } }
         .sheet(isPresented: $session.showingKeys) { KeysSheet(place: .photos) }
+        .clearMarksAlert($clearing, count: session.clearCount) { session.clear($0) }
         .task { await session.open() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { session.covered() } }
         .alert("That didn't work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) { } message: {
@@ -451,7 +519,7 @@ struct PhotosView: View {
             .safeAreaInset(edge: .bottom) {
                 if let picked = session.picked {
                     deleteBar(picked.count == 1 ? "Delete Photo…" : "Delete \(picked.count) Photos…", session.deletePicked).disabled(picked.isEmpty)
-                } else if let n = session.counts[.rejected], n > 0 { deleteBar(n == 1 ? "Delete 1 Rejected…" : "Delete All \(n) Rejected…", session.deleteRejected) }
+                } else if session.kind != .labeled, let n = session.counts[.rejected], n > 0 { deleteBar(n == 1 ? "Delete 1 Rejected…" : "Delete All \(n) Rejected…", session.deleteRejected) }
             }
         }
     }
@@ -473,24 +541,85 @@ struct PhotosView: View {
         .padding(.horizontal, 12).padding(.bottom, 8)
     }
 
-    private var chips: some View {
+    /// What the photos are on top, and below it the person's own marks, once there are any.
+    @ViewBuilder private var chips: some View {
+        let kinds = PhotosSession.Kind.allCases.filter { !$0.byMarks }
+        if !hasMarks { chipRow { ForEach(kinds) { chip($0) } } }
+        else if heightClass == .compact {
+            HStack(spacing: 0) { chipRow { ForEach(kinds) { chip($0) }; markChips }; undoAndClear }
+        } else {
+            VStack(spacing: 0) {
+                chipRow { ForEach(kinds) { chip($0) } }
+                HStack(spacing: 0) { chipRow { markChips }; undoAndClear }.padding(.top, -6)
+            }
+        }
+    }
+
+    /// Stays while there is something to undo, or the marks just cleared couldn't be brought back.
+    private var hasMarks: Bool { session.tally.marked > 0 || session.canUndo || session.kind.byMarks }
+
+    private func chipRow(@ViewBuilder _ chips: @escaping () -> some View) -> some View {
         ScrollViewReader { scroll in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { ForEach(PhotosSession.Kind.allCases) { chip($0) } }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                HStack(spacing: 8, content: chips).padding(.horizontal, 12).padding(.vertical, 8)
             }
             .onChange(of: session.kind) { _, kind in withAnimation { scroll.scrollTo(kind.id, anchor: .center) } }
         }
     }
 
+    @ViewBuilder private var markChips: some View {
+        chip(.rejected)             // first: deleting them is what most people come for
+        ForEach(ColorLabel.allCases) { color in
+            let n = session.tally.colors[color] ?? 0, on = session.filter.colors.contains(color)
+            if n > 0 || on {
+                Button { session.toggle(color) } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(color.color).frame(width: 16, height: 16)
+                        Text(n.formatted())
+                    }
+                    .chipFace(on: false)
+                    .overlay { if on { Capsule().strokeBorder(.white, lineWidth: 2) } }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(color.name), \(n)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        if session.tally.starred > 0 || session.filter.minRating > 0 {
+            let least = session.filter.minRating
+            Menu {
+                Picker("Stars", selection: Binding(get: { least }, set: { session.showStars($0) })) {
+                    Text("Any").tag(0)
+                    ForEach(Array((1...5).reversed()), id: \.self) { Text(PhotoFilter.starsTitle($0)).tag($0) }
+                }
+            } label: { Text(least == 0 ? "Stars" : least == 5 ? "5★" : "\(least)★ and up").chipFace(on: least > 0) }
+            .accessibilityLabel("Filter by stars")
+        }
+        chip(.labeled)
+    }
+
+    private var undoAndClear: some View {
+        HStack(spacing: 0) {
+            Divider().frame(height: 24)
+            Button { if let back = session.undo() { session.place(back) } } label: {
+                Image(systemName: "arrow.uturn.backward").fontWeight(.semibold).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .disabled(!session.canUndo)
+            .accessibilityLabel("Undo")
+            Menu {
+                Section(session.filter == MarkFilter() ? "Every marked photo" : "Only the photos shown") {
+                    ForEach(ClearMarks.allCases) { what in Button(what.title) { clearing = what }.disabled(session.clearCount(what) == 0) }
+                }
+            } label: { Text("Clear").fontWeight(.semibold).frame(minHeight: 44).contentShape(Rectangle()) }
+            .disabled(session.tally.marked == 0)
+        }
+        .font(.callout).padding(.trailing, 14)
+    }
+
     private func chip(_ kind: PhotosSession.Kind) -> some View {
-        let on = session.kind == kind
-        return Button { session.show(kind) } label: {
-            Text(kind.name + (session.counts[kind].map { " \($0.formatted())" } ?? ""))
-                .font(.callout.weight(.semibold)).monospacedDigit()
-                .padding(.horizontal, 14).frame(minHeight: 38)
-                .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
-                .foregroundStyle(on ? Color.white : Color.primary)
+        let on = session.kind == kind && session.filter == MarkFilter()
+        return Button { if kind.byMarks { session.toggle(kind) } else { session.show(kind) } } label: {
+            Text(kind.name + (session.counts[kind].map { " \($0.formatted())" } ?? "")).chipFace(on: on)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -513,6 +642,7 @@ struct PhotosView: View {
 
     private var nothing: String {
         switch session.kind {
+        case .labeled: "Nothing has \(session.filter == MarkFilter() ? "a color" : "those marks")"
         case .rejected: "Nothing rejected"
         case .raw: "No RAW photos"
         case .together: "No photos taken together"
@@ -535,6 +665,15 @@ struct PhotosView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.bar)
+    }
+}
+
+private extension View {
+    func chipFace(on: Bool) -> some View {
+        font(.callout.weight(.semibold)).monospacedDigit().lineLimit(1)
+            .padding(.horizontal, 14).frame(minHeight: 38)
+            .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+            .foregroundStyle(on ? Color.white : Color.primary)
     }
 }
 
