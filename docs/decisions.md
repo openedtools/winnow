@@ -6,6 +6,10 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2026-12-28: When iOS never asks about a photo delete, the rejects can go in an album
+Why: on a real iPhone (iOS 27.2) the question still never appears. It is asked by iOS's own photo service (`assetsd`, shown by the Home Screen process), so a stuck one outlives closing Winnow and updating it. What first jams it on that phone is not known; iOS 27.3 in the simulator asks as it should. After 12 seconds of silence Winnow says so. The next time it is opened, Delete offers "Ask Again" or "Put in an Album" ("Winnow Rejects"), and Photos deletes from there with its own question. Tested with iOS's question helper frozen. No Mac or Windows match: the photo library is only on iPhone and iPad. Chosen by Claude.
+Don't retry: making the album, or trying the delete again, in the same run of Winnow. Photos takes one change at a time from an app, so everything after a stuck delete waits behind it and never reaches iOS. And don't tell people that reopening Winnow fixes the question: it doesn't.
+
 ## 2026-12-26: The photo library filters by color, and marks can be cleared all at once
 Why: asked for by the owner. Colors could be given there but not picked out again. The marks get a row of their own, because behind the other chips nobody would find them. Clearing asks first, is one Undo and never touches a photo. With colors or stars picked out it clears only what is shown. Not on the Mac or Windows: there Select All and the clear keys (0, Alt or Option with 0, X with only rejects showing) do it.
 

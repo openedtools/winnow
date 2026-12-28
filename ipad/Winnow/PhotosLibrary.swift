@@ -47,6 +47,16 @@ final class PhotosSession: NSObject {
     /// The last photo picked, where "to here" starts.
     @ObservationIgnored private var lastPicked: String?
     var problem: String?
+    /// iOS never asked about a delete, and it is still waiting.
+    var unasked = false
+    /// iOS didn't ask last time: these photos, by Photos' own ids, can go in an album instead, to delete in Photos.
+    var choosing: [String]?
+    /// A delete iOS hasn't answered. Photos takes one change at a time from an app, so everything after it waits too.
+    @ObservationIgnored private var unanswered = 0
+    /// Kept for the next time Winnow opens: only a fresh start gets past a delete that hangs.
+    private static let silentKey = "photosDeleteNotAsked"
+    /// The rejects are in the album, and the person is told where to find it.
+    var inAlbum = false
     /// The list of keys is up.
     var showingKeys = false
     /// Which delete iOS is being asked about; nil when none is waiting.
@@ -364,8 +374,11 @@ final class PhotosSession: NSObject {
     func deleteRejected() { delete(fetch(.rejected)) }
     func delete(_ asset: PHAsset) { delete(PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil)) }
 
+    /// The person wants iOS to be asked again, after it didn't ask last time.
+    func askAgain(_ ids: [String]) { delete(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil), again: true) }
+
     /// iOS asks first, every time; there is no way around its question. Nothing is forgotten unless it was deleted.
-    private func delete(_ going: PHFetchResult<PHAsset>) {
+    private func delete(_ going: PHFetchResult<PHAsset>, again: Bool = false) {
         guard !deleting else { return }
         var list: [PHAsset] = []
         going.enumerateObjects { asset, _, _ in if asset.canPerform(.delete) { list.append(asset) } }
@@ -374,22 +387,26 @@ final class PhotosSession: NSObject {
             problem = "Photos doesn't let other apps delete \(going.count == 1 ? "this one" : "these"). Synced and shared photos are like that."
             return
         }
+        if unanswered > 0 { unasked = true; return }                // another try would only wait behind the first
+        if !again, UserDefaults.standard.bool(forKey: Self.silentKey) { choosing = list.map(\.localIdentifier); return }
         attempts += 1
         let attempt = attempts
         waiting = attempt
         asked = false
         let ids = list.map(\.localIdentifier)
         let wasPicked = picked.map { !$0.isEmpty && $0.isSuperset(of: ids) } ?? false     // asked now: the library's own news may empty it first
-        // On a real iPhone iOS once never showed its question and never answered, which left the button dead. Its
-        // question can still turn up later, and then its answer counts as usual.
+        // On a real iPhone iOS never showed its question and never answered, which left the button dead. The question
+        // belongs to iOS's own photo service, so closing Winnow doesn't free it; restarting the iPhone starts that
+        // service afresh. It can still turn up later, and then its answer counts as usual.
+        giveBack(attempt, after: 12)
         Task {
-            try? await Task.sleep(for: .seconds(12))
-            guard waiting == attempt, !asked else { return }
-            waiting = nil
-            problem = "iOS hasn't shown its question yet, so nothing is deleted. Your rejects are saved. Try again. If it keeps happening, close Winnow and open it again."
-        }
-        Task {
-            defer { if waiting == attempt { waiting = nil } }
+            unanswered += 1
+            defer {                                                 // answered, whatever the answer: iOS does ask
+                unanswered -= 1
+                unasked = false
+                UserDefaults.standard.removeObject(forKey: Self.silentKey)
+                if waiting == attempt { waiting = nil }
+            }
             do {
                 try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list as NSArray) }
                 let gone = Set(ids)
@@ -413,8 +430,50 @@ final class PhotosSession: NSObject {
         }
     }
 
+    static let albumName = "Winnow Rejects"
+
+    /// The way around when iOS never asks: Photos deletes from an album with its own question. Adding to an album
+    /// needs no question and deletes nothing. The album holds only this delete: older leftovers would go along.
+    func putInAlbum(_ ids: [String]) {
+        Task {
+            do {
+                let list = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+                let named = PHFetchOptions()
+                named.predicate = NSPredicate(format: "localizedTitle == %@", Self.albumName)
+                let old = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: named).firstObject
+                try await PHPhotoLibrary.shared().performChanges {
+                    if let old, let album = PHAssetCollectionChangeRequest(for: old) {
+                        album.removeAssets(PHAsset.fetchAssets(in: old, options: nil))
+                        album.addAssets(list)
+                    } else {
+                        PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumName).addAssets(list)
+                    }
+                }
+                inAlbum = true
+            } catch { problem = "The album couldn't be made. \(error.localizedDescription)" }
+        }
+    }
+
     /// A system question covers the app: the one about deleting, when a delete is waiting.
     func covered() { if deleting { asked = true } }
+
+    /// Winnow is in front again. After an answer iOS reports at once; if it doesn't, what covered the app was something
+    /// else, such as Control Center, and the button must not stay gray for good.
+    func uncovered() {
+        guard let waiting, asked else { return }
+        asked = false
+        giveBack(waiting, after: 12)
+    }
+
+    private func giveBack(_ attempt: Int, after seconds: Int) {
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard waiting == attempt, !asked else { return }
+            waiting = nil
+            UserDefaults.standard.set(true, forKey: Self.silentKey)
+            unasked = true
+        }
+    }
 
     /// The library changed, here or in Photos. The photo being looked at stays; if it left, its neighbor takes over.
     private func refresh() { count(); reload() }
@@ -486,7 +545,20 @@ struct PhotosView: View {
         .sheet(isPresented: $session.showingKeys) { KeysSheet(place: .photos) }
         .clearMarksAlert($clearing, count: session.clearCount) { session.clear($0) }
         .task { await session.open() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { session.covered() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { session.uncovered() } else { session.covered() } }
+        .alert("iOS didn't ask", isPresented: $session.unasked) { } message: {
+            Text("iOS has to ask before Winnow deletes, and it didn't. Nothing is deleted, and your rejects are saved. Restarting your \(ThisDevice.name) may clear this.\n\nCan't restart now? Swipe Winnow away in the app switcher and open it again. Then tap Delete, and Winnow offers another way.")
+        }
+        .alert("iOS didn't ask last time", isPresented: Binding(get: { session.choosing != nil }, set: { if !$0 { session.choosing = nil } }), presenting: session.choosing) { ids in
+            Button("Ask Again") { session.askAgain(ids) }
+            Button("Put in an Album") { session.putInAlbum(ids) }
+            Button("Cancel", role: .cancel) { }
+        } message: { ids in
+            Text("If you restarted your \(ThisDevice.name), ask again. If not, Winnow can put \(ids.count == 1 ? "the photo" : "the \(ids.count) photos") in an album, and you delete from there in Photos.")
+        }
+        .alert("They're in “\(PhotosSession.albumName)”", isPresented: $session.inAlbum) { } message: {
+            Text("In Photos, open that album. Tap Select, then Select All. Then tap the trash and choose Delete, not Remove from Album.")
+        }
         .alert("That didn't work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) { } message: {
             Text(session.problem ?? "")
         }
