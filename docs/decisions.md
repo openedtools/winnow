@@ -6,6 +6,10 @@ Add an entry when a choice is made or an approach fails:
 
 ```
 
+## 2027-01-01: RAW photos of 40 megapixels and up stay out of Winnow's own delete on iPhone and iPad
+Why: developers report on Apple's forum (thread 806349) that one 48 MP Apple RAW photo in a delete can keep iOS from ever asking, and that later deletes then hang too. One of them, on iOS 27.0, says until a restart. Apple support knows of the fault (FB18720533) and has no workaround to recommend. It fits what the owner sees on an iPhone 16 Pro Max, but is not proven there. The other photos are deleted as usual; the big ones are offered the "Winnow Rejects" album, and Photos deletes them. No Mac or Windows match: the photo library is only on iPhone and iPad. Chosen by Claude.
+Don't retry: reproducing it in the simulator with a made-up 48 MP DNG without a preview. iOS 26.5 asks as it should there.
+
 ## 2026-12-28: When iOS never asks about a photo delete, the rejects can go in an album
 Why: on a real iPhone (iOS 27.2) the question still never appears. It is asked by iOS's own photo service (`assetsd`, shown by the Home Screen process), so a stuck one outlives closing Winnow and updating it. What first jams it on that phone is not known; iOS 27.3 in the simulator asks as it should. After 12 seconds of silence Winnow says so. The next time it is opened, Delete offers "Ask Again" or "Put in an Album" ("Winnow Rejects"), and Photos deletes from there with its own question. Tested with iOS's question helper frozen. No Mac or Windows match: the photo library is only on iPhone and iPad. Chosen by Claude.
 Don't retry: making the album, or trying the delete again, in the same run of Winnow. Photos takes one change at a time from an app, so everything after a stuck delete waits behind it and never reaches iOS. And don't tell people that reopening Winnow fixes the question: it doesn't.

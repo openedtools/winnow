@@ -51,6 +51,8 @@ final class PhotosSession: NSObject {
     var unasked = false
     /// iOS didn't ask last time: these photos, by Photos' own ids, can go in an album instead, to delete in Photos.
     var choosing: [String]?
+    /// Big RAW photos kept out of the delete, by Photos' own ids: iOS may never ask about them, so they are offered the album.
+    var heldBack: [String]?
     /// A delete iOS hasn't answered. Photos takes one change at a time from an app, so everything after it waits too.
     @ObservationIgnored private var unanswered = 0
     /// Kept for the next time Winnow opens: only a fresh start gets past a delete that hangs.
@@ -387,6 +389,9 @@ final class PhotosSession: NSObject {
             problem = "Photos doesn't let other apps delete \(going.count == 1 ? "this one" : "these"). Synced and shared photos are like that."
             return
         }
+        let big = bigRAWs(in: list)
+        list.removeAll { big.contains($0.localIdentifier) }
+        guard !list.isEmpty else { heldBack = Array(big); return }
         if unanswered > 0 { unasked = true; return }                // another try would only wait behind the first
         if !again, UserDefaults.standard.bool(forKey: Self.silentKey) { choosing = list.map(\.localIdentifier); return }
         attempts += 1
@@ -421,13 +426,23 @@ final class PhotosSession: NSObject {
                 counts[.together] = together.count
                 if wasPicked { stopSelecting() }
                 refresh()
-                if locked > 0 { problem = "\(locked) stayed: Photos doesn't let other apps delete synced or shared photos." }
+                if !big.isEmpty { heldBack = Array(big) } else if locked > 0 { problem = "\(locked) stayed: Photos doesn't let other apps delete synced or shared photos." }
             } catch {
                 // Asked twice, answered twice: the second time the photos are already gone, and that is no problem.
                 let left = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count
                 if left > 0, (error as? PHPhotosError)?.code != .userCancelled { problem = error.localizedDescription }
             }
         }
+    }
+
+    /// The RAW photos of 40 megapixels and up. Developers report, and Apple knows (FB18720533), that one 48 MP RAW in a
+    /// delete can keep iOS from ever asking, and that every later delete then hangs too, until a restart. Which ones do
+    /// it can't be told without reading the whole file, so all of them stay out. Photos itself can delete them.
+    private func bigRAWs(in list: [PHAsset]) -> Set<String> {
+        let big = list.filter { $0.pixelWidth * $0.pixelHeight >= 40_000_000 }
+        guard !big.isEmpty else { return [] }
+        let raws = fetch(.raw)
+        return Set(big.filter { raws.contains($0) }.map(\.localIdentifier))
     }
 
     static let albumName = "Winnow Rejects"
@@ -555,6 +570,12 @@ struct PhotosView: View {
             Button("Cancel", role: .cancel) { }
         } message: { ids in
             Text("If you restarted your \(ThisDevice.name), ask again. If not, Winnow can put \(ids.count == 1 ? "the photo" : "the \(ids.count) photos") in an album, and you delete from there in Photos.")
+        }
+        .alert("Large RAW photos need Photos", isPresented: Binding(get: { session.heldBack != nil }, set: { if !$0 { session.heldBack = nil } }), presenting: session.heldBack) { ids in
+            Button("Put in an Album") { session.putInAlbum(ids) }
+            Button("Not Now", role: .cancel) { }
+        } message: { ids in
+            Text("iOS can get stuck when another app deletes RAW photos this large, so Winnow left \(ids.count == 1 ? "one" : "\(ids.count)") alone. Winnow can put \(ids.count == 1 ? "it" : "them") in an album, and you delete from there in Photos.")
         }
         .alert("They're in “\(PhotosSession.albumName)”", isPresented: $session.inAlbum) { } message: {
             Text("In Photos, open that album. Tap Select, then Select All. Then tap the trash and choose Delete, not Remove from Album.")
